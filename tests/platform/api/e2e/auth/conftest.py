@@ -232,12 +232,22 @@ def api_requests(
             },
             {"number": 234.5},
         ),
-        ("companies", company["id"], "company_id", {"name": "New company"}, {"name": "Changed"}),
+        (
+            "companies",
+            company["id"],
+            "company_id",
+            {"name": "New company"},
+            {"name": "Changed"},
+        ),
         (
             "memberships",
             membership["id"],
             "membership_id",
-            {"user_id": membership["user_id"], "company_id": company["id"], "role": "user"},
+            {
+                "user_id": membership["user_id"],
+                "company_id": company["id"],
+                "role": "user",
+            },
             {"role": "admin"},
         ),
         (
@@ -272,7 +282,11 @@ def api_requests(
             "access-tokens",
             access_token["id"],
             "token_id",
-            {"ownership_id": token_ownership["id"], "name": "New token", "scopes": ["read"]},
+            {
+                "ownership_id": token_ownership["id"],
+                "name": "New token",
+                "scopes": ["read"],
+            },
             {"name": "Changed"},
         ),
     ]
@@ -303,9 +317,19 @@ def api_requests(
             ),
             ("GET", "/v1/memberships/{membership_id}/avatar", "read", {}),
             ("GET", "/v1/companies/{company_id}/images/{kind}", "read", {}),
-            ("PUT", "/v1/companies/{company_id}/images/{kind}", "manage", {"content": b"image"}),
+            (
+                "PUT",
+                "/v1/companies/{company_id}/images/{kind}",
+                "manage",
+                {"content": b"image"},
+            ),
             ("DELETE", "/v1/companies/{company_id}/images/{kind}", "manage", {}),
-            ("POST", "/v1/invitations", "manage", {"json": {"company_id": company["id"]}}),
+            (
+                "POST",
+                "/v1/invitations",
+                "manage",
+                {"json": {"company_id": company["id"]}},
+            ),
             ("GET", "/v1/invitations", "read", {}),
             ("GET", "/v1/invitations/link/{token}", "read", {}),
             ("POST", "/v1/invitations/link/{token}/accept", "manage", {}),
@@ -315,19 +339,6 @@ def api_requests(
             ("DELETE", "/v1/invitations/{invitation_id}", "manage", {}),
             ("GET", "/v1/connected-computers", "read", {}),
             ("GET", "/v1/connected-computers/{computer_id}/position", "read", {}),
-            ("GET", "/v1/connected-computers/{computer_id}/recovery", "manage", {}),
-            (
-                "POST",
-                "/v1/connected-computers/{computer_id}/recovery",
-                "manage",
-                {
-                    "json": {
-                        "expected_user_id": company["id"],
-                        "expected_company_id": None,
-                        "expected_revision": 0,
-                    }
-                },
-            ),
             (
                 "PATCH",
                 "/v1/connected-computers/{computer_id}/pool",
@@ -401,7 +412,10 @@ def api_requests(
         resource_id=computer_resources["cpu"]["id"],
         type_id=computer_resources["cpu"]["resource_type_id"],
     )
-    period = {"from": clock.now.isoformat(), "to": (clock.now + timedelta(hours=1)).isoformat()}
+    period = {
+        "from": clock.now.isoformat(),
+        "to": (clock.now + timedelta(hours=1)).isoformat(),
+    }
     requests.extend(
         [
             ("GET", "/v1/resource-types", "read", {}),
@@ -412,7 +426,12 @@ def api_requests(
                 {"json": {"code": "gpu", "name": "GPU", "unit": "device"}},
             ),
             ("GET", "/v1/resource-types/{type_id}", "read", {}),
-            ("PATCH", "/v1/resource-types/{type_id}", "manage", {"json": {"name": "Changed"}}),
+            (
+                "PATCH",
+                "/v1/resource-types/{type_id}",
+                "manage",
+                {"json": {"name": "Changed"}},
+            ),
             ("DELETE", "/v1/resource-types/{type_id}", "manage", {}),
             ("GET", "/v1/computers/{computer_id}/resources", "read", {}),
             (
@@ -429,11 +448,21 @@ def api_requests(
                 {"json": {"total": 2000}},
             ),
             ("DELETE", "/v1/computer-resources/{resource_id}", "manage", {}),
-            ("GET", "/v1/computer-resources/{resource_id}/history", "read", {"params": period}),
+            (
+                "GET",
+                "/v1/computer-resources/{resource_id}/history",
+                "read",
+                {"params": period},
+            ),
             ("GET", "/v1/users/{user_id}/resources/summary", "read", {}),
             ("GET", "/v1/users/{user_id}/resources/pool-overview", "read", {}),
             ("GET", "/v1/users/{user_id}/resources/pool-snapshot", "read", {}),
-            ("GET", "/v1/users/{user_id}/resources/history", "read", {"params": period}),
+            (
+                "GET",
+                "/v1/users/{user_id}/resources/history",
+                "read",
+                {"params": period},
+            ),
             (
                 "GET",
                 "/v1/users/{user_id}/resources/availability-history",
@@ -445,7 +474,12 @@ def api_requests(
             ("GET", "/v1/companies/{company_id}/resources/pool-overview", "read", {}),
             ("GET", "/v1/companies/{company_id}/resources/pool-history", "read", {}),
             ("GET", "/v1/companies/{company_id}/resources/pool-snapshot", "read", {}),
-            ("GET", "/v1/companies/{company_id}/resources/history", "read", {"params": period}),
+            (
+                "GET",
+                "/v1/companies/{company_id}/resources/history",
+                "read",
+                {"params": period},
+            ),
             (
                 "GET",
                 "/v1/companies/{company_id}/resources/availability-history",
@@ -459,7 +493,6 @@ def api_requests(
     identifiers["membership_id"] = membership["id"]
     identifiers["invitation_id"] = str(uuid4())
     identifiers["token"] = "inv_" + "x" * 43
-    identifiers["enrollment_id"] = str(uuid4())
     identifiers["diagnostic_id"] = str(uuid4())
     identifiers["installation_id"] = 123
     identifiers["route_id"] = str(uuid4())
@@ -467,22 +500,32 @@ def api_requests(
     requests.extend(
         [
             (
-                "POST",
-                "/v1/agent-enrollments",
+                "PUT",
+                "/v1/computers/{computer_id}/connection",
                 "manage",
                 {
                     "json": {
-                        "installation_id": str(uuid4()),
                         "isolation_modes": ["vm", "shared"],
                         "cpu_millis": 2000,
                         "memory_bytes": 2048,
                         "disk_bytes": 8192,
+                        "credential_hash": "a" * 64,
                     }
                 },
             ),
-            ("GET", "/v1/agent-enrollments/{enrollment_id}", "read", {}),
-            ("POST", "/v1/agent-enrollments/{enrollment_id}/finish", "manage", {}),
-            ("GET", "/v1/computers/{computer_id}/diagnostics/{diagnostic_id}", "read", {}),
+            ("GET", "/v1/computers/{computer_id}/connection", "manage", {}),
+            (
+                "DELETE",
+                "/v1/computers/{computer_id}/connection",
+                "manage",
+                {"json": {"expected_revision": 0, "credential_hash": "a" * 64}},
+            ),
+            (
+                "GET",
+                "/v1/computers/{computer_id}/diagnostics/{diagnostic_id}",
+                "read",
+                {},
+            ),
         ]
     )
     return [
@@ -501,11 +544,6 @@ def api_requests(
 def agent_requests(agent, artifact, running_command):
     """Enumerate every worker operation with real IDs and schema-valid bodies and headers."""
     requests = [
-        (
-            "POST",
-            "/agent/v1/connection/confirm",
-            {"json": {"computer_id": agent["session"]["computer_id"]}},
-        ),
         ("GET", "/agent/v1/session", {}),
         (
             "PUT",

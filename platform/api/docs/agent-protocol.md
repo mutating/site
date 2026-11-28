@@ -2,8 +2,9 @@
 
 The server is the durable source of assignments and results. The agent opens
 outbound HTTPS connections; it does not expose an inbound port. This document
-specifies the future agent's obligations, including behavior that server code
-alone cannot enforce on an offline computer.
+specifies the agent's obligations, including local behavior on an offline
+computer. Power Cell uses its [UUID connection flow](powercell.md#connection)
+for registration and credential provisioning. Its session flow starts at step 3.
 
 ## Enrollment and sessions
 
@@ -179,8 +180,8 @@ whether a command is currently running.
 
 ## Power Cell extensions
 
-Power Cell uses the same task/result transport with client-device registration,
-capacity policies and confirmed cleanup. See [powercell.md](powercell.md) for the
-wire contract and deployment settings. Existing generic workers retain their
-original credential protocol; the `powercell-ubuntu-arm64-v1` runtime is created
-through `POST /v1/agent-enrollments` and authenticates with its agent credential.
+Power Cell uses the same task and result transport, with UUID-based computer
+connections, capacity policies and confirmed cleanup. The app connects the
+`powercell-ubuntu-arm64-v1` runtime through
+`PUT /v1/computers/{computer_id}/connection` and authenticates agent requests
+with its agent credential. See [the Power Cell API contract](powercell.md).

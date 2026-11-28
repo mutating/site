@@ -2,58 +2,13 @@
 
 import argparse
 import concurrent.futures
-import hashlib
 import json
-import socket
-import ssl
 import subprocess
 import tempfile
-import time
 from urllib.parse import urlsplit
 
 
-def probe_relay(check, address):
-    """Verify relay identity and closure without a client certificate."""
-    parts = urlsplit(check["url"])
-    target = parts.hostname if address == "dns" else address
-    start = time.monotonic()
-    result = {"url": check["url"], "address": address, "ok": False}
-    context = ssl.create_default_context()
-    context.minimum_version = ssl.TLSVersion.TLSv1_3
-    context.set_alpn_protocols(["h2"])
-    try:
-        with socket.create_connection((target, parts.port), timeout=5) as raw:
-            with context.wrap_socket(raw, server_hostname=parts.hostname) as connection:
-                result.update({
-                    "remote_ip": connection.getpeername()[0],
-                    "tls_version": connection.version(),
-                    "alpn": connection.selected_alpn_protocol(),
-                    "certificate_sha256": hashlib.sha256(connection.getpeercert(binary_form=True)).hexdigest(),
-                    "certificate_expires": connection.getpeercert()["notAfter"],
-                    "ssl_verify_result": 0,
-                })
-                connection.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-                result["unauthenticated_peer_closed"] = not connection.recv(1)
-                result["ok"] = result["unauthenticated_peer_closed"] and result["alpn"] == "h2"
-                if not result["ok"]:
-                    result["error"] = "Relay sent application data to an unauthenticated client"
-    except ssl.SSLError as error:
-        result["error"] = str(error)
-        result["client_certificate_required"] = error.reason == "TLSV13_ALERT_CERTIFICATE_REQUIRED"
-        result["ok"] = (
-            result["client_certificate_required"]
-            and result.get("ssl_verify_result") == 0
-            and result.get("alpn") == "h2"
-        )
-    except OSError as error:
-        result["error"] = str(error)
-    result["time_total"] = round(time.monotonic() - start, 3)
-    return result
-
-
 def probe(check, address):
-    if check.get("format") == "mtls":
-        return probe_relay(check, address)
     url = check["url"]
     parts = urlsplit(url)
     port = parts.port or (443 if parts.scheme == "https" else 80)

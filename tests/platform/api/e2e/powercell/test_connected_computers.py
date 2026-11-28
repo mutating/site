@@ -1,21 +1,17 @@
-"""Connected-device inventory and ownership with a signed, attested worker."""
+"""Connected-computer inventory and ownership with a live agent."""
 
 import asyncio
-import hashlib
 import json
 import secrets
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-import anyio
 import pytest
-from alembic import command
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from throng_api.cli import migration_config
 from throng_api.models import AvailabilityBaseline, Computer
 
-from .conftest import proof_headers
+from .conftest import connection_payload
 
 pytestmark = pytest.mark.anyio
 PATH = "/v1/connected-computers"
@@ -25,7 +21,6 @@ PATH = "/v1/connected-computers"
 async def connected_worker(client, bound_device, clock):
     """Open an agent session and publish available resources."""
     device = bound_device
-    identity = device.identity
     headers = {
         "Authorization": "Bearer " + device.binding["credential"],
         "Content-Type": "application/json",
@@ -36,15 +31,7 @@ async def connected_worker(client, bound_device, clock):
         return await client.post(
             path,
             content=content,
-            headers=proof_headers(
-                identity.key,
-                identity.certificate,
-                "POST",
-                path,
-                content,
-                {**headers, "Idempotency-Key": str(uuid4())},
-                clock.now,
-            ),
+            headers={**headers, "Idempotency-Key": str(uuid4())},
         )
 
     started = await post("/agent/v1/session", {"clean_start": True})
@@ -93,7 +80,6 @@ async def test_inventory_is_account_scoped_and_reports_leases(
         "pool_membership_id": None,
         "pool_revision": 0,
         "can_move": True,
-        "transfer_pending": False,
     }
     assert computer["id"] != session["computer_id"]
     assert (await api.get(PATH, params={"offset": 1})).json() == {
@@ -223,7 +209,7 @@ async def test_lookup_confirms_management_for_the_connected_account_without_pool
 async def test_pool_manager_can_check_the_pool_using_the_bound_device_key(
     api, other_api, other_user, company, client, connected_worker, bound_device, clock
 ):
-    """Return the verified pool to the credential-bearing agent while preserving scoped recovery."""
+    """Moving an active Mac preserves its session and updates the pool visible to the agent."""
     session, _ = connected_worker
     computer_id = session["computer_id"]
     member = await api.post(
@@ -246,24 +232,13 @@ async def test_pool_manager_can_check_the_pool_using_the_bound_device_key(
     assert "resources.manage" in visible_pool.json()["my_permissions"]
     assert "resources.read" not in visible_pool.json()["my_permissions"]
     assert (await other_api.get(PATH)).json()["items"] == []
-    assert (await other_api.get(f"{PATH}/{computer_id}/recovery?snapshot=true")).json() == {
-        "revision": None
-    }
     token = bound_device.binding["credential"]
     agent_headers = {"Authorization": "Bearer " + token}
 
     async def get_session(path):
         return await client.get(
             path,
-            headers=proof_headers(
-                bound_device.identity.key,
-                bound_device.identity.certificate,
-                "GET",
-                path,
-                b"",
-                agent_headers,
-                clock.now,
-            ),
+            headers=agent_headers,
         )
 
     basic = await get_session("/agent/v1/session")
@@ -273,8 +248,10 @@ async def test_pool_manager_can_check_the_pool_using_the_bound_device_key(
     checked = await get_session(details)
     assert checked.status_code == 200, checked.text
     assert checked.json()["session_id"] == session["session_id"]
-    assert not checked.json()["transfer_pending"]
-    assert checked.json()["pool_owner"] == {"user_id": None, "company_id": company["id"]}
+    assert checked.json()["pool_owner"] == {
+        "user_id": None,
+        "company_id": company["id"],
+    }
 
 
 @pytest.mark.parametrize("move_arrived_first", [True, False])
@@ -444,41 +421,16 @@ async def test_unlinking_an_ownership_returns_the_computer_to_the_unassigned_sta
 async def test_enrollment_completed_with_an_api_token_is_excluded(api, user, client):
     """Limit the personal connected inventory to accounts that used password sign-in."""
     device_id = uuid4()
-    response = await client.post(
-        "/v1/auth/login",
-        json={
-            "login": "alice",
-            "password": user["password"],
-            "device_id": str(device_id),
-        },
-    )
-    assert response.status_code == 200, response.text
     issued = await api.post(
         "/v1/api-tokens",
         json={"user_id": user["id"], "name": "Enrollment", "scopes": ["manage"]},
     )
     assert issued.status_code == 201, issued.text
     token = issued.json()["token"]
-    headers = {"Authorization": "Bearer " + token, "Idempotency-Key": str(uuid4())}
-    payload = {
-        "device_id": str(device_id),
-        "name": "API worker",
-        "cpu_millis": 2000,
-        "memory_bytes": 2048,
-        "disk_bytes": 8192,
-        "isolation_modes": ["vm", "shared"],
-    }
-    response = await client.post("/v1/agent-enrollments", headers=headers, json=payload)
-    assert response.status_code == 201, response.text
-    enrollment = response.json()
-    credential = "agt_" + secrets.token_urlsafe(32)
-    response = await client.post(
-        f"/v1/agent-enrollments/{enrollment['id']}/finish",
-        headers={
-            "Authorization": "Bearer " + token,
-            "Idempotency-Key": "finish-" + enrollment["id"],
-        },
-        json={"credential_hash": hashlib.sha256(credential.encode()).hexdigest()},
+    response = await client.put(
+        f"/v1/computers/{device_id}/connection",
+        headers={"Authorization": "Bearer " + token},
+        json=connection_payload("agt_" + secrets.token_urlsafe(32), name="API worker"),
     )
     assert response.status_code == 200, response.text
     assert (await api.get(PATH)).json() == {"items": [], "total": 0, "online": 0}
@@ -489,76 +441,10 @@ async def test_enrollment_completed_with_an_api_token_is_excluded(api, user, cli
     assert move.status_code == 404
 
 
-async def reapply_connection_migration(settings):
-    """Rebuild connected-account state from the same pre-upgrade tables."""
-    config = migration_config(settings)
-    await anyio.to_thread.run_sync(command.downgrade, config, "0026")
-    await anyio.to_thread.run_sync(command.upgrade, config, "0027")
-
-
-async def start_replacement_session(client, bound_device, token, clock, *, publish_capacity=False):
-    """Prove possession of the replacement key and optionally advertise capacity."""
-    path = "/agent/v1/session"
-    content = b'{"clean_start":true}'
-    response = await client.post(
-        path,
-        content=content,
-        headers=proof_headers(
-            bound_device.identity.key,
-            bound_device.identity.certificate,
-            "POST",
-            path,
-            content,
-            {
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-                "Idempotency-Key": str(uuid4()),
-            },
-            clock.now,
-        ),
-    )
-    assert response.status_code == 200, response.text
-    if publish_capacity:
-        capacity = "/agent/v1/capacity"
-        content = json.dumps(
-            {
-                "revision": 0,
-                "accepting_work": True,
-                "mode": "idle",
-                "cpu_millis": 2000,
-                "memory_bytes": 2048,
-                "disk_bytes": 8192,
-                "running_commands": 0,
-                "cpu_used_millis": 0,
-                "memory_used_bytes": 0,
-            }
-        ).encode()
-        published = await client.post(
-            capacity,
-            content=content,
-            headers=proof_headers(
-                bound_device.identity.key,
-                bound_device.identity.certificate,
-                "POST",
-                capacity,
-                content,
-                {
-                    "Authorization": "Bearer " + token,
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": str(uuid4()),
-                    "X-Agent-Session": response.json()["session_id"],
-                },
-                clock.now,
-            ),
-        )
-        assert published.status_code == 200, published.text
-    return response.json()
-
-
-async def test_move_preserves_signed_session_and_transfers_capacity(
+async def test_move_preserves_the_agent_session_and_transfers_capacity(
     api, other_api, connected_worker, company, user, clock, app
 ):
-    """Transfer available resources while preserving the signed agent session."""
+    """Transfer available resources while preserving the active agent session."""
     session, agent_post = connected_worker
     computer_id = session["computer_id"]
     path = f"{PATH}/{computer_id}/pool"
@@ -710,15 +596,7 @@ async def test_stale_native_mutation_cannot_revoke_key_or_overwrite_a_browser_mo
     session_path = "/agent/v1/session"
     verified = await client.get(
         session_path,
-        headers=proof_headers(
-            bound_device.identity.key,
-            bound_device.identity.certificate,
-            "GET",
-            session_path,
-            b"",
-            {"Authorization": "Bearer " + bound_device.binding["credential"]},
-            clock.now,
-        ),
+        headers={"Authorization": "Bearer " + bound_device.binding["credential"]},
     )
     assert verified.status_code == 200, verified.text
     assert verified.json()["session_id"] == live["session_id"]

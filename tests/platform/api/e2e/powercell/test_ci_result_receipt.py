@@ -24,7 +24,7 @@ async def test_runner_result_receipt_recovers_after_upload_conflict_and_api_outa
 ):
     """Confirm the exact runner result after a lost completion reply and receipt outage.
 
-    The real signed agent uploads binary stdout and commits its completion. A
+    The authenticated agent uploads binary stdout and commits its completion. A
     retry of the upload then correctly conflicts with the terminal task. One
     receipt request receives HTTP 503 from a disposable TCP proxy; after recovery
     the original result is still accepted, without duplicate artifacts/results.

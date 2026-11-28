@@ -2,6 +2,8 @@
 
 Дата: 18.10.2026 · Область: сайт (`site/`, Hugo), API (`platform/api/throng_api`, FastAPI), кабинет (`platform/web`, React + Python-сервер), UI-пакет (`packages/ui`), инфраструктура и деплой (`deploy/`, `infra/`, `.github/workflows`).
 
+Это снимок на указанную дату. Действующее подключение Power Cell описано в [протоколе API](platform/api/docs/powercell.md).
+
 **Методика:** статический анализ кода и конфигураций, сканирование зависимостей (`npm audit`, pip-audit по `uv.lock`), поиск секретов в истории git, пассивные live-проверки production (`curl -I` на mutating.tech / api.mutating.tech / platform.mutating.tech). Активная эксплуатация не проводилась; учётные записи не создавались.
 
 ## Итог

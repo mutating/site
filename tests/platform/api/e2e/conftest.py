@@ -22,3 +22,22 @@ async def paired_isolates(api, agent_api, isolate, isolate_payload):
     response = await api.get(f"/v1/isolates/{second['id']}")
     assert response.status_code == 200 and response.json()["status"] == "ready"
     return [isolate, response.json()]
+
+
+@pytest.fixture
+def capacity_report():
+    """Offer the same inventory as the regular worker with explicit runtime policy."""
+    return {
+        "revision": 0,
+        "accepting_work": True,
+        "mode": "idle",
+        "cpu_millis": 2000,
+        "memory_bytes": 2048,
+        "disk_bytes": 8192,
+        "default_isolation": "shared",
+        "network_enabled": False,
+        "internet_only": True,
+        "running_commands": 0,
+        "cpu_used_millis": 0,
+        "memory_used_bytes": 0,
+    }

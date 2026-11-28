@@ -1,10 +1,9 @@
 """Versioned additions to the existing execution transport."""
 
-from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field
 
 from throng_api.schemas import ComputerCreate, Input
 
@@ -26,39 +25,21 @@ Reason = Literal[
 ]
 
 
-class EnrollmentCreate(ComputerCreate):
-    device_id: UUID | None = None
-    installation_id: UUID | None = None
+class ConnectionAttempt(Input):
+    credential_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_revision: int = Field(default=0, ge=0, le=2**63 - 2, strict=True)
+
+
+class ComputerConnection(ComputerCreate, ConnectionAttempt):
     assign_pool: bool = False
     os: Literal["linux"] = "linux"
     architecture: Literal["arm64"] = "arm64"
     runtime: Literal["powercell-ubuntu-arm64-v1"] = "powercell-ubuntu-arm64-v1"
     isolation_modes: list[Isolation] = Field(min_length=1, max_length=2)
 
-    @model_validator(mode="after")
-    def identify_device(self):
-        if self.device_id is None and self.installation_id is None:
-            raise ValueError("device_id is required")
-        return self
 
-    @property
-    def client_device_id(self) -> UUID:
-        return self.device_id or self.installation_id
-
-
-class EnrollmentStatus(Input):
-    id: str
-    status: Literal["verified", "expired"]
-    expires_at: datetime
-
-
-class EnrollmentFinish(Input):
-    credential_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class Binding(Input):
-    computer_id: str
-    device_id: str
+class ConnectionRevision(Input):
+    revision: int
 
 
 class Capacity(Input):
@@ -89,6 +70,11 @@ class Cleanup(Input):
     cleanup_confirmed: Literal[True]
 
 
+class OwnerCleanup(Cleanup):
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+    expected_credential_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class Disconnect(Cleanup):
     reason: Reason
 
@@ -103,7 +89,7 @@ class NetworkAttempt(Input):
     request_id: UUID
     method: str = Field(max_length=16)
     path: str = Field(max_length=2048)
-    transport: Literal["direct", "relay"]
+    transport: Literal["direct"]
     session_id: UUID | None = None
     attempt: int = Field(ge=1, le=3)
     duration_ms: float = Field(ge=0, allow_inf_nan=False)

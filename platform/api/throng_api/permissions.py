@@ -46,7 +46,6 @@ def request_permission(request, scope):
             "connected-computers",
             "computer-ownerships",
             "computer-resources",
-            "agent-enrollments",
             "benchmark-results",
         }
         or "resources" in parts

@@ -266,7 +266,7 @@ async def test_new_platform_instance_recovers_the_selected_workflow(chain, power
 
 
 # Assertions: losing the Mac after job start retains occupied resources until
-# the signed agent confirms a clean restart; reconnecting releases them and
+# the agent confirms a clean restart. Reconnecting releases them and
 # cleans the GitHub registration, without replaying the old runner command.
 async def test_lost_mac_reconnects_cleanly_without_replaying_a_ci_job(chain, powercell):
     """Verify lost mac reconnects cleanly without replaying a ci job."""

@@ -6827,27 +6827,6 @@ for (const prefix of ["compute", "power-cells"] as const) {
   });
 }
 
-test("computers awaiting confirmation explain why the pool cannot be changed", async ({ page, request, account }) => {
-  const computer = await addComputer(request, account, "Ожидающий Mac", undefined, false);
-  await markAccountComputer(request, computer.id);
-  await startSession(page, account);
-  await page.clock.install();
-  await page.route("**/v1/connected-computers?*", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.items[0].transfer_pending = true;
-    body.items[0].can_move = false;
-    await route.fulfill({ response, json: body });
-  });
-  await page.goto("compute/computers");
-  const row = page.getByRole("listitem").filter({ hasText: computer.name });
-  await expect(row.getByText("Подтвердите подключение в приложении на компьютере, чтобы продолжить.")).toBeVisible();
-  await expect(row.getByRole("button", { name: /Сменить пул/ })).toBeDisabled();
-  await page.unroute("**/v1/connected-computers?*");
-  await page.clock.fastForward(61_000);
-  await expect(row.getByRole("button", { name: /Сменить пул/ })).toBeEnabled();
-});
-
 test("keyboard focus in the computer and pool lists clears the sticky header", async ({ page, request, account, browserName }) => {
   const company = await createCompany(request, account, "Лаборатория");
   const computer = await addComputer(request, account, "Мой Mac");

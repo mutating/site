@@ -95,6 +95,14 @@
         - {path: /var/www/letsencrypt/.well-known/acme-challenge, owner: root, group: root, mode: '0755'}
         - {path: /etc/letsencrypt/renewal-hooks/deploy, owner: root, group: root, mode: '0755'}
 
+    - name: Remove the retired Power Cell certificate renewal hook and helper
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/letsencrypt/renewal-hooks/deploy/throng-powercell
+        - /usr/local/sbin/throng-powercell-setup
+
     - name: Check for the persistent environment
       ansible.builtin.stat:
         path: /etc/throng/throng.env

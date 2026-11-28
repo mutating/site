@@ -356,10 +356,20 @@ class Computer(Identity, Base):
     isolation_modes: Mapped[list | None] = mapped_column(JSON)
     network_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     internet_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
-    device_id: Mapped[str | None] = mapped_column(ForeignKey("devices.id"), index=True)
+    connection_revision: Mapped[int | None] = mapped_column(BigInteger)
+    pool_revoked_credential_hash: Mapped[str | None] = mapped_column(String(64))
     resources: Mapped[list["ComputerResource"]] = relationship(
         lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
     )
+
+    def advance_connection_revision(self):
+        if self.connection_revision is not None:
+            self.connection_revision += 1
+
+    def reset_capacity_report(self):
+        self.capacity_revision = -1
+        self.capacity_report = None
+        self.target_cpu = self.target_memory = self.target_disk = None
 
     @property
     def can_start_work(self):
@@ -420,7 +430,7 @@ class ResourceType(Identity, Base):
 class BenchmarkResult(Identity, Base):
     __tablename__ = "benchmark_results"
     __table_args__ = (
-        UniqueConstraint("computer_id", "benchmark_name", "run_id"),
+        UniqueConstraint("computer_id", "benchmark_name", "run_id", "archived_revision"),
         CheckConstraint("number >= 0", name="nonnegative_score"),
     )
     computer_id: Mapped[str] = mapped_column(
@@ -430,6 +440,8 @@ class BenchmarkResult(Identity, Base):
     number: Mapped[float] = mapped_column(Float)
     benchmarker_version: Mapped[str] = mapped_column(String(200))
     run_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), default=new_id)
+    # Zero marks results in the current connection's history.
+    archived_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     pi_equivalent: Mapped[float | None] = mapped_column(Float)
     reference_machine: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     reference_run: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
@@ -463,6 +475,21 @@ class ComputerResource(Identity, Base):
     occupied: Mapped[int] = mapped_column(BigInteger, default=0)
     version: Mapped[int] = mapped_column(BigInteger, default=1)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class CancelledConnectionAttempt(Base):
+    __tablename__ = "cancelled_connection_attempts"
+    computer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    credential_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class DeletedComputerConnection(Base):
+    """Keep the revision after the computer and its live credential are deleted."""
+
+    __tablename__ = "deleted_computer_connections"
+    computer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    revision: Mapped[int] = mapped_column(BigInteger)
 
 
 class ComputerResourceChange(Identity, Base):
@@ -579,9 +606,8 @@ class AgentCredential(Identity, Base):
     __tablename__ = "agent_credentials"
     computer_id: Mapped[str] = mapped_column(ForeignKey("computers.id"), unique=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    pending_connected_user_id: Mapped[str | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL")
-    )
+    connection_request_hash: Mapped[str | None] = mapped_column(String(64))
+    connection_request_revision: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Artifact(Identity, Ownership, Base):
@@ -618,31 +644,6 @@ class Isolate(Identity, Ownership, Base):
     retry_allowed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     network_enabled: Mapped[bool | None] = mapped_column(Boolean)
     internet_only: Mapped[bool | None] = mapped_column(Boolean)
-
-
-class Device(Identity, Base):
-    """Client-generated installation identity; survives account and computer deletion."""
-
-    __tablename__ = "devices"
-    client_key: Mapped[str] = mapped_column(String(64), unique=True)
-
-
-class DeviceAccount(Base):
-    __tablename__ = "device_accounts"
-    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
-    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
-
-
-class AgentEnrollment(Identity, Base):
-    __tablename__ = "agent_enrollments"
-    actor_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
-    device_id: Mapped[str] = mapped_column(ForeignKey("devices.id"))
-    request: Mapped[dict] = mapped_column(JSON)
-    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
-    computer_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
-    finish_key: Mapped[str | None] = mapped_column(String(128))
 
 
 class AgentMutation(Base):
@@ -712,6 +713,8 @@ class AgentTask(Identity, Base):
     __table_args__ = (Index("ix_agent_tasks_delivery", "computer_id", "session_id", "status"),)
     computer_id: Mapped[str] = mapped_column(ForeignKey("computers.id"))
     session_id: Mapped[str] = mapped_column(Uuid(as_uuid=False))
+    # A delivered task retains its issuing key's identity after that key is revoked.
+    agent_credential_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     isolate_id: Mapped[str] = mapped_column(ForeignKey("isolates.id"), index=True)
     command_id: Mapped[str | None] = mapped_column(ForeignKey("commands.id"), index=True)
     kind: Mapped[str] = mapped_column(String(24))

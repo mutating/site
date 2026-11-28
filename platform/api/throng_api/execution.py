@@ -259,10 +259,8 @@ async def clean_start(session, computer, now, settings):
     for isolate in await invalidate_computer(session, computer, now, "agent_restarted"):
         await release_reservation(session, isolate, now)
         isolate.destroyed_at = now
-    computer.capacity_revision = -1
-    computer.capacity_report = None
+    computer.reset_capacity_report()
     computer.accepting_work = True
-    computer.target_cpu = computer.target_memory = computer.target_disk = None
     computer.session_id = new_id()
     computer.online = True
     computer.last_seen_at = now
@@ -276,6 +274,18 @@ async def task_for_agent(session, task_id, computer):
         raise HTTPException(404, "Task not found")
     if task.session_id != computer.session_id:
         raise HTTPException(409, "Task belongs to an obsolete session")
+    return task
+
+
+async def task_for_credential(session, task_id, credential, session_id):
+    """Authorize historical task evidence across sessions of the issuing credential."""
+    task = await session.get(AgentTask, str(task_id))
+    if (
+        not task
+        or task.agent_credential_id != credential.id
+        or (session_id is not None and task.session_id != str(session_id))
+    ):
+        raise HTTPException(404, "Task not assigned to this computer and session")
     return task
 
 

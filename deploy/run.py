@@ -77,8 +77,8 @@ def main():
         return child
 
     try:
-        # ACME paths contain an enrollment capability. nginx keeps ordinary
-        # API access logs and suppresses those paths; Uvicorn must not log them.
+        # The API logs route templates. Disable Uvicorn's raw URL logging
+        # because some paths carry capabilities, such as CI job credentials.
         api = launch("throng_api.app:app", arguments.api_port, ("--no-access-log",))
         deadline = time.monotonic() + 60
         while not stopping.is_set():

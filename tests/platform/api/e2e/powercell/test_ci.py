@@ -32,8 +32,6 @@ from throng_api.models import (
     Isolate,
 )
 
-from .conftest import proof_headers
-
 github = github_fixture
 
 pytestmark = [
@@ -251,42 +249,13 @@ async def schedule(app, clock):
         await tick(session, clock.now, app.state.settings)
 
 
-class SignedAgent(httpx.Auth):
-    """Sign native agent requests with the genuinely enrolled device key."""
-
-    requires_request_body = True
-
-    def __init__(self, identity, clock):
-        self.identity, self.clock = identity, clock
-
-    def auth_flow(self, request):
-        target = request.url.raw_path.decode()
-        headers = dict(request.headers)
-        for name in ("Authorization", "X-Agent-Session", "Idempotency-Key"):
-            if name in request.headers:
-                headers[name] = request.headers[name]
-        signed = proof_headers(
-            self.identity.key,
-            self.identity.certificate,
-            request.method,
-            target,
-            request.content,
-            headers,
-            self.clock.now,
-        )
-        request.headers.update(signed)
-        yield request
-
-
 @pytest.fixture
 async def powercell(client, bound_device, clock):
     """Use the real device registration and credential-authenticated agent protocol."""
-    device = bound_device.identity
     headers = {"Authorization": "Bearer " + bound_device.binding["credential"]}
     async with httpx.AsyncClient(
         base_url=client.base_url,
         headers=headers,
-        auth=SignedAgent(device, clock),
         trust_env=False,
         timeout=10,
     ) as agent:

@@ -45,7 +45,7 @@ async def test_openapi_security_matches_public_and_protected_operations(client):
         for method, operation in operations.items():
             if path.startswith("/v1/github/ci/"):
                 assert operation["security"] == [{"GitHubActionsOIDC": []}]
-            elif (path, method) in public or path.startswith("/acme/"):
+            elif (path, method) in public:
                 assert not operation.get("security"), (path, method)
             else:
                 expected = (
@@ -61,7 +61,6 @@ async def test_openapi_security_matches_public_and_protected_operations(client):
             }
             if path.startswith("/agent/") and path not in {
                 "/agent/v1/session",
-                "/agent/v1/connection/confirm",
                 "/agent/v1/unbind",
                 "/agent/v1/diagnostics/{diagnostic_id}",
                 "/agent/v1/benchmark-results",
@@ -82,7 +81,7 @@ async def test_openapi_security_matches_public_and_protected_operations(client):
 
 
 async def test_openapi_includes_every_required_crud_and_execution_operation(client):
-    """The published contract exposes account/inventory CRUD, the resource catalog and batch execution endpoints."""
+    """Publish inventory, execution and UUID connection routes while retiring device enrollment."""
     paths = (await client.get("/openapi.json")).json()["paths"]
     resources = {
         "users": "user_id",
@@ -109,7 +108,12 @@ async def test_openapi_includes_every_required_crud_and_execution_operation(clie
     assert "get" in paths["/v1/connected-computers"]
     assert "patch" in paths["/v1/connected-computers/{computer_id}/pool"]
     assert "post" in paths["/v1/connected-computers/{computer_id}/pool/reconcile"]
-    assert {"get", "post"} <= paths["/v1/connected-computers/{computer_id}/recovery"].keys()
+    # Only UUID connections and current pool management belong in the live
+    # contract. The old device transfer cannot be resumed after its migration.
+    assert not any(path.startswith(("/v1/agent-enrollments", "/acme/")) for path in paths)
+    assert "/v1/connected-computers/{computer_id}/recovery" not in paths
+    assert "/agent/v1/connection/confirm" not in paths
+    assert {"get", "put", "delete"} <= paths["/v1/computers/{computer_id}/connection"].keys()
 
 
 async def test_resource_contract_describes_inventory_reports_and_server_managed_reservations(

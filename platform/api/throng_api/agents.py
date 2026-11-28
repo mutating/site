@@ -26,6 +26,7 @@ from throng_api.execution import (
     remember,
     replay,
     task_for_agent,
+    task_for_credential,
 )
 from throng_api.models import (
     AgentTask,
@@ -36,7 +37,7 @@ from throng_api.models import (
     Isolate,
     TaskArtifact,
 )
-from throng_api.schemas import Claim, ComputerConnectionConfirmation, SessionStart, TaskComplete
+from throng_api.schemas import Claim, SessionStart, TaskComplete
 from throng_api.security import (
     agent_auth,
     agent_credential_scheme,
@@ -110,26 +111,10 @@ def session_info(computer, now):
     }
 
 
-def confirm_connected_account(computer, credential):
-    if credential.pending_connected_user_id is not None:
-        computer.connected_user_id = credential.pending_connected_user_id
-        credential.pending_connected_user_id = None
-
-
-@router.post("/connection/confirm", status_code=204)
-async def confirm_connection(data: ComputerConnectionConfirmation, request: Request):
-    """Confirm the persisted key without starting a worker or a lease."""
-    async with request.app.state.db.write() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
-        if computer.id != str(data.computer_id):
-            raise HTTPException(404, "Computer not found")
-        confirm_connected_account(computer, credential)
-
-
 @router.post("/session", response_model=out.AgentSession)
 async def start_session(data: SessionStart, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
+        computer = await agent_auth(session, request, require_session=False)
         now = request.app.state.clock()
         namespace = f"agent:{computer.id}"
         payload = data.model_dump(mode="json")
@@ -148,7 +133,6 @@ async def start_session(data: SessionStart, request: Request, idempotency_key: s
                 409, "Session changed; reconcile and clean up before starting again"
             )
         await clean_start(session, computer, now, request.app.state.settings)
-        confirm_connected_account(computer, credential)
         remember(session, namespace, "start_session", idempotency_key, payload, computer.session_id)
         return session_info(computer, now)
 
@@ -163,7 +147,6 @@ async def current_session(request: Request, include_pool: bool = False):
             "session_id": computer.session_id,
             "server_time": now,
             "lease_expires_at": computer.lease_expires_at,
-            "transfer_pending": False,
             "active": bool(
                 computer.online and computer.lease_expires_at and computer.lease_expires_at > now
             ),
@@ -222,7 +205,7 @@ async def claim(data: Claim, request: Request):
             continue
         # Release the transaction before waiting; works across processes/restarts.
         async with request.app.state.db.write() as session:
-            computer = await agent_auth(session, request)
+            computer, credential = await authenticated_agent(session, request)
             now = request.app.state.clock()
             tasks = (
                 await session.scalars(
@@ -270,6 +253,7 @@ async def claim(data: Claim, request: Request):
                 if payload is None:
                     continue
                 task.status = "dispatched"
+                task.agent_credential_id = credential.id
                 task.delivered_at = task.delivered_at or now
                 payload.update(status=task.status, delivered_at=task.delivered_at)
                 delivered.append(payload)
@@ -363,10 +347,8 @@ async def receipt(
 ):
     """Reconcile an exact result without renewing or reviving its original session."""
     async with request.app.state.db.read() as session:
-        computer = await agent_auth(session, request, require_session=False)
-        task = await session.get(AgentTask, str(task_id))
-        if not task or task.computer_id != computer.id or task.session_id != str(original_session):
-            raise HTTPException(404, "Task not assigned to this computer and session")
+        computer, credential = await authenticated_agent(session, request, require_session=False)
+        task = await task_for_credential(session, task_id, credential, original_session)
         accepted = task.completion_hash is not None
         if accepted and task.completion_hash != fingerprint(data.model_dump()):
             raise ProtocolError("completion_conflict", "Task already has a different completion")

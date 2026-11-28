@@ -194,8 +194,7 @@ export function changeComputerPool(change: ComputerPoolChange, companyId: string
         }
       }
       finishComputerPoolMove(move,
-        [403, 404].includes(error.status) || error.detail === "Computer pool changed" ||
-        error.detail === "Computer has an unfinished native transfer", { checkedRevision: error.poolCheckRevision });
+        [403, 404].includes(error.status) || error.detail === "Computer pool changed", { checkedRevision: error.poolCheckRevision });
       throw error;
     }
     finishComputerPoolMove(move, true, { assignment: verifiedPoolAssignment(receipt) });

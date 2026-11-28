@@ -31,12 +31,4 @@ stream {
         listen 0.0.0.0:443;
         proxy_pass {{ proxy_origin_ipv4 }}:443;
     }
-
-    # api.mutating.tech also advertises this mTLS/HTTP2 relay port.
-    # Pass client certificates to the origin and preserve long-lived sessions.
-    server {
-        listen 0.0.0.0:8444;
-        proxy_timeout {{ proxy_relay_idle_timeout }};
-        proxy_pass {{ proxy_origin_ipv4 }}:8444;
-    }
 }

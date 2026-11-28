@@ -5,6 +5,9 @@ from throng_api.models import Computer
 HIDDEN = {
     "password_hash",
     "token_hash",
+    "agent_credential_id",
+    "pool_revoked_credential_hash",
+    "archived_revision",
     "storage_key",
     "avatar_data",
     "background_data",

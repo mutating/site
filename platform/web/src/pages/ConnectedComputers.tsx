@@ -376,7 +376,6 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                                 poolLabel(poolName ?? null, t("personalPool"), t("organizationType"))}
                             </Link>
                           ) : <span>{t("unavailablePool")}</span>}
-                          {computer.transfer_pending && <small>{t("computerTransferPending")}</small>}
                         </div>
                         <span className="status-badge">
                           <span className={online ? "signal-dot" : "signal-dot inactive"} /> {label}

@@ -56,7 +56,6 @@ export function MoveComputerDialog({
   const optionLabels = organizationPoolLabels(options, personal, organization);
   const stale = error instanceof ApiError && error.detail === "Computer pool changed";
   const blocked = error instanceof ApiError && error.detail === "Computer has reserved resources";
-  const pending = error instanceof ApiError && error.detail === "Computer has an unfinished native transfer";
   const cancelled = error instanceof ApiError && error.detail === "Computer pool change was cancelled";
   const denied = error instanceof ApiError && [403, 404].includes(error.status);
   const sourceChanged = Boolean(currentComputer?.pool && (
@@ -65,9 +64,8 @@ export function MoveComputerDialog({
   const checkingPermissions = denied && (
     checkingConnection || Boolean(connectionError) || companies.loading || Boolean(companies.error)
   );
-  const unavailable = !currentComputer?.can_move || sourceChanged || stale || pending || checkingPermissions || poolUpdating;
+  const unavailable = !currentComputer?.can_move || sourceChanged || stale || checkingPermissions || poolUpdating;
   const connectionMessage = sourceChanged ? "computerPoolChanged"
-    : currentComputer?.transfer_pending ? "computerTransferPending"
     : currentComputer && !currentComputer.can_move ? "forbidden"
     : !currentComputer && !checkingConnection && !connectionError ? "notFound"
     : null;
@@ -161,7 +159,7 @@ export function MoveComputerDialog({
         {companies.loading && !companies.data && <Loading />}
         {!current && companies.data && !options.length && <p className="field-help">{t("noPoolDestinations")}</p>}
         {connectionMessage && !error && !busy && <p className="field-help" role="alert">{t(connectionMessage)}</p>}
-        <ErrorBox error={(denied || stale || pending || poolUpdating || !currentComputer) && connectionError} retry={reloadComputers} />
+        <ErrorBox error={(denied || stale || poolUpdating || !currentComputer) && connectionError} retry={reloadComputers} />
         <ErrorBox error={companies.error} retry={companies.reload} />
         <ErrorBox
           error={error}
@@ -169,7 +167,7 @@ export function MoveComputerDialog({
           retry={retryMove && !busy ? () => void confirm(async () => {
             if (!await retryMove()) throw new ApiError(409, "Computer pool change was cancelled");
           }, "retry") : undefined}
-          conflict={stale ? "computerPoolChanged" : blocked ? "computerBusy" : pending ? "computerTransferPending" : cancelled ? "poolChangeCancelled" : "conflict"}
+          conflict={stale ? "computerPoolChanged" : blocked ? "computerBusy" : cancelled ? "poolChangeCancelled" : "conflict"}
         />
         <div className="form-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>{t("cancel")}</button>

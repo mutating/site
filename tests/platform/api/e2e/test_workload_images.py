@@ -132,8 +132,7 @@ async def test_powercell_image_selection_resolves_before_storage_replay_and_agen
     assert response.json()["image"] == reference
     assert (await api.get(f"/v1/isolates/{isolate['id']}")).json()["image"] == reference
     assert [row["image"] for row in (await api.get("/v1/isolates")).json()] == [reference]
-    # Enrollment/proofs have their own HTTP tests. Check the real scheduler's
-    # queued payload without bypassing attestation on the synthetic worker.
+    # Check the payload the scheduler actually queued for the worker.
     await run_once(app)
     async with app.state.db.read() as session:
         task = await session.scalar(

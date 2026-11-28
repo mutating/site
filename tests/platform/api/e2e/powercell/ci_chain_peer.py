@@ -1,4 +1,4 @@
-"""Wire-level workflow harness: real generated bootstrap, API, DB and signed agent.
+"""Wire-level workflow harness for the real generated bootstrap, API, DB and agent.
 
 GitHub's OIDC issuer/API and VM execution are peers. No platform service,
 bootstrap decision, scheduler, persistence or authorization function is mocked.
@@ -249,7 +249,7 @@ class WorkflowChain:
                 assert completed.status_code == 200, (kind, completed.text)
 
     async def pump(self, seconds=2):
-        # Keep the simulated Mac alive through the real signed heartbeat API.
+        # Keep the simulated Mac alive through the agent session heartbeat API.
         # Advance in small slices so tests do not accidentally expire its lease.
         if self.agent:
             remaining = seconds

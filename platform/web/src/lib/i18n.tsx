@@ -544,10 +544,6 @@ const messages = {
   choosePool: ["Выберите пул", "Choose a pool"],
   noPoolDestinations: ["Доступных пулов для переноса пока нет.", "There are no available destination pools."],
   changedPool: ["Вычислительный пул изменён.", "Compute pool changed."],
-  computerTransferPending: [
-    "Подтвердите подключение в приложении на компьютере, чтобы продолжить.",
-    "Confirm the connection in the app on this computer to continue.",
-  ],
   computerBusy: [
     "Ресурсы компьютера зарезервированы. Освободите их и повторите попытку.",
     "This computer has reserved resources. Release them and try again.",

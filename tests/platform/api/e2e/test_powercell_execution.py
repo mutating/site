@@ -11,44 +11,15 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def capacity_report():
-    """Offer the same inventory as the regular worker with explicit runtime policy."""
-    return {
-        "revision": 0,
-        "accepting_work": True,
-        "mode": "idle",
-        "cpu_millis": 2000,
-        "memory_bytes": 2048,
-        "disk_bytes": 8192,
-        "default_isolation": "shared",
-        "network_enabled": False,
-        "internet_only": True,
-        "running_commands": 0,
-        "cpu_used_millis": 0,
-        "memory_used_bytes": 0,
-    }
-
-
-async def test_capabilities_need_no_operator_pki_but_require_device_login(client, api):
-    """Registration is always advertised, while an unknown device still cannot enroll."""
+async def test_capabilities_advertise_the_connection_contract(client, api):
+    """Advertise only the current contract and reject requests to retired registration routes."""
     response = await client.get("/v1/agent-capabilities")
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     body = response.json()
+    assert "powercell.connection.v2" in body["extensions"]
     assert "attestation_required" not in body
-    assert {"powercell.enrollment.v1", "powercell.device.v1"} <= set(body["extensions"])
-    response = await api.post(
-        "/v1/agent-enrollments",
-        headers={"Idempotency-Key": str(uuid4())},
-        json={
-            "device_id": str(uuid4()),
-            "isolation_modes": ["vm", "shared"],
-            "cpu_millis": 2000,
-            "memory_bytes": 2048,
-            "disk_bytes": 8192,
-        },
-    )
-    assert response.status_code == 409
+    assert "powercell.enrollment.v1" not in body["extensions"]
+    assert (await api.post("/v1/agent-enrollments", json={})).status_code == 404
 
 
 async def test_targets_below_reservations_and_revisions_are_atomic(

@@ -88,7 +88,6 @@ class Login(Input):
         min_length=1, max_length=320, validation_alias=AliasChoices("login", "email")
     )
     password: Password = Field(max_length=1024)
-    device_id: UUID | None = None
 
 
 class CompanyInput(Input):
@@ -167,12 +166,6 @@ class ComputerPoolUpdate(Input):
     expected_company_id: UUID | None
     expected_user_id: UUID | None = None
     expected_revision: int | None = Field(default=None, ge=0)
-
-
-class ComputerTransferRecovery(Input):
-    expected_user_id: UUID
-    expected_company_id: UUID | None
-    expected_revision: int = Field(ge=0)
 
 
 class TokenOptions(Input):
@@ -268,10 +261,6 @@ class CommandCreate(Input):
 
 class IDs(Input):
     ids: list[UUID] = Field(min_length=1, max_length=200)
-
-
-class ComputerConnectionConfirmation(Input):
-    computer_id: UUID
 
 
 class SessionStart(Input):
