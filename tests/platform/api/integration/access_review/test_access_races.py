@@ -5,6 +5,8 @@ from uuid import uuid4
 
 import pytest
 
+from tests.platform.api.e2e.powercell.conftest import connect_device
+
 pytestmark = pytest.mark.anyio
 
 
@@ -38,22 +40,33 @@ async def test_computer_list_does_not_mix_authorized_rows_with_new_private_capac
     assert response.status_code == 200 and response.json() == []
 
 
-@pytest.mark.parametrize("paused_agent_computer_lookup", [1, 2], indirect=True)
-async def test_deleted_agent_computer_invalidates_an_authentication_already_in_progress(
-    api, agent_api, computer, paused_agent_computer_lookup
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+@pytest.mark.parametrize("reattach", [False, True])
+async def test_agent_session_rejects_key_retired_during_authentication(
+    client, api, agent_api, computer, paused_agent_computer_lookup, reattach
 ):
-    """Deleting an idle computer after its credential was read produces 401 rather than dereferencing a missing computer and returning 500."""
+    """A started session lookup rejects a key retired before reading its computer.
+
+    Reusing the same UUID for a new connection must not authorize the old key.
+    """
     entered, resume = paused_agent_computer_lookup
+    path = f"/v1/computers/{computer['id']}"
     pending = asyncio.create_task(agent_api.get("/agent/v1/session"))
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)
-        response = await api.delete(f"/v1/computers/{computer['id']}")
+        response = await api.delete(path)
         assert response.status_code == 204, response.text
+        if reattach:
+            revision = (await api.get(f"{path}/connection")).json()["revision"]
+            replacement = await connect_device(api, computer["id"], revision=revision)
     finally:
         resume.set()
         response = await asyncio.wait_for(pending, timeout=5)
     assert response.status_code == 401, response.text
     assert response.json() == {"detail": "Invalid agent credential"}
+    if reattach:
+        agent = {"Authorization": f"Bearer {replacement.binding['credential']}"}
+        assert (await client.get("/agent/v1/session", headers=agent)).status_code == 200
 
 
 @pytest.mark.parametrize("route", ["/users", "/users/me", "/users/{user_id}"])

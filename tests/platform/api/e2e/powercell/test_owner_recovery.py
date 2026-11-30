@@ -1,13 +1,104 @@
 """Account-authorized unbinding and reattachment through the same UUID."""
 
-from hashlib import sha256
 from uuid import uuid4
 
 import pytest
 
-from .conftest import connect_device
+from .conftest import connect_device, connection_payload
 
 pytestmark = pytest.mark.anyio
+
+
+async def test_pool_owner_can_recover_a_mac_registered_by_a_member(
+    api, other_api, other_user, client
+):
+    """A pool administrator can confirm recovery for a member's lost local key.
+
+    The initial conflict and cancellation of a lost PUT reply both provide
+    the revision for explicit recovery. Cancellation by the pool owner leaves
+    the registration in place until the owner confirms unbinding.
+    """
+    company = await api.post("/v1/companies", json={"name": "Recovery pool"})
+    assert company.status_code == 201, company.text
+    company_id = company.json()["id"]
+    membership = await api.post(
+        "/v1/memberships",
+        json={
+            "company_id": company_id,
+            "user_id": other_user["id"],
+            "role": "user",
+            "permissions": ["resources.manage"],
+        },
+    )
+    assert membership.status_code == 201, membership.text
+    computer_id = str(uuid4())
+    device = await connect_device(other_api, computer_id, company_id=company_id)
+    observed = await api.get(device.path)
+    assert observed.status_code == 200, observed.text
+    assert observed.json() == {"connected": True, "revision": 1}
+    revision = observed.json()["revision"]
+    refused = await api.put(
+        device.path, json=connection_payload(f"agt_{uuid4().hex}", revision=revision)
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "computer_recovery_required"
+    assert refused.headers["X-PowerCell-Connection-Revision"] == str(revision)
+
+    bearer = device.binding["credential"]
+    attempt = connection_payload(bearer)
+    survived = await api.request(
+        "DELETE",
+        device.path,
+        json={
+            "expected_revision": attempt["expected_revision"],
+            "credential_hash": attempt["credential_hash"],
+            "protocol_version": attempt["protocol_version"],
+        },
+    )
+    assert survived.status_code == 200, survived.text
+    assert survived.json() == {
+        "unbound": False,
+        "computer_id": computer_id,
+        "revision": revision,
+    }
+    assert (
+        await client.get("/agent/v1/session", headers={"Authorization": f"Bearer {bearer}"})
+    ).status_code == 200
+
+    confirmed = await api.post(
+        f"/v1/computers/{computer_id}/unbind",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={
+            "cleanup_confirmed": True,
+            "expected_revision": revision,
+            "protocol_version": 3,
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert (await api.get(device.path)).json() == {
+        "connected": False,
+        "revision": revision + 1,
+    }
+
+
+@pytest.mark.parametrize("expected_revision", [1, None])
+async def test_versioned_recovery_cannot_unbind_an_unversioned_computer(
+    api, computer, expected_revision
+):
+    """An ordinary computer keeps its owner even if a v3 request omits the revision."""
+    path = f"/v1/computers/{computer['id']}"
+    payload = {"cleanup_confirmed": True, "protocol_version": 3}
+    if expected_revision is not None:
+        payload["expected_revision"] = expected_revision
+    refused = await api.post(
+        f"{path}/unbind",
+        headers={"Idempotency-Key": str(uuid4())},
+        json=payload,
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "computer_connection_changed"
+    owners = (await api.get("/v1/computer-ownerships")).json()
+    assert any(owner["id"] == computer["ownership"]["id"] for owner in owners)
 
 
 @pytest.mark.parametrize("assigned_again", [False, True])
@@ -30,11 +121,18 @@ async def test_owner_can_finish_unbinding_after_the_pool_is_removed(
     assert (await api.get(roster)).json()["items"][0]["pool"] is None
     device = {"Authorization": f"Bearer {credential}"}
     assert (await client.get("/agent/v1/session", headers=device)).status_code == 401
+    renamed = await api.patch(f"/v1/computers/{computer_id}", json={"name": "Retained Mac"})
+    assert renamed.status_code == 200, renamed.text
+    assert (await api.get(bound_device.path)).json() == {
+        "revision": 1,
+        "connected": True,
+    }
 
     recovery = f"/v1/computers/{computer_id}/unbind"
     data = {
         "cleanup_confirmed": True,
-        "expected_credential_hash": sha256(credential.encode()).hexdigest(),
+        "protocol_version": 3,
+        "expected_revision": 1,
     }
     unrelated = await other_api.post(recovery, headers={"Idempotency-Key": str(uuid4())}, json=data)
     assert unrelated.status_code == 404, unrelated.text
@@ -69,7 +167,11 @@ async def test_account_recovery_revokes_credential_and_reuses_device(
         response = await api.post(
             f"/v1/computers/{computer_id}/unbind",
             headers={"Idempotency-Key": "owner-recovery"},
-            json={"cleanup_confirmed": True, "expected_revision": revision},
+            json={
+                "cleanup_confirmed": True,
+                "expected_revision": revision,
+                "protocol_version": 3,
+            },
         )
         assert response.status_code == 200, response.text
     agent = {"Authorization": "Bearer " + bound_device.binding["credential"]}
@@ -91,10 +193,10 @@ async def test_account_recovery_revokes_credential_and_reuses_device(
     ]
 
 
-async def test_account_recovery_honors_both_supplied_connection_conditions(
+async def test_account_recovery_accepts_the_revision_after_an_inventory_edit(
     api, client, bound_device
 ):
-    """A matching fingerprint cannot bypass a stale revision after an inventory update."""
+    """Inventory edits preserve the active revision used for accountable cleanup."""
     computer = f"/v1/computers/{bound_device.binding['computer_id']}"
     path = f"{computer}/unbind"
     key = bound_device.binding["credential"]
@@ -103,16 +205,11 @@ async def test_account_recovery_honors_both_supplied_connection_conditions(
     assert changed.status_code == 200, changed.text
     data = {
         "cleanup_confirmed": True,
-        "expected_credential_hash": sha256(key.encode()).hexdigest(),
+        "protocol_version": 3,
         "expected_revision": revision,
     }
-    delayed = await api.post(path, headers={"Idempotency-Key": str(uuid4())}, json=data)
-    assert delayed.status_code == 409, delayed.text
-    assert delayed.json()["code"] == "computer_connection_changed"
+    assert (await api.get(bound_device.path)).json()["revision"] == revision
     agent = {"Authorization": f"Bearer {key}"}
-    assert (await client.get("/agent/v1/session", headers=agent)).status_code == 200
-
-    data["expected_revision"] = (await api.get(bound_device.path)).json()["revision"]
     headers = {"Idempotency-Key": str(uuid4())}
     for _ in range(2):
         confirmed = await api.post(path, headers=headers, json=data)
@@ -124,13 +221,14 @@ async def test_account_recovery_honors_both_supplied_connection_conditions(
 async def test_delayed_owner_unbind_leaves_the_new_connection_active(
     api, other_api, client, bound_device, new_owner
 ):
-    """Delayed recovery scoped by an old key or revision leaves its replacement running."""
+    """Delayed recovery scoped by an old revision leaves its replacement running."""
     computer_id = bound_device.binding["computer_id"]
     old_key = bound_device.binding["credential"]
     old_revision = (await api.get(bound_device.path)).json()["revision"]
     stale = {
         "cleanup_confirmed": True,
-        "expected_credential_hash": sha256(old_key.encode()).hexdigest(),
+        "protocol_version": 3,
+        "expected_revision": old_revision,
     }
     unbound = await client.post(
         "/agent/v1/unbind",
@@ -153,15 +251,17 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
     delayed = await api.post(path, headers={"Idempotency-Key": str(uuid4())}, json=stale)
     assert delayed.status_code == 200, delayed.text
     assert delayed.json() == {"unbound": True, "computer_id": computer_id}
-    revision_conflict = await owner_api.post(
+    future = await owner_api.post(
         path,
         headers={"Idempotency-Key": str(uuid4())},
-        json={"cleanup_confirmed": True, "expected_revision": old_revision},
+        json={**stale, "expected_revision": revision + 2},
     )
-    assert revision_conflict.status_code == 409, revision_conflict.text
-    assert revision_conflict.json()["code"] == "computer_connection_changed"
+    assert future.status_code == 409, future.text
+    assert future.json()["code"] == "computer_connection_changed"
     unspecified = await owner_api.post(
-        path, headers={"Idempotency-Key": str(uuid4())}, json={"cleanup_confirmed": True}
+        path,
+        headers={"Idempotency-Key": str(uuid4())},
+        json={"cleanup_confirmed": True},
     )
     assert unspecified.status_code == 409, unspecified.text
     session = await client.get("/agent/v1/session", headers=new_agent)
@@ -170,7 +270,8 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
 
     current = {
         "cleanup_confirmed": True,
-        "expected_credential_hash": sha256(new_device.binding["credential"].encode()).hexdigest(),
+        "protocol_version": 3,
+        "expected_revision": (await owner_api.get(bound_device.path)).json()["revision"],
     }
     headers = {"Idempotency-Key": str(uuid4())}
     assert (await owner_api.post(path, headers=headers, json=current)).status_code == 200
@@ -178,13 +279,14 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
 
 
 async def test_delayed_cleanup_preserves_a_reconnection_without_a_pool(api, client, bound_device):
-    """Only the replacement's own revoked key can unlink it after its pool is removed.
+    """Only the replacement's own revision can unlink it after its pool is removed.
 
     A delayed cleanup for the previous connection must leave the newer entry
     connected even when the account is the same and no active credential remains.
     """
     computer_id = bound_device.binding["computer_id"]
     old_key = bound_device.binding["credential"]
+    old_revision = (await api.get(bound_device.path)).json()["revision"]
     unbound = await client.post(
         "/agent/v1/unbind",
         headers={"Authorization": f"Bearer {old_key}", "Idempotency-Key": str(uuid4())},
@@ -192,23 +294,25 @@ async def test_delayed_cleanup_preserves_a_reconnection_without_a_pool(api, clie
     )
     assert unbound.status_code == 200, unbound.text
     revision = (await api.get(bound_device.path)).json()["revision"]
-    replacement = await connect_device(api, computer_id, revision=revision)
+    await connect_device(api, computer_id, revision=revision)
+    replacement_revision = (await api.get(bound_device.path)).json()["revision"]
     ownerships = (await api.get("/v1/computer-ownerships")).json()
     ownership = next(row for row in ownerships if row["computer_id"] == computer_id)
     removed = await api.delete(f"/v1/computer-ownerships/{ownership['id']}")
     assert removed.status_code == 204, removed.text
 
     roster = "/v1/connected-computers"
-    for key, expected_total in ((old_key, 1), (replacement.binding["credential"], 0)):
+    for target, expected_total in ((old_revision, 1), (replacement_revision, 0)):
         cleaned = await api.post(
             f"/v1/computers/{computer_id}/unbind",
             headers={"Idempotency-Key": str(uuid4())},
             json={
                 "cleanup_confirmed": True,
-                "expected_credential_hash": sha256(key.encode()).hexdigest(),
+                "protocol_version": 3,
+                "expected_revision": target,
             },
         )
-        assert cleaned.json() == {"unbound": True, "computer_id": computer_id}
+        assert cleaned.status_code == 200, cleaned.text
         assert (await api.get(roster)).json()["total"] == expected_total
 
 
@@ -223,9 +327,8 @@ async def test_account_cleanup_acknowledges_a_deleted_computer(api, bound_device
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "cleanup_confirmed": True,
-            "expected_credential_hash": sha256(
-                bound_device.binding["credential"].encode()
-            ).hexdigest(),
+            "protocol_version": 3,
+            "expected_revision": revision - 1,
         },
     )
     assert response.status_code == 200, response.text
@@ -246,14 +349,67 @@ async def test_account_cleanup_acknowledges_a_key_already_unbound_elsewhere(
     )
     assert unbound.status_code == 200, unbound.text
     revision = (await api.get(bound_device.path)).json()["revision"]
-    response = await api.post(
-        f"/v1/computers/{computer_id}/unbind",
-        headers={"Idempotency-Key": str(uuid4())},
-        json={
-            "cleanup_confirmed": True,
-            "expected_credential_hash": sha256(key.encode()).hexdigest(),
-        },
-    )
+    path = f"/v1/computers/{computer_id}/unbind"
+    headers = {"Idempotency-Key": str(uuid4())}
+    data = {
+        "cleanup_confirmed": True,
+        "protocol_version": 3,
+        "expected_revision": revision - 1,
+    }
+    response = await api.post(path, headers=headers, json=data)
     assert response.status_code == 200, response.text
     assert response.json() == {"unbound": True, "computer_id": computer_id}
     assert (await api.get(bound_device.path)).json()["revision"] == revision
+
+    replacement = await connect_device(api, computer_id, revision=revision)
+    repeated = await api.post(path, headers=headers, json=data)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json() == response.json()
+    different = await api.post(
+        path, headers=headers, json={**data, "expected_revision": revision + 1}
+    )
+    assert different.status_code == 409, different.text
+    assert different.json()["code"] == "idempotency_conflict"
+    agent = {"Authorization": f"Bearer {replacement.binding['credential']}"}
+    assert (await client.get("/agent/v1/session", headers=agent)).status_code == 200
+
+
+@pytest.mark.parametrize("password_login", [True, False])
+async def test_removing_a_pool_fences_requests_prepared_before_the_removal(
+    api, client, user, password_login
+):
+    """A delayed PUT or cancel cannot undo pool removal or skip account cleanup.
+
+    A password registration retains its old cleanup revision while unpooled.
+    An API-token registration has no such account binding and advances its revision.
+    """
+    headers = user["headers"]
+    if not password_login:
+        token = await api.post(
+            "/v1/api-tokens",
+            json={"user_id": user["id"], "name": "Worker", "scopes": ["manage"]},
+        )
+        assert token.status_code == 201, token.text
+        headers = {"Authorization": "Bearer " + token.json()["token"]}
+    path = f"/v1/computers/{uuid4()}/connection"
+    assert (
+        await client.put(path, headers=headers, json=connection_payload(f"agt_{uuid4().hex}"))
+    ).status_code == 200
+    revision = (await client.get(path, headers=headers)).json()["revision"]
+    pending = connection_payload(f"agt_{uuid4().hex}", revision=revision)
+    receipt = {
+        key: pending[key] for key in ("protocol_version", "credential_hash", "expected_revision")
+    }
+    (owner,) = (await api.get("/v1/computer-ownerships")).json()
+    assert (await api.delete(f"/v1/computer-ownerships/{owner['id']}")).status_code == 204
+
+    delayed = await client.put(path, headers=headers, json=pending)
+    assert delayed.status_code == 409, delayed.text
+    assert delayed.json()["code"] == (
+        "computer_recovery_required" if password_login else "computer_connection_changed"
+    )
+    assert (await client.request("DELETE", path, headers=headers, json=receipt)).status_code == 200
+    assert (await client.get(path, headers=headers)).json() == {
+        "revision": revision + int(not password_login),
+        "connected": password_login,
+    }

@@ -25,7 +25,7 @@ from throng_api.models import (
 )
 from throng_api.resource_ledger import change_resource
 from throng_api.transport import ProtocolError
-from throng_api.workload_images import supports_image
+from throng_api.workload_images import POWERCELL_GUESTS, supports_image
 
 TERMINAL = frozenset({"completed", "cancelled", "timed_out", "isolate_failed", "failed"})
 TASK_TERMINAL = frozenset({"completed", "failed", "obsolete"})
@@ -260,7 +260,8 @@ async def clean_start(session, computer, now, settings):
         await release_reservation(session, isolate, now)
         isolate.destroyed_at = now
     computer.reset_capacity_report()
-    computer.accepting_work = True
+    # Power Cell publishes its effective limits and policy for each new session.
+    computer.accepting_work = computer.runtime not in POWERCELL_GUESTS
     computer.session_id = new_id()
     computer.online = True
     computer.last_seen_at = now
@@ -277,13 +278,14 @@ async def task_for_agent(session, task_id, computer):
     return task
 
 
-async def task_for_credential(session, task_id, credential, session_id):
-    """Authorize historical task evidence across sessions of the issuing credential."""
+async def task_for_evidence(session, task_id, computer, credential, session_id):
+    """Scope task evidence to its assignment and, for Power Cell, its connection."""
     task = await session.get(AgentTask, str(task_id))
     if (
         not task
-        or task.agent_credential_id != credential.id
+        or task.computer_id != computer.id
         or (session_id is not None and task.session_id != str(session_id))
+        or (computer.runtime in POWERCELL_GUESTS and task.agent_credential_id != credential.id)
     ):
         raise HTTPException(404, "Task not assigned to this computer and session")
     return task

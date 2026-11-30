@@ -19,6 +19,7 @@ def connection_payload(key, *, revision=0, **overrides):
         "assign_pool": True,
         "credential_hash": sha256(key.encode()).hexdigest(),
         "expected_revision": revision,
+        "protocol_version": 3,
         **overrides,
     }
 
@@ -31,6 +32,16 @@ async def connect_device(api, computer_id, **overrides):
     assert response.status_code == 200, response.text
     assert response.json() == {"computer_id": str(computer_id)}
     return SimpleNamespace(binding={**response.json(), "credential": credential}, path=path)
+
+
+async def report_capacity(client, headers, report):
+    """Publish the policy required before a Power Cell session can accept work."""
+    response = await client.post(
+        "/agent/v1/capacity",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json=report,
+    )
+    assert response.status_code == 200, response.text
 
 
 @pytest.fixture

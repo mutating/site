@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import String, and_, cast, delete, func, or_, select, true, union_all, update
 from sqlalchemy.orm import aliased, load_only
 
@@ -70,7 +71,7 @@ from throng_api.sharing import (
     member_with_profile,
     resolve_user,
 )
-from throng_api.transport import ProtocolError
+from throng_api.transport import ProtocolError, platform_redirect
 
 public_router = APIRouter(prefix="/v1", tags=["accounts"])
 router = APIRouter(prefix="/v1", tags=["accounts"], dependencies=[Depends(access_token_scheme)])
@@ -94,6 +95,11 @@ async def validate_owner(session, principal, data):
 def reject_personal_company_tokens(principal, company_id):
     if company_id and modern_personal(principal):
         raise HTTPException(403, "Personal API tokens cannot manage organization tokens")
+
+
+@public_router.get("/registration/browser", response_class=RedirectResponse, status_code=303)
+async def registration_browser(request: Request):
+    return platform_redirect(request, "/register")
 
 
 @public_router.post("/users", status_code=201, response_model=UserOut)

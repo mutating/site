@@ -7,7 +7,7 @@ import sqlalchemy as sa
 from alembic import op
 from alembic.util import CommandError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from sqlalchemy.util import await_only
 
 revision = "0030"
@@ -36,7 +36,12 @@ async def retire_connections(connection, identifiers):
         )
         now = datetime.now(UTC)
         for identifier in identifiers:
-            computer = await session.get(Computer, identifier)
+            # The retirement marker is added only after this migration.
+            computer = await session.get(
+                Computer,
+                identifier,
+                options=[defer(Computer.deleted_at), defer(Computer.unassigned_pool_revision)],
+            )
             await detach_computer(session, computer, now)
             computer.enabled = False
         await session.flush()
@@ -49,11 +54,14 @@ def move_ci_selections(connection, computers, old_computers):
 
     mapping = {}
     for row in old_computers:
-        if row.client_key:
-            try:
-                mapping[row.id] = str(UUID(row.client_key))
-            except ValueError:
-                continue
+        if not row.client_key:
+            continue
+        try:
+            local_id = UUID(row.client_key)
+        except ValueError:
+            continue
+        if local_id.version == 4:
+            mapping[row.id] = str(local_id)
     if not mapping:
         return
     existing = set(connection.execute(sa.select(computers.c.id)).scalars())
@@ -80,13 +88,14 @@ def move_ci_selections(connection, computers, old_computers):
 
 def upgrade():
     connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     uuid = sa.Uuid(as_uuid=False)
     computers = sa.table(
         "computers",
         sa.column("id", uuid),
         sa.column("device_id", uuid),
         sa.column("runtime", sa.String()),
-        sa.column("session_id", uuid),
     )
     devices = sa.table("devices", sa.column("id", uuid), sa.column("client_key", sa.String()))
     old_computers = connection.execute(
@@ -120,28 +129,6 @@ def upgrade():
     op.add_column("agent_tasks", sa.Column("agent_credential_id", uuid))
     if old_computers:
         await_only(retire_connections(connection, (row.id for row in old_computers)))
-    tasks = sa.table(
-        "agent_tasks",
-        sa.column("computer_id", uuid),
-        sa.column("session_id", uuid),
-        sa.column("delivered_at"),
-        sa.column("agent_credential_id", uuid),
-    )
-    credentials = sa.table(
-        "agent_credentials", sa.column("id", uuid), sa.column("computer_id", uuid)
-    )
-    # Only the session still associated with a live credential identifies its original key.
-    issuing_key = (
-        sa.select(credentials.c.id)
-        .join(computers, computers.c.id == credentials.c.computer_id)
-        .where(computers.c.id == tasks.c.computer_id, computers.c.session_id == tasks.c.session_id)
-        .scalar_subquery()
-    )
-    connection.execute(
-        tasks.update()
-        .where(tasks.c.delivered_at.is_not(None), issuing_key.is_not(None))
-        .values(agent_credential_id=issuing_key)
-    )
     with op.batch_alter_table("agent_credentials") as batch:
         batch.drop_constraint(PENDING_TRANSFER_FK, type_="foreignkey")
         batch.drop_column("pending_connected_user_id")

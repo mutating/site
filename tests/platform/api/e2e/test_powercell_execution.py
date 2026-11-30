@@ -16,7 +16,7 @@ async def test_capabilities_advertise_the_connection_contract(client, api):
     response = await client.get("/v1/agent-capabilities")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert "powercell.connection.v2" in body["extensions"]
+    assert "powercell.connection.v3" in body["extensions"]
     assert "attestation_required" not in body
     assert "powercell.enrollment.v1" not in body["extensions"]
     assert (await api.post("/v1/agent-enrollments", json={})).status_code == 404
@@ -387,6 +387,45 @@ async def test_diagnostic_quota_expires_and_metadata_without_task_is_allowed(
         json={"id": ids[2], "created": clock.now.isoformat(), "message": "after retention"},
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("settings", [{"max_computer_diagnostics_bytes": 400}], indirect=True)
+@pytest.mark.parametrize("membership", ["admin"], indirect=True)
+async def test_ordinary_diagnostic_access_and_quota_after_a_computer_transfer(
+    api, agent_api, other_api, other_user, computer, company, membership, clock, client
+):
+    """Ordinary diagnostics require current computer access and share a worker-wide quota.
+
+    Transfer the computer away from the original report owner. A new owner and
+    key do not reset the quota or grant access to reports from another owner.
+    """
+
+    def report(identifier):
+        return {"id": identifier, "created": clock.now.isoformat(), "message": "x" * 150}
+
+    first, second = (str(uuid4()) for _ in range(2))
+    prefix = "/agent/v1/diagnostics"
+    first_reply = await agent_api.put(f"{prefix}/{first}", json=report(first))
+    assert first_reply.status_code == 200, first_reply.text
+    computer_url = f"/v1/computers/{computer['id']}"
+    diagnostic = f"{computer_url}/diagnostics/{first}"
+    assert (await api.get(diagnostic)).json() == report(first)
+    ownership = f"/v1/computer-ownerships/{computer['ownership']['id']}"
+    assert (await api.patch(ownership, json={"company_id": company["id"]})).status_code == 200
+    transferred = await other_api.patch(ownership, json={"user_id": other_user["id"]})
+    assert transferred.status_code == 200, transferred.text
+    key = await other_api.post(f"{computer_url}/credentials")
+    assert key.status_code == 201, key.text
+    uploaded = await client.put(
+        f"{prefix}/{second}",
+        headers={"Authorization": f"Bearer {key.json()['token']}"},
+        json=report(second),
+    )
+    assert (
+        (await api.get(diagnostic)).status_code,
+        (await other_api.get(diagnostic)).status_code,
+        uploaded.status_code,
+    ) == (404, 404, 409)
 
 
 @pytest.mark.parametrize(

@@ -50,12 +50,29 @@ async def test_no_mac_fails_immediately_and_cannot_be_scheduled_later(
 # acknowledging preparation, including exact machine and runtime restrictions.
 @pytest.mark.parametrize(
     "constraint",
-    ["offline", "disabled", "lease", "cpu", "memory", "disk", "image", "isolation", "computer"],
+    [
+        "offline",
+        "disabled",
+        "lease",
+        "cpu",
+        "memory",
+        "disk",
+        "image",
+        "isolation",
+        "computer",
+        "os",
+        "architecture",
+        "runtime",
+    ],
 )
 async def test_ineligible_mac_fails_without_waiting(
     client, route, ci_peer, powercell, app, clock, constraint
 ):
-    """Apply each scheduler eligibility constraint before returning preparation."""
+    """Apply each scheduler constraint before returning preparation.
+
+    Change one field of an otherwise eligible worker at a time. The three
+    guest profile cases catch missing OS, architecture or runtime predicates.
+    """
     async with app.state.db.write() as session:
         computer = await session.get(Computer, powercell.computer_id)
         if constraint == "offline":
@@ -74,6 +91,8 @@ async def test_ineligible_mac_fails_without_waiting(
             computer.capacity_report = {**computer.capacity_report, "image_families": ["ubuntu"]}
         elif constraint == "isolation":
             computer.isolation_modes = ["container"]
+        elif constraint in {"os", "architecture", "runtime"}:
+            setattr(computer, constraint, "incompatible")
         else:
             (await session.get(CIRoute, route["id"])).computer_ids = [str(uuid4())]
     result = (await reserve(client, route, ci_peer)).json()

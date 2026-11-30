@@ -7,19 +7,19 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 
 from throng_api import outputs as out
 from throng_api.agents import AGENT_SESSION_DOCS
 from throng_api.artifacts import BINARY_UPLOAD_DOCS
 from throng_api.availability import sync_capacity
-from throng_api.computers import computer_for_user
+from throng_api.computers import advance_connection, computer_for_user, mark_connection_used
 from throng_api.execution import (
     fail_isolate,
     fingerprint,
     invalidate_computer,
     release_reservation,
-    task_for_credential,
+    task_for_evidence,
 )
 from throng_api.models import (
     CPU_RESOURCE_ID,
@@ -29,6 +29,7 @@ from throng_api.models import (
     AgentMutation,
     Computer,
     ComputerOwnership,
+    ConnectionState,
     Isolate,
 )
 from throng_api.powercell_schemas import (
@@ -54,6 +55,7 @@ from throng_api.security import (
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/agent/v1",
@@ -209,8 +211,6 @@ async def detach_computer(session, computer, now, actor_id=None):
         )
         await session.delete(owner)
     computer.connected_user_id = None
-    computer.pool_revoked_credential_hash = None
-    computer.advance_connection_revision()
     computer.session_id = None
     await session.execute(delete(AgentCredential).where(AgentCredential.computer_id == computer.id))
 
@@ -233,37 +233,25 @@ async def recover_unbind(
             return previous
         identifier = str(computer_id)
         response = {"unbound": True, "computer_id": identifier}
-        computer = None
-        if data.expected_credential_hash is not None:
-            current_hash = await session.scalar(
-                select(AgentCredential.token_hash).where(AgentCredential.computer_id == identifier)
-            )
-            if current_hash != data.expected_credential_hash:
-                if current_hash is not None:
-                    return response
-                # The signed-in account can finish unbinding the same key after pool removal.
-                computer = await session.scalar(
-                    select(Computer).where(
-                        Computer.id == identifier,
-                        Computer.pool_revoked_credential_hash == data.expected_credential_hash,
-                        Computer.connected_user_id == Computer.registered_by_user_id,
-                        ~select(ComputerOwnership.id)
-                        .where(ComputerOwnership.computer_id == identifier)
-                        .exists(),
-                    )
+        state = await session.get(ConnectionState, identifier)
+        if state is None:
+            if data.protocol_version is not None or data.expected_revision is not None:
+                raise ProtocolError(
+                    "computer_connection_changed", "Computer connection has changed"
                 )
-                if computer is None:
-                    return response
-                if computer.registered_by_user_id != principal.user_id:
-                    raise HTTPException(404, "Computer not found")
-        if computer is None:
-            computer = await computer_for_user(session, principal, computer_id, admin=True)
-        check_revision = data.expected_revision is not None or (
-            computer.connection_revision is not None and data.expected_credential_hash is None
-        )
-        if check_revision and computer.connection_revision != data.expected_revision:
+        elif data.protocol_version != 3 or data.expected_revision is None:
+            raise ProtocolError(
+                "computer_connection_changed", "A versioned connection revision is required"
+            )
+        elif data.expected_revision > state.revision:
             raise ProtocolError("computer_connection_changed", "Computer connection has changed")
-        await detach_computer(session, computer, request.app.state.clock(), principal.actor_id)
+        # A lower revision has already been retired. Store the same acknowledgement
+        # as an exact unbind so a retry cannot affect the replacement connection.
+        if state is None or data.expected_revision == state.revision:
+            computer = await computer_for_user(session, principal, computer_id, admin=True)
+            await detach_computer(session, computer, request.app.state.clock(), principal.actor_id)
+            if state is not None:
+                state.revision += 1
         mutation_save(
             session,
             request,
@@ -303,6 +291,7 @@ async def unbind(data: Cleanup, request: Request, idempotency_key: str = Header(
         computer = await agent_auth(session, request, require_session=False)
         now = request.app.state.clock()
         await detach_computer(session, computer, now)
+        await advance_connection(session, computer.id)
         response = {"unbound": True, "computer_id": computer.id}
         mutation_save(session, request, "unbind", idempotency_key, payload, response)
         return response
@@ -338,7 +327,7 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
     async with request.app.state.db.write() as session:
         computer, credential = await authenticated_agent(session, request, require_session=False)
         task = (
-            await task_for_credential(session, data.task_id, credential, data.session_id)
+            await task_for_evidence(session, data.task_id, computer, credential, data.session_id)
             if data.task_id
             else None
         )
@@ -363,15 +352,18 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
             days=settings.diagnostic_retention_days
         ):
             raise HTTPException(422, "Diagnostic timestamp is outside the retention window")
-        used = await session.scalar(
-            select(func.coalesce(func.sum(AgentDiagnostic.size_bytes), 0)).where(
-                AgentDiagnostic.computer_id == computer.id,
+        usage = select(func.coalesce(func.sum(AgentDiagnostic.size_bytes), 0)).where(
+            AgentDiagnostic.computer_id == computer.id
+        )
+        if computer.runtime in POWERCELL_GUESTS:
+            usage = usage.where(
                 AgentDiagnostic.user_id == owner.user_id,
                 AgentDiagnostic.company_id == owner.company_id,
             )
-        )
+        used = await session.scalar(usage)
         if used + len(content) > settings.max_computer_diagnostics_bytes:
             raise HTTPException(409, "Computer diagnostic quota exceeded")
+        await mark_connection_used(session, computer.id)
         session.add(
             AgentDiagnostic(
                 computer_id=computer.id,
@@ -392,19 +384,32 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
 
 @user_router.get("/computers/{computer_id}/diagnostics/{diagnostic_id}", response_class=Response)
 async def read_diagnostic(computer_id: UUID, diagnostic_id: UUID, request: Request):
-    async with request.app.state.db.read() as session:
+    async with request.app.state.db.read(snapshot=True) as session:
         principal = await authenticate(session, request)
-        row = await session.scalar(
-            select(AgentDiagnostic)
+        result = await session.execute(
+            select(AgentDiagnostic, Computer.runtime)
             .join(Computer, Computer.id == AgentDiagnostic.computer_id)
+            .outerjoin(ConnectionState, ConnectionState.computer_id == Computer.id)
             .where(
                 AgentDiagnostic.computer_id == str(computer_id),
                 AgentDiagnostic.id == str(diagnostic_id),
                 AgentDiagnostic.expires_at > request.app.state.clock(),
+                or_(
+                    Computer.deleted_at.is_(None),
+                    # Migration retired old Power Cell entries without a connection revision.
+                    and_(
+                        Computer.runtime.in_(tuple(POWERCELL_GUESTS)),
+                        ConnectionState.computer_id.is_(None),
+                    ),
+                ),
             )
         )
-        if row is None:
+        match = result.one_or_none()
+        if match is None:
             raise HTTPException(404, "Diagnostic not found")
+        row, runtime = match
+        if runtime not in POWERCELL_GUESTS:
+            await computer_for_user(session, principal, computer_id, admin=True)
         await owner_access(session, principal, row, admin=True)
         await session.refresh(row, ["content"])
         return Response(

@@ -12,28 +12,35 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize(
-    ("settings", "destination"),
+    ("path", "destination"),
+    [("connected-computers/browser", "/compute/computers"), ("registration/browser", "/register")],
+)
+@pytest.mark.parametrize(
+    ("settings", "origin"),
     [
-        ({}, "/compute/computers"),
+        ({}, ""),
         (
             {
                 "browser_origins": ["https://dev.example", "https://office.example:9443"],
                 "platform_origin": "https://office.example:9443",
             },
-            "https://office.example:9443/compute/computers",
+            "https://office.example:9443",
         ),
     ],
     indirect=["settings"],
 )
-async def test_native_browser_link_uses_the_platform_origin(client, settings, destination):
-    """Resolve the native Compute link using the configured cabinet origin."""
+async def test_native_browser_link_uses_the_platform_origin(
+    client, settings, origin, path, destination
+):
+    """Open the native Compute and registration links on the cabinet or shared origin."""
     response = await client.get(
-        "/v1/connected-computers/browser",
+        f"/v1/{path}",
+        headers={"Host": "unrelated.example"},
         params={"next": "https://unrelated.example"},
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text
-    assert response.headers["location"] == destination
+    assert response.headers["location"] == origin + destination
     assert response.headers["cache-control"] == "no-store"
 
 

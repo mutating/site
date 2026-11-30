@@ -8,8 +8,10 @@ expose a stable `code`:
 Do not interpret every HTTP 409 as an expired session or a successful delivery.
 
 `POST /agent/v1/tasks/{task_id}/receipt` accepts the same TaskComplete JSON as
-`complete`, the current agent bearer and the **original**
-`X-Agent-Session`. It returns
+`complete` and the **original** `X-Agent-Session`. An ordinary worker uses the
+current bearer for the same computer. Power Cell uses the bearer that originally
+received the task. Either can reconcile the assignment from a new session. The
+response is
 `{ "accepted": bool, "active": bool, "task_status": string }`.
 
 * `accepted` confirms that this exact normalized completion was committed earlier.
@@ -20,8 +22,8 @@ Do not interpret every HTTP 409 as an expired session or a successful delivery.
   settled locally without treating its unaccepted result as confirmation of a
   linked run's delivery.
 * Receipt lookup does not renew leases, dispatch work, change completion state or
-  revive execution rights. It returns 404 unless the task belongs to the
-  authenticated computer and the supplied original session.
+  revive execution rights. With a valid bearer it returns `404` for a different
+  computer or original session, or for a different Power Cell binding.
 
 `ack` and `started` are already repeatable while their assignment is active.
 `complete` deduplicates normalized content; artifact PUTs deduplicate size/SHA-256.

@@ -172,9 +172,9 @@ Swagger UI поддерживает кнопку Authorize. Регистраци
 В Swagger выберите **Authorize → AccessToken** и вставьте только значение
 `access_token`, без слова `Bearer`. Для `/agent/v1/*` используется отдельное поле
 **AgentCredential**: туда вводится credential компьютера, а в параметр
-`X-Agent-Session` конкретного запроса — UUID активной сессии. Для создания и чтения
-сессии этот заголовок не нужен. Поля бинарной загрузки отправляют файл непосредственно
-в HTTP-теле с `Content-Type: application/octet-stream`.
+`X-Agent-Session` для операций активной сессии — её UUID. При [сверке результата](docs/network-recovery.md)
+передавайте UUID исходной сессии задания. Поля бинарной загрузки отправляют
+файл непосредственно в HTTP-теле с `Content-Type: application/octet-stream`.
 
 Вход выдаёт случайный непрозрачный credential `thr_…` со всеми тремя scopes на 24 часа
 по умолчанию (`THRONG_LOGIN_TOKEN_SECONDS`). Его хэш хранится в `login_sessions`;

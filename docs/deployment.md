@@ -299,10 +299,12 @@ API доступен на `http://127.0.0.1:8000`, кабинет — на
 `THRONG_BROWSER_SECURE_COOKIE=false`. Для Vite также используйте
 `platform/web/.env.example`. Адрес API должен быть доступен браузеру.
 
-`THRONG_PLATFORM_ORIGIN` задаёт адрес кабинета для перехода из настроек Power Cell.
+`THRONG_PLATFORM_ORIGIN` задаёт адрес кабинета для ссылок регистрации и списка
+компьютеров в Power Cell.
 Укажите origin кабинета в `THRONG_BROWSER_ORIGINS`. Для браузерной сессии
-API и кабинет используют один сайт и схему. При общем origin переход работает
-по пути `/compute/computers`.
+API и кабинет используют один сайт и схему. При общем origin можно опустить
+`THRONG_PLATFORM_ORIGIN`. API перенаправит браузер на `/register` или
+`/compute/computers` на том же origin.
 
 Общая команда применяет миграции, ждёт готовности API, запускает кабинет и
 останавливает оба процесса по Ctrl+C/SIGTERM. Неожиданное завершение любого
@@ -379,14 +381,140 @@ nginx-конфиг `/etc/nginx/sites-available/throng`. Сертификат д�
 
 Сохраните резервную копию SQLite и запустите обычный деплой API через Ansible.
 Миграция `0030` завершает предыдущие подключения Power Cell и сохраняет историю
-компьютеров и заданий. После миграции владельцы подключают Mac обновлённым
-приложением. Для отката требуется резервная копия базы до миграции.
+компьютеров и заданий. После этой миграции владельцы подключают Mac обновлённым
+приложением. Выберите прежний пул при подключении, чтобы Mac снова получал его
+задания. Миграция `0031` сохраняет историю удалённых компьютеров. Миграция
+`0032` переносит ревизии подключений в единую запись на UUID и вводит протокол
+`powercell.connection.v3`. Выпускайте API и приложение согласованной парой.
+Для возвращения старых записей о попытках нужна резервная копия базы.
 
-На origin примените `infra/playbooks/setup-platform.yml` для очистки старого
-hook продления сертификата. Для выделенного прокси
-`infra/playbooks/setup-proxy.yml` обновляет слушатели, удаляет правило для
-бывшего порта Power Cell и проверяет HTTPS.
+На origin примените `infra/playbooks/setup-platform.yml` для удаления старого
+hook продления сертификата и помеченного правила UFW для relay. Для firewalld
+сначала подтвердите, что порт в нужной зоне использовался только для relay,
+затем передайте эту зону в `retired_powercell_firewalld_zone`.
+Для выделенного прокси
+`infra/playbooks/setup-proxy.yml` обновляет слушатели, удаляет помеченное правило
+UFW для бывшего порта Power Cell и проверяет HTTPS.
+После окна отката на ранее настроенном origin удалите через Ansible старые
+параметры `THRONG_POWERCELL_*` из `/etc/throng/throng.env` и каталог
+`/etc/throng/powercell` с материалами прежнего relay. Рабочий HTTPS nginx
+использует сертификат из `/etc/letsencrypt/live`.
 
 Перед распространением приложения проверьте, что `GET /v1/agent-capabilities`
-возвращает `powercell.connection.v2`. Затем проверьте подключение, получение
+возвращает `powercell.connection.v3`. Затем проверьте подключение, получение
 задания из пула, отвязку и повторное подключение с тем же идентификатором.
+
+## CI и SSH-секреты
+
+[Deploy production](../.github/workflows/deploy.yml) запускается при каждом push
+в `main` и вручную через `workflow_dispatch`. Деплои идут по очереди в группе
+`production-deployment`. [Проверки](../.github/workflows/tests.yml) выполняются
+отдельным workflow.
+
+| Секрет | Значение |
+| --- | --- |
+| `DEPLOY_HOST` | Публичный адрес сервера, доступный из GitHub |
+| `DEPLOY_PORT` | Порт SSH |
+| `DEPLOY_USER` | Пользователь деплоя из Ansible |
+| `DEPLOY_PASSWORD` | Пароль этого пользователя |
+
+Публичный SSH-ключ закреплён в [deploy/known_hosts](../deploy/known_hosts) под
+именем `mutating-production`. После пересоздания сервера ключ сверяют через
+доверенный канал и обновляют эту запись. Пользователь деплоя записывает релизы
+в `/opt/mutating/releases/` и Python в `/opt/mutating/python/`. Миграции и backup
+запускаются от `throng` внутри установленного Ansible скрипта активации.
+
+## Что происходит при обновлении
+
+1. CI собирает Hugo и кабинет, загружает новый каталог релиза и готовит его
+   Python-окружение. Действующее приложение обслуживает запросы во время подготовки.
+2. Скрипт активации берёт блокировку, проверяет место, останавливает сервис и
+   сохраняет согласованную копию SQLite с данными из WAL в
+   `/var/lib/throng/backups/<release>-<timestamp>/throng.db`. Helper публикует копию
+   после проверки целостности.
+3. Alembic применяет миграции до `head`. При ошибке на этом этапе скрипт
+   восстанавливает копию и возвращает прежний сервис.
+4. Скрипт переключает `/opt/mutating/current`, запускает сервис, проверяет готовность
+   API и кабинета и публикует Hugo. CI затем проверяет публичные HTTPS и CORS.
+
+Активация работает на сервере независимо от наблюдателя CI. После обрыва связи
+сверьте `.activation/output.log` и `.activation/status` в каталоге релиза через
+Ansible. Код `0` в `status` подтверждает завершение. После успешно применённой
+миграции неудачный старт оставляет новую БД для диагностики. Для отката такого
+релиза остановите писателей через Ansible, сопоставьте выбранный релиз с резервной
+копией и восстановите пару в рамках одной операции. Учтите принятые после
+резервного копирования записи перед восстановлением.
+
+Установленный helper [sqlite_backup.py](../deploy/sqlite_backup.py) проверяет
+запас места и целостность копии. Изменения helper и wrapper применяются через
+[update-deployment-tools.yml](../infra/playbooks/update-deployment-tools.yml).
+
+### Автоматическая ротация после GitHub-деплоя
+
+После публичных проверок CI вызывает `deploy/rotate.py`, который запускает
+[rotate-deployments.yml](../infra/playbooks/rotate-deployments.yml). Playbook
+использует блокировку деплоя и проверяет набор защищённых релизов и их резервных
+копий перед удалением. Для просмотра плана запустите playbook в режиме `--check`.
+
+### Диагностика и очистка диска
+
+Через [diagnose-disk.yml](../infra/playbooks/diagnose-disk.yml) можно увидеть
+активный релиз, размеры каталогов, свободные блоки и inode. Теги `capacity,state`
+ограничивают проверку состоянием системы. [cleanup-deployments.yml](../infra/playbooks/cleanup-deployments.yml)
+принимает явный список `cleanup_release_ids` и показывает план перед запуском с
+`cleanup_apply=true`. Если сервис остановлен из-за диска, сначала освободите место
+и используйте [recover-release.yml](../infra/playbooks/recover-release.yml) с
+`recovery_release_id` и `recovery_expected_current_id`. Он проверяет состояние
+предыдущей активации, делает новую копию SQLite и проверяет готовность.
+
+## Данные и управление
+
+| Путь | Содержимое |
+| --- | --- |
+| `/var/lib/throng/throng.db` | Рабочая SQLite с возможными файлами WAL и SHM |
+| `/var/lib/throng/artifacts/` | Артефакты и прочие файлы API |
+| `/var/lib/throng/backups/` | Копии SQLite, отдельно от артефактов |
+| `/etc/throng/throng.env` | Настройки API, CORS и публичного URL кабинета |
+| `/opt/mutating/releases/` | Код, сборки Hugo и кабинета, окружение Python |
+| `/opt/mutating/current` | Активный релиз, соответствующий схеме БД |
+
+Управляйте `throng.service` через Ansible. Изменения unit и nginx-шаблона
+применяются через [setup-platform.yml](../infra/playbooks/setup-platform.yml).
+SQLite обслуживает один API/контроллер. Для проверки состояния сервиса и
+данных используйте `diagnose-disk.yml` и `diagnose-platform-api.yml`.
+
+## Диагностика публичного доступа
+
+[diagnose-public-access.yml](../infra/playbooks/diagnose-public-access.yml)
+проверяет DNS, HTTP и TLS с машины оператора или внешних узлов. Теги
+`dns,transport,global,globalping` запускают основные проверки публичных доменов.
+Если прокси принимает TCP и HTTPS зависает, сравните прямой origin и публичный
+адрес через `infra/playbooks/diagnose-server-access.yml`. Для проблем запросов
+кабинета используйте [diagnose-platform-api.yml](../infra/playbooks/diagnose-platform-api.yml).
+
+## Проверки
+
+```sh
+uv run --project platform/api pytest -c platform/api/pyproject.toml -q tests/platform/api/deployment
+ansible-playbook --syntax-check -i localhost, infra/playbooks/setup-server.yml
+ansible-playbook --syntax-check -i localhost, infra/playbooks/setup-proxy.yml
+bash -n deploy/upload.sh deploy/deploy.sh deploy/activate.sh
+```
+
+Интеграционные проверки деплоя используют временную SQLite, тестовый сертификат
+и отдельные порты для API, кабинета и nginx.
+
+## GitHub App через Ansible
+
+GitHub App настраивает `infra/playbooks/setup-github-actions.yml`. Передайте ему
+`github_credentials_file` с защищённым JSON вне checkout. Поля описаны в
+[инструкции стенда](github-actions-dev-setup.md). Playbook устанавливает ключ
+App в `/etc/throng/github/app.pem`, сохраняет резервную копию `throng.env` и
+перезапускает сервис при изменении конфигурации. Операции с ключами используют
+`no_log`.
+
+Для подготовленного архива используйте
+[deploy-platform.yml](../infra/playbooks/deploy-platform.yml) с `release_archive`
+и новым `release_id`. Флаг `release_reuse_static_site=true` использует уже
+опубликованную сборку Hugo при обновлении API и кабинета. Сначала проверьте
+готовность релиза с поддержкой GitHub API, затем примените настройки App.

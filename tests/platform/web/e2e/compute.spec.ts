@@ -1,4 +1,5 @@
 import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startSession, test, type Account } from "./fixtures";
 import { openUserMenu } from "./header-controls";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
@@ -5159,6 +5160,70 @@ for (const control of ["pool selector", "submit"] as const) {
     await expect(dialog).toHaveCount(0);
   });
 }
+
+/** Replace the stale picker after reconnecting, then lock the unpooled row until the roster confirms the move. */
+test("an unassigned Mac can join the personal pool from Connected Computers", async ({ page, request, account }) => {
+  const name = "Mac без пула";
+  const id = randomUUID();
+  const connection = `${API}/computers/${id}/connection`;
+  const connect = async (revision: number) => {
+    const key = `agt_${randomBytes(32).toString("hex")}`;
+    const registered = await request.put(connection, {
+      headers: headers(account),
+      data: {
+        name, protocol_version: 3, expected_revision: revision,
+        credential_hash: createHash("sha256").update(key).digest("hex"),
+        assign_pool: false, isolation_modes: ["vm"], cpu_millis: 2000, memory_bytes: 2048, disk_bytes: 8192,
+      },
+    });
+    expect(registered.status()).toBe(200);
+    return key;
+  };
+  const first = await connect(0);
+  await startSession(page, account);
+  await page.goto("compute/computers");
+  const row = page.locator(`[data-computer-id="${id}"]`);
+  const open = row.getByRole("button", { name: /Сменить пул/ });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Сменить пул" });
+  const target = dialog.getByLabel("Новый пул");
+  const submit = dialog.getByRole("button", { name: "Сменить пул", exact: true });
+  await expect(target.getByRole("option", { name: "Личный пул" })).toHaveCount(1);
+  await target.selectOption("personal");
+  await expect(submit).toBeEnabled();
+
+  const unbound = await request.post(new URL("/agent/v1/unbind", API).toString(), {
+    headers: { Authorization: `Bearer ${first}`, "Idempotency-Key": randomUUID() },
+    data: { cleanup_confirmed: true },
+  });
+  expect(unbound.status()).toBe(200);
+  const state = await request.get(connection, { headers: headers(account) });
+  await connect((await state.json()).revision);
+  const refreshed = page.waitForResponse((response) =>
+    response.url().startsWith(`${API}/connected-computers?`) && response.ok(),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refreshed;
+  await expect(dialog.getByRole("alert")).toContainText("Пул уже изменился");
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole("button", { name: "Закрыть диалог" }).click();
+
+  await open.click();
+  await target.selectOption("personal");
+  const roster = await holdPoolRead(page, `${API}/connected-computers?limit=10&offset=0`);
+  try {
+    roster.send();
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    expect((await roster.captured).ok()).toBe(true);
+    await expect(open).toBeDisabled();
+    await expect(row.getByText("Уточняем пул", { exact: true })).toBeVisible();
+  } finally {
+    roster.deliver();
+  }
+  await expect(row.getByRole("link", { name: "Личный пул", exact: true })).toBeVisible();
+  await expect(open).toBeEnabled();
+});
 
 test("connected computers paginate without losing online and offline rows, and recover a vanished final page", async ({ page, request, account }) => {
   const pool = await createCompany(request, account, "Пул для переноса");

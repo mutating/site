@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.util.concurrency import await_only
 
 from throng_api import accounts
-from throng_api.models import AgentCredential, User
+from throng_api.models import User
 
 
 @pytest.fixture
@@ -51,29 +51,24 @@ async def paused_computer_list(app, shared_review_computer):
 
 
 @pytest.fixture
-async def paused_agent_computer_lookup(agent_api, monkeypatch, request):
-    """Pause after reading a real agent credential so its idle computer can be deleted."""
-    original = AsyncSession.scalar
+async def paused_agent_computer_lookup(agent_api, app):
+    """Delay reading the Computer row in a real session request."""
     entered, resume = asyncio.Event(), asyncio.Event()
 
-    reads = 0
+    def pause_before_computer_query(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        if not entered.is_set() and "FROM computers" in statement:
+            entered.set()
+            await_only(resume.wait())
 
-    async def pause_after_credential(session, *args, **kwargs):
-        """Pause proof preflight or handler revalidation after the real credential read."""
-        nonlocal reads
-        row = await original(session, *args, **kwargs)
-        if isinstance(row, AgentCredential):
-            reads += 1
-            if reads == request.param:
-                entered.set()
-                await resume.wait()
-        return row
-
-    monkeypatch.setattr(AsyncSession, "scalar", pause_after_credential)
+    engine = app.state.db.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", pause_before_computer_query)
     try:
         yield entered, resume
     finally:
         resume.set()
+        event.remove(engine, "before_cursor_execute", pause_before_computer_query)
 
 
 @pytest.fixture

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import and_, delete, func, literal, or_, select
+from sqlalchemy import and_, delete, func, literal, or_, select, update
 from sqlalchemy.orm import joinedload, raiseload
 
 from throng_api import outputs as out
@@ -24,11 +24,10 @@ from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
     AgentCredential,
-    CancelledConnectionAttempt,
     Company,
     Computer,
     ComputerOwnership,
-    DeletedComputerConnection,
+    ConnectionState,
     Membership,
 )
 from throng_api.permissions import effective_permissions
@@ -63,7 +62,8 @@ from throng_api.security import (
     secret,
 )
 from throng_api.serialization import public
-from throng_api.transport import ProtocolError
+from throng_api.transport import ProtocolError, platform_redirect
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(prefix="/v1", tags=["computers"], dependencies=[Depends(access_token_scheme)])
 public_router = APIRouter(prefix="/v1", tags=["computers"])
@@ -73,11 +73,7 @@ COMPUTER_POOL_ASSIGNED_HEADER = "X-Computer-Pool-Assigned"
 
 @public_router.get("/connected-computers/browser", response_class=RedirectResponse, status_code=303)
 async def connected_computers_browser(request: Request):
-    platform = request.app.state.settings.platform_origin
-    origin = str(platform).rstrip("/") if platform else ""
-    return RedirectResponse(
-        f"{origin}/compute/computers", status_code=303, headers={"Cache-Control": "no-store"}
-    )
+    return platform_redirect(request, "/compute/computers")
 
 
 def computer_view(computer, now):
@@ -144,12 +140,20 @@ async def list_connected_computers(
             .offset(offset)
         )
         items = []
-        for computer, owner, company_name, membership_id, role, permissions in rows:
+        for (
+            computer,
+            owner,
+            company_name,
+            membership_id,
+            role,
+            permissions,
+        ) in rows:
             pool = None
             can_move = False
             revision = 0
             if owner is None:
                 can_move = computer.registered_by_user_id == user_id
+                revision = computer.unassigned_pool_revision
             elif owner.user_id == user_id:
                 pool = {"company_id": None, "name": None}
                 can_move = True
@@ -312,7 +316,9 @@ async def apply_connected_pool_move(
     before = (owner.user_id, owner.company_id) if owner else (None, None)
     after = before
     if previous is None:
-        check_expected_owner(owner, None, None, data.expected_revision)
+        revision = owner.revision if owner is not None else computer.unassigned_pool_revision
+        if data.expected_revision is not None and data.expected_revision != revision:
+            raise ProtocolError("computer_pool_changed", "Computer pool changed")
         if data.company_id is None:
             member = None
             after = (user_id, None)
@@ -339,24 +345,25 @@ async def apply_connected_pool_move(
         await session.flush()
         now = request.app.state.clock()
         # Preserve the key and refuse a restart prepared for the previous pool.
-        computer.advance_connection_revision()
+        await advance_connection(session, computer.id, if_unbound=True)
         await transfer_resources(session, computer, before, after, now, principal.actor_id)
         await sync_capacity(session, computer, now)
     if idempotency_key is not None and previous is None:
         remember(session, principal.key, POOL_CHANGE, idempotency_key, payload, computer.id)
-    company = await session.get(Company, owner.company_id) if owner.company_id else None
+    company_id = owner.company_id if owner else None
+    company = await session.get(Company, company_id) if company_id else None
     response.headers.update(organization_membership_headers(principal, member))
-    response.headers[COMPUTER_POOL_ASSIGNED_HEADER] = "true"
+    response.headers[COMPUTER_POOL_ASSIGNED_HEADER] = "true" if owner else "false"
     readable = "read" in principal.scopes and (
         member is None or "resources.read" in effective_permissions(member.role, member.permissions)
     )
     response.headers.update(await computer_read_headers(session, allowed=readable))
-    return {"company_id": owner.company_id, "name": company.name if company else None}
+    return {"company_id": company_id, "name": company.name if company else None}
 
 
 async def computer_for_user(session, principal, computer_id, admin=False, *, response=None):
     computer = await session.get(Computer, str(computer_id))
-    if not computer:
+    if not computer or computer.deleted_at is not None:
         raise HTTPException(404, "Computer not found")
     owner = await session.scalar(
         select(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
@@ -389,21 +396,73 @@ async def disconnect_idle(session, computer, now):
     await sync_capacity(session, computer, await resource_time(session, now))
     computer.session_id = None
     computer.lease_expires_at = None
-    computer.advance_connection_revision()
-    revoked_hash = await session.scalar(
-        delete(AgentCredential)
-        .where(AgentCredential.computer_id == computer.id)
-        .returning(AgentCredential.token_hash)
+    await session.execute(delete(AgentCredential).where(AgentCredential.computer_id == computer.id))
+
+
+async def retire_idle_computer(session, computer, now, actor_id):
+    """Retire the registration and live inventory while keeping its history."""
+    await disconnect_idle(session, computer, now)
+    for row in computer.resources:
+        if row.deleted_at is None:
+            await change_resource(
+                session, row, now, "computer_deleted", deleted=True, actor_id=actor_id
+            )
+    computer.resources.clear()
+    await session.execute(
+        delete(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
     )
-    if computer.connection_revision is not None and revoked_hash is not None:
-        computer.pool_revoked_credential_hash = revoked_hash
+    computer.connected_user_id = None
+    computer.registered_by_user_id = None
+    computer.enabled = False
+    computer.deleted_at = now
+
+
+async def has_unpooled_account_binding(session, computer_id):
+    """A password registration remains attached to its account after pool removal."""
+    return (
+        await session.scalar(
+            select(Computer.id).where(
+                Computer.id == computer_id,
+                Computer.connected_user_id.is_not(None),
+                ~select(ComputerOwnership.id)
+                .where(ComputerOwnership.computer_id == computer_id)
+                .exists(),
+            )
+        )
+        is not None
+    )
+
+
+async def advance_connection(session, computer_id, *, if_unbound=False):
+    """Fence earlier attempts. Ordinary edits to an attached computer keep its revision."""
+    state = await session.get(ConnectionState, computer_id)
+    if state is None:
+        return
+    state.cancellable = False
+    if if_unbound and (
+        await session.scalar(
+            select(AgentCredential.id).where(AgentCredential.computer_id == computer_id)
+        )
+        or await has_unpooled_account_binding(session, computer_id)
+    ):
+        return
+    state.revision += 1
+
+
+async def mark_connection_used(session, computer_id):
+    """Fence draft cancellation once the server accepts data for the connection."""
+    await session.execute(
+        update(ConnectionState)
+        .where(ConnectionState.computer_id == computer_id, ConnectionState.cancellable.is_(True))
+        .values(cancellable=False)
+    )
 
 
 @router.post("/computers", status_code=201, response_model=out.RegisteredComputer)
 async def create_computer(data: ComputerCreate, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        if data.runtime == "powercell-ubuntu-arm64-v1":
+        if data.runtime in POWERCELL_GUESTS:
             raise HTTPException(422, "Use the connection endpoint for Power Cell computers")
         owner = await owner_values(session, principal, data.company_id, admin=True)
         computer = Computer(
@@ -501,7 +560,7 @@ async def update_computer(computer_id: UUID, data: ComputerUpdate, request: Requ
         computer = await computer_for_user(session, principal, computer_id, admin=True)
         now = request.app.state.clock()
         if data.model_fields_set:
-            computer.advance_connection_revision()
+            await advance_connection(session, computer.id, if_unbound=True)
         for key, value in data.model_dump(exclude_unset=True).items():
             if value is None and key != "name":
                 raise HTTPException(422, f"{key} cannot be null")
@@ -539,33 +598,8 @@ async def delete_computer(computer_id: UUID, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         computer = await computer_for_user(session, principal, computer_id, admin=True)
-        now = request.app.state.clock()
-        await disconnect_idle(session, computer, now)
-        if computer.connection_revision is not None:
-            session.add(
-                DeletedComputerConnection(
-                    computer_id=computer.id, revision=computer.connection_revision
-                )
-            )
-            await session.execute(
-                delete(CancelledConnectionAttempt).where(
-                    CancelledConnectionAttempt.computer_id == computer.id
-                )
-            )
-        for row in computer.resources:
-            if row.deleted_at is None:
-                await change_resource(
-                    session,
-                    row,
-                    now,
-                    "computer_deleted",
-                    deleted=True,
-                    actor_id=principal.actor_id,
-                )
-        await session.execute(
-            delete(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
-        )
-        await session.delete(computer)
+        await advance_connection(session, computer.id)
+        await retire_idle_computer(session, computer, request.app.state.clock(), principal.actor_id)
 
 
 @router.post(
@@ -587,11 +621,12 @@ async def rotate_credential(
         if owner is None:
             raise HTTPException(409, "Computer needs an owner")
         check_expected_owner(owner, expected_company_id, expected_user_id, expected_revision)
+        if computer.runtime in POWERCELL_GUESTS:
+            raise HTTPException(422, "Use the connection endpoint for Power Cell computers")
         await invalidate_computer(
             session, computer, request.app.state.clock(), "credential_rotated"
         )
-        computer.advance_connection_revision()
-        computer.pool_revoked_credential_hash = None
+        await advance_connection(session, computer.id)
         computer.session_id = None
         computer.lease_expires_at = None
         await session.execute(
@@ -619,7 +654,7 @@ async def create_owner(data: ComputerOwnerCreate, request: Request):
                 **await validate_owner(session, principal, data),
             ),
         )
-        computer.advance_connection_revision()
+        await advance_connection(session, computer.id, if_unbound=True)
         await transfer_resources(
             session,
             computer,
@@ -674,6 +709,7 @@ async def update_owner(
         computer = await session.get(Computer, row.computer_id)
         now = request.app.state.clock()
         await disconnect_idle(session, computer, now)
+        await advance_connection(session, computer.id)
         before = (row.user_id, row.company_id)
         for key, value in values.items():
             setattr(row, key, value)
@@ -713,6 +749,10 @@ async def delete_owner(ownership_id: UUID, request: Request):
         computer = await session.get(Computer, row.computer_id)
         now = request.app.state.clock()
         await disconnect_idle(session, computer, now)
+        if computer.connected_user_id is None:
+            await advance_connection(session, computer.id)
+        else:
+            computer.unassigned_pool_revision = await current_revision(session)
         await transfer_resources(
             session,
             computer,

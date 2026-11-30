@@ -1,21 +1,24 @@
 """Power Cell connections keyed by the client installation UUID."""
 
-from uuid import UUID
-
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import delete, select
+from pydantic import UUID4
+from sqlalchemy import select
 
 from throng_api.benchmarks import archive_runs
+from throng_api.computers import (
+    computer_for_user,
+    has_unpooled_account_binding,
+    retire_idle_computer,
+)
 from throng_api.database import current_revision
-from throng_api.execution import fingerprint
 from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
     AgentCredential,
-    CancelledConnectionAttempt,
     Computer,
     ComputerOwnership,
-    DeletedComputerConnection,
+    ConnectionState,
+    utcnow,
 )
 from throng_api.powercell import detach_computer
 from throng_api.powercell_schemas import ComputerConnection, ConnectionAttempt, ConnectionRevision
@@ -28,7 +31,7 @@ from throng_api.security import (
     personal,
 )
 from throng_api.transport import ProtocolError
-from throng_api.workload_images import IMAGE_ALIASES
+from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, IMAGE_ALIASES, POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/v1", tags=["Power Cell connection"], dependencies=[Depends(access_token_scheme)]
@@ -41,7 +44,7 @@ async def capabilities():
     return {
         "protocol_version": 1,
         "extensions": [
-            "powercell.connection.v2",
+            "powercell.connection.v3",
             "powercell.capacity.v1",
             "powercell.eviction.v1",
             "powercell.diagnostics.v1",
@@ -49,133 +52,157 @@ async def capabilities():
             "powercell.isolation.v1",
             "powercell.images.v1",
         ],
-        "runtime": "powercell-ubuntu-arm64-v1",
+        "runtime": DEFAULT_POWERCELL_GUEST.runtime,
         "images": ["ubuntu:24.04"],
         "image_families": ["ghcr.io/actions/actions-runner"],
         "image_aliases": IMAGE_ALIASES,
     }
 
 
-async def revision(session, computer_id, computer):
-    if computer is None:
-        deleted = await session.get(DeletedComputerConnection, computer_id)
-        return deleted.revision if deleted is not None else 0
-    if computer.connection_revision is None:
-        raise HTTPException(409, "Computer ID is already in use")
-    return computer.connection_revision
+async def connection_state(session, computer_id):
+    computer = await session.get(Computer, computer_id)
+    state = await session.get(ConnectionState, computer_id)
+    if state is None:
+        # A retired Power Cell entry without a revision has a historical server ID.
+        if computer is not None and (
+            computer.deleted_at is None or computer.runtime in POWERCELL_GUESTS
+        ):
+            raise HTTPException(409, "Computer ID is already in use")
+        # Retired generic computers can still have benchmark history to archive.
+        state = ConnectionState(computer_id=computer_id, revision=int(computer is not None))
+    credential = (
+        await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer_id)
+        )
+        if computer is not None
+        else None
+    )
+    return computer, state, credential
+
+
+def reject_future_revision(expected: int, current: int) -> None:
+    if expected > current:
+        raise ProtocolError(
+            "computer_connection_revision_ahead",
+            "The expected connection revision has not been reached",
+        )
 
 
 @router.get("/computers/{computer_id}/connection", response_model=ConnectionRevision)
-async def connection_revision(computer_id: UUID, request: Request):
+async def connection_revision(computer_id: UUID4, request: Request):
     async with request.app.state.db.read(snapshot=True) as session:
-        personal(await authenticate(session, request, "manage"))
+        principal = await authenticate(session, request, "manage")
+        user_id = personal(principal)
         identifier = str(computer_id)
-        computer = await session.get(Computer, identifier)
-        return {"revision": await revision(session, identifier, computer)}
+        computer, state, credential = await connection_state(session, identifier)
+        connected = credential is not None or await has_unpooled_account_binding(
+            session, identifier
+        )
+        if connected and computer.registered_by_user_id != user_id:
+            await computer_for_user(session, principal, computer_id, admin=True)
+        return {"revision": state.revision, "connected": connected}
 
 
 @router.delete("/computers/{computer_id}/connection")
-async def cancel_connection(computer_id: UUID, data: ConnectionAttempt, request: Request):
-    """Retire an abandoned attempt whether its PUT arrives before or after cancellation."""
+async def cancel_connection(computer_id: UUID4, data: ConnectionAttempt, request: Request):
+    """Retire an unused attempt regardless of which request reached the lock first."""
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         user_id = personal(principal)
         identifier = str(computer_id)
-        computer = await session.get(Computer, identifier)
-        current = await revision(session, identifier, computer)
+        computer, state, credential = await connection_state(session, identifier)
         expected = data.expected_revision
+        reject_future_revision(expected, state.revision)
         reply = {"unbound": True, "computer_id": identifier}
-        if computer is not None and computer.session_id is not None:
+        unpooled = credential is None and await has_unpooled_account_binding(session, identifier)
+        if credential is None and not unpooled:
+            if state.revision == expected:
+                state.revision += 1
+                session.add(state)
             return reply
-        if current == expected:
-            # The attempt hash fences its delayed PUT without changing another binding's revision.
-            await session.merge(
-                CancelledConnectionAttempt(
-                    computer_id=identifier, revision=expected, credential_hash=data.credential_hash
-                )
-            )
+        hashless = data.credential_hash is None
+        if state.revision != expected + 1 and (not hashless or state.revision != expected):
             return reply
-        if computer is None or current != expected + 1:
-            return reply
-
-        credential = await session.scalar(
-            select(AgentCredential).where(AgentCredential.computer_id == identifier)
-        )
         if (
-            credential is None
-            or credential.token_hash != data.credential_hash
-            or credential.connection_request_revision != expected
+            credential is not None
+            and not hashless
+            and credential.token_hash != data.credential_hash
         ):
             return reply
-        if computer.registered_by_user_id != user_id:
-            raise HTTPException(409, "Sign in with the account that started this connection")
-        # The original account may retire its untouched attempt after losing pool access.
-        await detach_computer(session, computer, request.app.state.clock(), user_id)
+        different_account = computer.registered_by_user_id != user_id
+        if different_account:
+            if credential is None and not hashless:
+                return reply
+            try:
+                await computer_for_user(session, principal, computer_id, admin=True)
+            except HTTPException as error:
+                raise ProtocolError(
+                    "computer_connection_changed",
+                    "Sign in with the account that started this connection",
+                ) from error
+        if (
+            different_account
+            or hashless
+            or credential is None
+            or not state.cancellable
+            or computer.session_id is not None
+        ):
+            return {"unbound": False, "computer_id": identifier, "revision": state.revision}
+        await retire_idle_computer(session, computer, request.app.state.clock(), user_id)
+        state.revision += 1
+        state.cancellable = False
         return reply
 
 
 @router.put("/computers/{computer_id}/connection")
-async def connect_computer(computer_id: UUID, data: ComputerConnection, request: Request):
+async def connect_computer(computer_id: UUID4, data: ComputerConnection, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         user_id = personal(principal)
         identifier = str(computer_id)
-        computer = await session.get(Computer, identifier)
-        previous_revision = await revision(session, identifier, computer)
-        request_hash = fingerprint(data.model_dump(mode="json"))
-        credential = None
-        if computer is not None:
-            credential = await session.scalar(
-                select(AgentCredential).where(AgentCredential.computer_id == identifier)
-            )
-            if credential is not None:
-                if (
-                    computer.registered_by_user_id == user_id
-                    and credential.token_hash == data.credential_hash
-                ):
-                    if credential.connection_request_hash == request_hash:
-                        return {"computer_id": identifier}
-                    raise ProtocolError(
-                        "connection_request_changed",
-                        "Connection request differs from the original request for this key",
-                    )
-        if data.expected_revision != previous_revision:
-            raise ProtocolError("computer_connection_changed", "Computer connection has changed")
-        if await session.get(
-            CancelledConnectionAttempt, (identifier, previous_revision, data.credential_hash)
+        computer, state, credential = await connection_state(session, identifier)
+        reject_future_revision(data.expected_revision, state.revision)
+        if (
+            credential is not None
+            and computer.registered_by_user_id == user_id
+            and credential.token_hash == data.credential_hash
+            and state.revision == data.expected_revision + 1
         ):
-            raise ProtocolError("connection_attempt_cancelled", "Connection attempt was cancelled")
-
-        existing_owner = None
-        if computer is not None:
-            existing_owner = await session.scalar(
+            return {"computer_id": identifier}
+        if data.expected_revision != state.revision:
+            raise ProtocolError("computer_connection_changed", "Computer connection has changed")
+        existing_owner = (
+            await session.scalar(
                 select(ComputerOwnership).where(ComputerOwnership.computer_id == identifier)
             )
-        if credential is not None and computer.registered_by_user_id != user_id:
-            raise HTTPException(409, "Computer is already connected")
-        if existing_owner is not None:
+            if computer is not None
+            else None
+        )
+        bound = credential is not None or await has_unpooled_account_binding(session, identifier)
+        if bound and computer.registered_by_user_id != user_id:
+            try:
+                await computer_for_user(session, principal, computer_id, admin=True)
+            except HTTPException as error:
+                raise HTTPException(409, "Computer is already connected") from error
+        elif existing_owner is not None:
             await owner_access(session, principal, existing_owner, admin=True)
-        if credential is not None and computer.session_id is not None:
+        if bound:
             raise ProtocolError(
                 "computer_recovery_required",
                 "Recover the existing computer connection",
-                headers={"X-PowerCell-Recovery-Fingerprint": credential.token_hash},
+                headers={"X-PowerCell-Connection-Revision": str(state.revision)},
             )
-        owner = (
-            await owner_values(session, principal, data.company_id, admin=True)
-            if data.assign_pool
-            else None
-        )
+        owner = None
+        if data.assign_pool:
+            try:
+                owner = await owner_values(session, principal, data.company_id, admin=True)
+            except HTTPException as error:
+                raise ProtocolError("pool_access_changed", "Choose an available pool") from error
         now = request.app.state.clock()
-        if credential is not None or existing_owner is not None:
+        if existing_owner is not None:
             await detach_computer(session, computer, now, user_id)
         if computer is not None:
-            await archive_runs(session, identifier, previous_revision)
-        await session.execute(
-            delete(CancelledConnectionAttempt).where(
-                CancelledConnectionAttempt.computer_id == identifier
-            )
-        )
+            await archive_runs(session, identifier, state.revision)
         inventory = data.model_dump(
             exclude={
                 "company_id",
@@ -184,18 +211,13 @@ async def connect_computer(computer_id: UUID, data: ComputerConnection, request:
                 "credential_hash",
                 "assign_pool",
                 "expected_revision",
+                "protocol_version",
             }
         )
         if computer is None:
-            if previous_revision:
-                await session.execute(
-                    delete(DeletedComputerConnection).where(
-                        DeletedComputerConnection.computer_id == identifier
-                    )
-                )
             computer = Computer(id=identifier, resources=[])
             session.add(computer)
-        elif existing_owner is None and credential is None:
+        elif existing_owner is None:
             computer.enabled = True
             for row in computer.resources:
                 if row.deleted_at is None and row.resource_type_id not in (
@@ -207,10 +229,17 @@ async def connect_computer(computer_id: UUID, data: ComputerConnection, request:
                     )
         for name, value in inventory.items():
             setattr(computer, name, value)
+        if computer.deleted_at is not None:
+            computer.created_at = utcnow()
         computer.registered_by_user_id = user_id
         computer.connected_user_id = user_id if principal.password_login else None
-        computer.connection_revision = previous_revision + 1
-        computer.pool_revoked_credential_hash = None
+        pool_revision = await current_revision(session)
+        if owner is None:
+            computer.unassigned_pool_revision = pool_revision
+        computer.deleted_at = None
+        state.revision += 1
+        state.cancellable = True
+        session.add(state)
         computer.reset_capacity_report()
         computer.accepting_work = False
         computer.last_seen_at = computer.lease_expires_at = None
@@ -219,11 +248,7 @@ async def connect_computer(computer_id: UUID, data: ComputerConnection, request:
         computer.internet_only = True
         await session.flush()
         if owner is not None:
-            session.add(
-                ComputerOwnership(
-                    computer_id=identifier, revision=await current_revision(session), **owner
-                )
-            )
+            session.add(ComputerOwnership(computer_id=identifier, revision=pool_revision, **owner))
             await session.flush()
             await transfer_resources(
                 session,
@@ -246,8 +271,6 @@ async def connect_computer(computer_id: UUID, data: ComputerConnection, request:
             AgentCredential(
                 computer_id=identifier,
                 token_hash=data.credential_hash,
-                connection_request_hash=request_hash,
-                connection_request_revision=data.expected_revision,
             )
         )
         return {"computer_id": identifier}

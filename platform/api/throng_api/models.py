@@ -323,6 +323,10 @@ class Computer(Identity, Base):
         CheckConstraint("disk_bytes > 0", name="positive_capacity"),
         CheckConstraint("reserved_disk >= 0", name="nonnegative_reservation"),
         CheckConstraint("reserved_disk <= disk_bytes", name="reservation_within_capacity"),
+        CheckConstraint(
+            "deleted_at IS NOT NULL OR registered_by_user_id IS NOT NULL",
+            name="registered_while_active",
+        ),
         Index(
             "ix_computers_connected_account_order",
             "connected_user_id",
@@ -331,10 +335,11 @@ class Computer(Identity, Base):
         ),
     )
     name: Mapped[str | None] = mapped_column(String(200))
-    registered_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    registered_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     connected_user_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    unassigned_pool_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     os: Mapped[str] = mapped_column(String(40))
     architecture: Mapped[str] = mapped_column(String(40))
     runtime: Mapped[str] = mapped_column(String(80))
@@ -356,15 +361,10 @@ class Computer(Identity, Base):
     isolation_modes: Mapped[list | None] = mapped_column(JSON)
     network_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     internet_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
-    connection_revision: Mapped[int | None] = mapped_column(BigInteger)
-    pool_revoked_credential_hash: Mapped[str | None] = mapped_column(String(64))
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     resources: Mapped[list["ComputerResource"]] = relationship(
         lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
     )
-
-    def advance_connection_revision(self):
-        if self.connection_revision is not None:
-            self.connection_revision += 1
 
     def reset_capacity_report(self):
         self.capacity_revision = -1
@@ -477,19 +477,13 @@ class ComputerResource(Identity, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
-class CancelledConnectionAttempt(Base):
-    __tablename__ = "cancelled_connection_attempts"
-    computer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
-    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    credential_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+class ConnectionState(Base):
+    """A revision belongs to the UUID even before a computer is registered."""
 
-
-class DeletedComputerConnection(Base):
-    """Keep the revision after the computer and its live credential are deleted."""
-
-    __tablename__ = "deleted_computer_connections"
+    __tablename__ = "computer_connections"
     computer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger)
+    cancellable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ComputerResourceChange(Identity, Base):
@@ -606,8 +600,6 @@ class AgentCredential(Identity, Base):
     __tablename__ = "agent_credentials"
     computer_id: Mapped[str] = mapped_column(ForeignKey("computers.id"), unique=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    connection_request_hash: Mapped[str | None] = mapped_column(String(64))
-    connection_request_revision: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Artifact(Identity, Ownership, Base):

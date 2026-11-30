@@ -12,7 +12,7 @@ from throng_api.benchmark_schemas import (
     BenchmarkUpdate,
     semver_key,
 )
-from throng_api.computers import computer_for_user
+from throng_api.computers import computer_for_user, mark_connection_used
 from throng_api.models import (
     BenchmarkAggregateInvalidation,
     BenchmarkResult,
@@ -113,6 +113,7 @@ async def record_run(session, computer_id, version, measurements, run_id, *, agg
                 raise HTTPException(409, "Benchmark run already has different measurement metadata")
         await session.flush()
         results.append(public(row))
+    await mark_connection_used(session, computer_id)
     return results
 
 

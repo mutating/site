@@ -95,6 +95,50 @@
         - {path: /var/www/letsencrypt/.well-known/acme-challenge, owner: root, group: root, mode: '0755'}
         - {path: /etc/letsencrypt/renewal-hooks/deploy, owner: root, group: root, mode: '0755'}
 
+    - name: Remove retired Power Cell firewall rules
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          export LC_ALL=C
+          if command -v ufw >/dev/null; then
+            # Delete from the end so earlier rule numbers do not change.
+            rules=$(
+              ufw status numbered |
+                sed -nE 's|^\[[[:blank:]]*([0-9]+)\][[:blank:]]+[0-9]{4,5}/tcp[[:blank:]].*ALLOW IN.*# Power Cell relay[[:blank:]]*$|\1|p' |
+                sort -rn
+            )
+            for number in $rules; do ufw --force delete "$number"; done
+          fi
+          # An unlabelled firewalld rule requires the operator's confirmed zone.
+          if [ -z "$THRONG_RETIRED_RELAY_ZONE" ] || ! command -v firewall-cmd >/dev/null ||
+            [ ! -r "$THRONG_SERVER_ENV" ]; then exit 0; fi
+          port=$(sed -nE 's#^THRONG_POWERCELL_RELAY_URL="https://[^/"@]+:([0-9]{4,5})/?"$#\1/tcp#p' "$THRONG_SERVER_ENV")
+          if [ -z "$port" ]; then exit 0; fi
+          status=0
+          firewall-cmd --state >/dev/null 2>&1 || status=$?
+          case "$status" in
+            0) ;;
+            252) exit 0 ;;
+            *) exit "$status" ;;
+          esac
+          firewall=(firewall-cmd "--zone=$THRONG_RETIRED_RELAY_ZONE")
+          for scope in runtime permanent; do
+            if [ "$scope" = permanent ]; then firewall+=(--permanent); fi
+            status=0
+            "${firewall[@]}" "--query-port=$port" >/dev/null || status=$?
+            case "$status" in
+              0) "${firewall[@]}" "--remove-port=$port" ;;
+              1) ;;
+              *) exit "$status" ;;
+            esac
+          done
+      environment:
+        THRONG_SERVER_ENV: /etc/throng/throng.env
+        THRONG_RETIRED_RELAY_ZONE: "{{ retired_powercell_firewalld_zone | default('') }}"
+      register: retired_powercell_firewall
+      changed_when: retired_powercell_firewall.stdout | trim | length > 0
+
     - name: Remove the retired Power Cell certificate renewal hook and helper
       ansible.builtin.file:
         path: "{{ item }}"

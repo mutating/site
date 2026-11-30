@@ -431,36 +431,11 @@ async def test_browser_cookie_authorization_runs_the_complete_chain(chain, power
 # selection is respected, and its shared CPU/RAM/disk ledger is cleared afterward.
 async def test_organization_pool_and_selected_mac_run_the_complete_chain(chain, powercell, company):
     """Verify organization pool and selected mac run the complete chain."""
-    computer = (await chain.api.get(f"/v1/computers/{powercell.computer_id}")).json()
-    ownerships = (await chain.api.get("/v1/computer-ownerships")).json()
-    ownership = next(row for row in ownerships if row["computer_id"] == powercell.computer_id)
     moved = await chain.api.patch(
-        f"/v1/computer-ownerships/{ownership['id']}", json={"company_id": company["id"]}
+        f"/v1/connected-computers/{powercell.computer_id}/pool",
+        json={"company_id": company["id"], "expected_company_id": None},
     )
     assert moved.status_code == 200, moved.text
-    # Transferring a computer deliberately revokes the former owner's credential.
-    assert (await powercell.client.get("/agent/v1/session")).status_code == 401
-    credential = await chain.api.post(f"/v1/computers/{powercell.computer_id}/credentials")
-    assert credential.status_code == 201, credential.text
-    token = credential.json()["token"]
-    chain.credentials.append(token)
-    powercell.client.headers["Authorization"] = "Bearer " + token
-    current_response = await powercell.client.get("/agent/v1/session")
-    assert current_response.status_code == 200, current_response.text
-    current = current_response.json()
-    response = await powercell.client.post(
-        "/agent/v1/session",
-        headers={"Idempotency-Key": "organization-session"},
-        json={"clean_start": True, "previous_session_id": current["session_id"]},
-    )
-    assert response.status_code == 200, response.text
-    powercell.client.headers["X-Agent-Session"] = response.json()["session_id"]
-    capacity = await powercell.client.post(
-        "/agent/v1/capacity",
-        headers={"Idempotency-Key": "organization-capacity"},
-        json=computer["capacity_report"],
-    )
-    assert capacity.status_code == 200, capacity.text
     await chain.bind(company_id=company["id"], computer_ids=[powercell.computer_id])
     assert chain.route["company_id"] == company["id"] and chain.route["user_id"] is None
     chain.agent = powercell

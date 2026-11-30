@@ -65,9 +65,10 @@ agent_credential_scheme = HTTPBearer(
     scheme_name="AgentCredential",
     auto_error=False,
     description=(
-        "Отдельный credential компьютера (agt_…), выданный через "
-        "POST /v1/computers/{id}/credentials. Вставьте только сам токен. "
-        "После создания сессии также передавайте её ID в X-Agent-Session."
+        "Отдельный ключ компьютера (agt_…). Power Cell создаёт его локально "
+        "и регистрирует хэш через PUT /v1/computers/{computer_id}/connection. "
+        "Для обычного агента ключ выдаёт POST /v1/computers/{computer_id}/credentials. "
+        "Вставьте только сам ключ. Для запросов активной сессии передавайте её ID в X-Agent-Session."
     ),
 )
 
@@ -366,14 +367,18 @@ async def issue_token(session, owner, actor_id, name, scopes, expires_at):
 
 
 async def authenticated_agent(session, request, require_session=True):
-    credential = await session.scalar(
-        select(AgentCredential).where(AgentCredential.token_hash == digest(bearer(request)))
+    result = await session.execute(
+        select(Computer, AgentCredential)
+        .join(AgentCredential, AgentCredential.computer_id == Computer.id)
+        .where(
+            AgentCredential.token_hash == digest(bearer(request)),
+            Computer.deleted_at.is_(None),
+        )
     )
-    if not credential:
+    row = result.one_or_none()
+    if row is None:
         raise HTTPException(401, "Invalid agent credential")
-    computer = await session.get(Computer, credential.computer_id)
-    if not computer:
-        raise HTTPException(401, "Invalid agent credential")
+    computer, credential = row
     # Disabled computers may finish and clean up work, but receive no new isolates.
     if require_session:
         if (

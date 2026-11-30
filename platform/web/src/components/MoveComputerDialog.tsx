@@ -49,6 +49,7 @@ export function MoveComputerDialog({
     ? failure.idempotencyKey === retryKey ? failure.cause : null
     : failure;
   const current = computer.pool?.company_id;
+  const canChoosePersonal = current !== null;
   const options = (companies.data ?? [])
     .filter((company) => company.id !== current && company.my_permissions.includes("resources.manage"));
   const personal = t("personalPool");
@@ -58,8 +59,8 @@ export function MoveComputerDialog({
   const blocked = error instanceof ApiError && error.detail === "Computer has reserved resources";
   const cancelled = error instanceof ApiError && error.detail === "Computer pool change was cancelled";
   const denied = error instanceof ApiError && [403, 404].includes(error.status);
-  const sourceChanged = Boolean(currentComputer?.pool && (
-    currentComputer.pool.company_id !== current || currentComputer.pool_revision !== computer.pool_revision
+  const sourceChanged = Boolean(currentComputer && (currentComputer.pool || currentComputer.can_move) && (
+    currentComputer.pool?.company_id !== current || currentComputer.pool_revision !== computer.pool_revision
   ));
   const checkingPermissions = denied && (
     checkingConnection || Boolean(connectionError) || companies.loading || Boolean(companies.error)
@@ -70,7 +71,7 @@ export function MoveComputerDialog({
     : !currentComputer && !checkingConnection && !connectionError ? "notFound"
     : null;
   const ready = !busy && !unavailable && !denied && (
-    selection === "personal" ? Boolean(current) : options.some((company) => company.id === selection)
+    selection === "personal" ? canChoosePersonal : options.some((company) => company.id === selection)
   );
   const name = computer.name || computer.id.slice(0, 8);
   const confirm = async (move: () => Promise<void>, source: "submit" | "retry") => {
@@ -150,14 +151,14 @@ export function MoveComputerDialog({
             }}
           >
             <option value="">{t("choosePool")}</option>
-            {current && <option value="personal">{personal}</option>}
+            {canChoosePersonal && <option value="personal">{personal}</option>}
             {options.map(({ id }) => (
               <option key={id} value={id}>{optionLabels.get(id)}</option>
             ))}
           </select>
         </label>
         {companies.loading && !companies.data && <Loading />}
-        {!current && companies.data && !options.length && <p className="field-help">{t("noPoolDestinations")}</p>}
+        {!canChoosePersonal && companies.data && !options.length && <p className="field-help">{t("noPoolDestinations")}</p>}
         {connectionMessage && !error && !busy && <p className="field-help" role="alert">{t(connectionMessage)}</p>}
         <ErrorBox error={(denied || stale || poolUpdating || !currentComputer) && connectionError} retry={reloadComputers} />
         <ErrorBox error={companies.error} retry={companies.reload} />

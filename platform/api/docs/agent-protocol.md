@@ -31,9 +31,10 @@ for registration and credential provisioning. Its session flow starts at step 3.
    key, expired session or mismatched previous generation returns `409`. After
    reconciling the current generation and completing full cleanup, use a new key. Never reuse
    an old key for a new cleanup operation.
-4. Persist the returned `session_id`. Every other agent request supplies it in
-   `X-Agent-Session`. A new session invalidates previous assignments and releases
-   capacity only because the agent has asserted cleanup.
+4. Persist the returned `session_id` and send it in `X-Agent-Session` for
+   operations in the active session. [Receipt requests](network-recovery.md)
+   use the session that received the task. A new session invalidates previous
+   assignments and releases capacity only because the agent has asserted cleanup.
 5. Renew the session with `POST /agent/v1/heartbeat`, well before the lease expires
    (for example every 15 seconds with the default 60-second lease). Claim requests
    do not renew it. Heartbeat runs independently of task execution and uploads.
@@ -90,6 +91,14 @@ automatically launch an arbitrary command again.
 | `cancel` | `reason`, `run_task_id`; the envelope contains `command_id`. Persist cancellation, prevent any delayed launch, stop the process tree, then confirm completion. |
 | `destroy` | Remove the isolate, its process trees and state. Confirm only when capacity can safely be reused. Already absent sandboxes count as successfully destroyed. |
 | `snapshot` | Export the current sandbox state, upload the snapshot, then confirm completion. The server queues no competing commands during the snapshot. |
+
+For Power Cell, publish limits and policy with `POST /agent/v1/capacity` in
+each new session. The scheduler waits for a current report with
+`accepting_work` set to true. It stores the effective network and isolation
+policy on each new isolate. The bundled `ubuntu:24.04` image is available in
+every eligible session. GitHub Actions images in the
+`ghcr.io/actions/actions-runner` family also require `network_enabled` and
+that family in the current report's `image_families`.
 
 Commands use a string to match `throng`. With `shell=false`, use argument parsing
 compatible with the plugin's documented command syntax and execute directly;

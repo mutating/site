@@ -21,6 +21,8 @@ depends_on = None
 
 def upgrade():
     connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     op.drop_table("device_certificates")
     op.drop_table("protocol_nonces")
     op.rename_table("physical_devices", "devices")
@@ -61,6 +63,11 @@ def upgrade():
         sa.column("actor_id", uuid),
         sa.column("installation_id", uuid),
         sa.column("device_id", uuid),
+    )
+    users = sa.table("users", sa.column("id", uuid))
+    # The old enrollment table allowed attempts to outlive account deletion.
+    connection.execute(
+        enrollments.delete().where(enrollments.c.actor_id.not_in(sa.select(users.c.id)))
     )
     computers = sa.table(
         "computers",
@@ -151,6 +158,8 @@ def downgrade():
     # downgrade restores the schema shape with nullable legacy fields so an
     # operator can restore a pre-0028 backup when attestation is required.
     connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     # Preserve the durable device key as the old installation key. Without it
     # an upgrade after a schema-only downgrade could not rebuild device_id for
     # enrollments created after 0028.

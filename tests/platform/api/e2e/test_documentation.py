@@ -1,8 +1,77 @@
 """Public documentation reflects the actual credentials, headers and file formats."""
 
+from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.anyio
+
+
+def test_deployment_runbook_retains_rollback_and_operations():
+    """Keep operational instructions discoverable when the Power Cell rollout changes.
+
+    Check section headings and their operational entry points so removing a
+    neighboring section cannot silently drop backup, recovery or CI guidance.
+    """
+    path = Path(__file__).resolve().parents[4] / "docs/deployment.md"
+    runbook = path.read_text()
+    sections = {
+        "Первичная настройка сервера": "infra/playbooks/setup-platform.yml",
+        "CI и SSH-секреты": "deploy/known_hosts",
+        "Что происходит при обновлении": "/var/lib/throng/backups/",
+        "Данные и управление": "/var/lib/throng/throng.db",
+        "Диагностика публичного доступа": "infra/playbooks/diagnose-server-access.yml",
+        "GitHub App через Ansible": "infra/playbooks/setup-github-actions.yml",
+        "Обновление Power Cell": "Выберите прежний пул",
+    }
+    for title, entry_point in sections.items():
+        _, heading, section = runbook.partition(f"\n## {title}\n")
+        assert heading, f"Missing deployment section: {title}"
+        assert entry_point in section.split("\n## ", 1)[0], f"{title} must name {entry_point}"
+
+
+def test_deployment_runbook_explains_removal_of_retired_server_material():
+    """Identify the retired origin files and environment entries after the rollback window."""
+    path = Path(__file__).resolve().parents[4] / "docs/deployment.md"
+    rollout = path.read_text().split("## Обновление Power Cell", 1)[1].split("\n## ", 1)[0]
+    assert "После окна отката" in rollout
+    assert "`THRONG_POWERCELL_*`" in rollout
+    assert "`/etc/throng/powercell`" in rollout
+
+
+def test_powercell_guides_document_the_live_setup_and_session_policy():
+    """Keep the local setup usable and document the policy required before allocating work."""
+    platform = Path(__file__).resolve().parents[4] / "platform"
+    local_setup = (platform / "web/README.md").read_text().split("npm run dev", 1)[1]
+    local_setup = local_setup.split("npm run build", 1)[0]
+    assert "http://127.0.0.1:8000/v1" in local_setup and "throng-api serve" in local_setup
+    assert "ACME" not in local_setup and "`0009`" not in local_setup
+
+    protocol = (platform / "api/docs/agent-protocol.md").read_text()
+    task_types = protocol.split("## Task types", 1)[1].split("\n## ", 1)[0]
+    for term in (
+        "accepting_work",
+        "image_families",
+        "ghcr.io/actions/actions-runner",
+        "network_enabled",
+    ):
+        assert f"`{term}`" in task_types
+
+
+def test_receipt_guide_limits_original_key_requirement_to_powercell():
+    """Keep receipt instructions usable after ordinary worker key rotation."""
+    path = Path(__file__).resolve().parents[4] / "platform/api/docs/network-recovery.md"
+    text = " ".join(path.read_text().split())
+    assert "current bearer for the same computer" in text
+    assert "Power Cell uses the bearer that originally received the task" in text
+
+
+def test_powercell_rollout_guides_unfinished_v2_connections():
+    """Tell operators how to resume setup when migration has preserved only a committed binding."""
+    path = Path(__file__).resolve().parents[4] / "platform/api/docs/powercell.md"
+    rollout = " ".join(path.read_text().rsplit("\n## ", 1)[1].split())
+    assert "select their previous pool" in rollout
+    assert "Start unfinished v2 connections again" in rollout
 
 
 async def test_docs_and_redoc_are_public_and_link_to_the_live_schema(client):
@@ -26,8 +95,11 @@ async def test_public_api_uses_v1_without_an_api_prefix(client):
 
 
 async def test_openapi_security_matches_public_and_protected_operations(client):
-    """Public operations require no token, and user and worker operations declare different credentials."""
+    """Document both sources of worker keys and the original session required for receipts."""
     schema = (await client.get("/openapi.json")).json()
+    description = schema["info"]["description"]
+    assert "Для операций активной сессии передавайте `X-Agent-Session`" in description
+    assert "UUID исходной сессии задания" in description
     public = {
         ("/v1/users", "post"),
         ("/v1/auth/login", "post"),
@@ -36,6 +108,7 @@ async def test_openapi_security_matches_public_and_protected_operations(client):
         ("/health/live", "get"),
         ("/v1/agent-capabilities", "get"),
         ("/v1/connected-computers/browser", "get"),
+        ("/v1/registration/browser", "get"),
         ("/v1/github/oauth/callback", "get"),
         ("/v1/github/installations/callback", "get"),
         ("/v1/github/webhook", "post"),
@@ -67,11 +140,17 @@ async def test_openapi_security_matches_public_and_protected_operations(client):
             }:
                 assert headers["X-Agent-Session"]["required"] is True
                 assert headers["X-Agent-Session"]["schema"]["format"] == "uuid"
+                if path == "/agent/v1/tasks/{task_id}/receipt":
+                    assert "original session" in headers["X-Agent-Session"]["description"]
             else:
                 assert "X-Agent-Session" not in headers
     for scheme in ["AccessToken", "AgentCredential"]:
         assert schema["components"]["securitySchemes"][scheme]["type"] == "http"
         assert schema["components"]["securitySchemes"][scheme]["scheme"] == "bearer"
+    agent_description = schema["components"]["securitySchemes"]["AgentCredential"]["description"]
+    assert "Power Cell" in agent_description
+    assert "PUT /v1/computers/{computer_id}/connection" in agent_description
+    assert "POST /v1/computers/{computer_id}/credentials" in agent_description
     assert schema["components"]["securitySchemes"]["BrowserSession"] == {
         "type": "apiKey",
         "in": "cookie",
@@ -137,7 +216,10 @@ async def test_resource_contract_describes_inventory_reports_and_server_managed_
         } <= parameters.keys()
     assert "get" in paths["/v1/computer-resources/{resource_id}/history"]
     models = schema["components"]["schemas"]
-    assert set(models["ComputerResourceUpdate"]["properties"]) == {"total", "expected_version"}
+    assert set(models["ComputerResourceUpdate"]["properties"]) == {
+        "total",
+        "expected_version",
+    }
     assert {"total", "occupied", "free", "resource_type", "version"} <= models["ComputerResource"][
         "properties"
     ].keys()

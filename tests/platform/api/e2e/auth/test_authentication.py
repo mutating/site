@@ -17,6 +17,7 @@ async def test_authentication_matrix_covers_all_protected_operations(
         ("GET", "/health/live"),
         ("GET", "/v1/agent-capabilities"),
         ("GET", "/v1/connected-computers/browser"),
+        ("GET", "/v1/registration/browser"),
         ("GET", "/v1/github/oauth/callback"),
         ("GET", "/v1/github/installations/callback"),
         ("POST", "/v1/github/webhook"),

@@ -162,15 +162,20 @@
             - not ansible_check_mode
 
         - name: Remove the retired Power Cell relay firewall rule
-          ansible.builtin.command:
-            argv: [/usr/sbin/ufw, --force, delete, allow, 8444/tcp]
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -euo pipefail
+              rules=$(
+                /usr/sbin/ufw status numbered |
+                  sed -nE 's|^\[[[:blank:]]*([0-9]+)\][[:blank:]]+8444/tcp([[:blank:]]+\(v6\))?[[:blank:]]+ALLOW IN[[:blank:]]+Anywhere([[:blank:]]+\(v6\))?[[:blank:]]+# Nginx TCP proxy[[:blank:]]*$|\1|p' |
+                  sort -rn
+              )
+              for number in $rules; do /usr/sbin/ufw --force delete "$number"; done
           environment:
             LC_ALL: C
           register: retired_relay_rule
           changed_when: "'Rule deleted' in retired_relay_rule.stdout"
-          failed_when: >-
-            retired_relay_rule.rc != 0
-            and 'non-existent rule' not in (retired_relay_rule.stdout ~ retired_relay_rule.stderr)
           when:
             - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
             - not ansible_check_mode

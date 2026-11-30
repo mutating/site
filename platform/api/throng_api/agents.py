@@ -26,7 +26,7 @@ from throng_api.execution import (
     remember,
     replay,
     task_for_agent,
-    task_for_credential,
+    task_for_evidence,
 )
 from throng_api.models import (
     AgentTask,
@@ -343,12 +343,14 @@ async def receipt(
     task_id: UUID,
     data: TaskComplete,
     request: Request,
-    original_session: UUID = Header(alias="X-Agent-Session"),
+    original_session: UUID = Header(
+        alias="X-Agent-Session", description="UUID of the original session that received the task."
+    ),
 ):
     """Reconcile an exact result without renewing or reviving its original session."""
     async with request.app.state.db.read() as session:
         computer, credential = await authenticated_agent(session, request, require_session=False)
-        task = await task_for_credential(session, task_id, credential, original_session)
+        task = await task_for_evidence(session, task_id, computer, credential, original_session)
         accepted = task.completion_hash is not None
         if accepted and task.completion_hash != fingerprint(data.model_dump()):
             raise ProtocolError("completion_conflict", "Task already has a different completion")

@@ -8,7 +8,7 @@ from sqlalchemy import and_, or_, select
 
 from throng_api import outputs as out
 from throng_api.availability import capacity_history
-from throng_api.computers import computer_for_user, computer_page
+from throng_api.computers import advance_connection, computer_for_user, computer_page
 from throng_api.database import (
     COMPUTER_POOL_CHECK_REVISION_HEADER,
     company_query_id,
@@ -62,11 +62,6 @@ def resource_output(row, kind):
         "free": row.total - row.occupied,
         "resource_type": public(kind),
     }
-
-
-async def advance_inventory_revision(session, row):
-    computer = await session.get(Computer, row.computer_id)
-    computer.advance_connection_revision()
 
 
 @router.post("/resource-types", status_code=201, response_model=out.ResourceType)
@@ -156,7 +151,7 @@ async def create_computer_resource(
         row = await add_resource(
             session, computer, kind.id, data.total, request.app.state.clock(), principal.actor_id
         )
-        await advance_inventory_revision(session, row)
+        await advance_connection(session, row.computer_id, if_unbound=True)
         return resource_output(row, kind)
 
 
@@ -227,7 +222,7 @@ async def update_computer_resource(
             total=data.total,
             actor_id=principal.actor_id,
         )
-        await advance_inventory_revision(session, row)
+        await advance_connection(session, row.computer_id, if_unbound=True)
         return resource_output(row, await session.get(ResourceType, row.resource_type_id))
 
 
@@ -245,7 +240,7 @@ async def delete_computer_resource(resource_id: UUID, request: Request):
             deleted=True,
             actor_id=principal.actor_id,
         )
-        await advance_inventory_revision(session, row)
+        await advance_connection(session, row.computer_id, if_unbound=True)
 
 
 @router.get("/computer-resources/{resource_id}/history", response_model=out.ResourceHistory)

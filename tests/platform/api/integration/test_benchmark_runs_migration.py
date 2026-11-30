@@ -1,9 +1,7 @@
 """Run-history migration preserves populated databases and refuses lossy rollback."""
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from threading import Event
 from uuid import uuid4
 
 import anyio
@@ -49,32 +47,6 @@ BENCHMARK_RESULTS_0019 = table(
     column("pi_equivalent", Float),
     column("aggregated_scores", JSON),
 )
-
-
-@asynccontextmanager
-async def pause_migration(operation, alembic_config, target, event_name, sql_fragment):
-    """Hold migration 0019 at a SQL statement while another connection writes."""
-    loop = asyncio.get_running_loop()
-    reached = asyncio.Event()
-    proceed = Event()
-
-    def pause(connection, cursor, statement, parameters, context, executemany):
-        if sql_fragment in statement:
-            loop.call_soon_threadsafe(reached.set)
-            if not proceed.wait(timeout=10):
-                raise RuntimeError("concurrent write did not finish")
-
-    event.listen(Engine, event_name, pause)
-    migration = asyncio.create_task(anyio.to_thread.run_sync(operation, alembic_config, target))
-    try:
-        await asyncio.wait_for(reached.wait(), timeout=10)
-        yield
-    finally:
-        proceed.set()
-        try:
-            await asyncio.wait_for(migration, timeout=10)
-        finally:
-            event.remove(Engine, event_name, pause)
 
 
 async def set_postgres_database_default(migration_database, setting):
@@ -359,7 +331,7 @@ async def test_pi_schema_change_can_be_retried_after_interruption(
 
 @pytest.mark.parametrize("write", ["score", "invalidation"])
 async def test_downgrade_locks_writers_before_checking_pi_metadata(
-    api, computer, http_server, migration_database, alembic_config, write
+    api, computer, http_server, migration_database, alembic_config, write, pause_migration
 ):
     """An overlapping writer cannot save a score or invalidation after the downgrade's data check."""
     response = await api.post(
@@ -406,7 +378,7 @@ async def test_downgrade_locks_writers_before_checking_pi_metadata(
 
 
 async def test_postgres_downgrade_sees_metadata_committed_before_the_table_lock(
-    api, computer, http_server, migration_database, alembic_config
+    api, computer, http_server, migration_database, alembic_config, pause_migration
 ):
     """A PostgreSQL database default of repeatable read cannot hide a committed Pi score."""
     if migration_database.engine.dialect.name != "postgresql":
@@ -455,7 +427,7 @@ async def test_postgres_downgrade_sees_metadata_committed_before_the_table_lock(
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
 async def test_postgres_upgrade_allows_computer_deletion_before_migration_locks(
-    api, computer, migration_database, alembic_config
+    api, computer, migration_database, alembic_config, pause_migration
 ):
     """The migration takes its computer lock before locking benchmark results."""
     if migration_database.engine.dialect.name != "postgresql":

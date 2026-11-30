@@ -510,6 +510,8 @@ def api_requests(
                         "memory_bytes": 2048,
                         "disk_bytes": 8192,
                         "credential_hash": "a" * 64,
+                        "protocol_version": 3,
+                        "expected_revision": 0,
                     }
                 },
             ),
@@ -518,7 +520,13 @@ def api_requests(
                 "DELETE",
                 "/v1/computers/{computer_id}/connection",
                 "manage",
-                {"json": {"expected_revision": 0, "credential_hash": "a" * 64}},
+                {
+                    "json": {
+                        "protocol_version": 3,
+                        "expected_revision": 0,
+                        "credential_hash": "a" * 64,
+                    }
+                },
             ),
             (
                 "GET",

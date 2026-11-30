@@ -34,9 +34,9 @@ npm run dev
 Открыть <http://127.0.0.1:5173/>. Браузер обращается прямо к
 `http://127.0.0.1:8000/v1`; прокси API в кабинете и Vite отсутствуют.
 Vite получает только публичный `/config.js` от сервера статики на порту 8001.
-Для Mutating Compute используйте `http://127.0.0.1:8000/v1`. HTTPS ACME настраивается
-отдельно согласно `../api/docs/powercell.md`. API должен включать миграцию `0009`;
-`throng-api serve` применяет её автоматически. При использовании `localhost`
+Для Mutating Compute используйте `http://127.0.0.1:8000/v1`. Команда
+`throng-api serve` применяет актуальные миграции локальной базы автоматически.
+При использовании `localhost`
 вместо `127.0.0.1` обновите `THRONG_BROWSER_ORIGINS`, `THRONG_PLATFORM_ORIGIN`
 и `DASHBOARD_API_URL`.
 

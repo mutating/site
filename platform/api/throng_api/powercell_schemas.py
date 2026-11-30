@@ -3,9 +3,10 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, model_validator
 
 from throng_api.schemas import ComputerCreate, Input
+from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, POWERCELL_GUESTS
 
 Budget = Annotated[int, Field(ge=0, le=2**60, strict=True)]
 Isolation = Literal["vm", "shared"]
@@ -25,21 +26,39 @@ Reason = Literal[
 ]
 
 
+CredentialHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+GuestOS = Literal[*sorted({profile.os for profile in POWERCELL_GUESTS.values()})]
+GuestArchitecture = Literal[
+    *sorted({profile.architecture for profile in POWERCELL_GUESTS.values()})
+]
+GuestRuntime = Literal[*POWERCELL_GUESTS]
+
+
 class ConnectionAttempt(Input):
-    credential_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    expected_revision: int = Field(default=0, ge=0, le=2**63 - 2, strict=True)
+    protocol_version: Literal[3]
+    expected_revision: int = Field(ge=0, le=2**63 - 2, strict=True)
+    credential_hash: CredentialHash | None = None
 
 
 class ComputerConnection(ComputerCreate, ConnectionAttempt):
+    credential_hash: CredentialHash
     assign_pool: bool = False
-    os: Literal["linux"] = "linux"
-    architecture: Literal["arm64"] = "arm64"
-    runtime: Literal["powercell-ubuntu-arm64-v1"] = "powercell-ubuntu-arm64-v1"
+    os: GuestOS = DEFAULT_POWERCELL_GUEST.os
+    architecture: GuestArchitecture = DEFAULT_POWERCELL_GUEST.architecture
+    runtime: GuestRuntime = DEFAULT_POWERCELL_GUEST.runtime
     isolation_modes: list[Isolation] = Field(min_length=1, max_length=2)
+
+    @model_validator(mode="after")
+    def matching_guest_profile(self):
+        profile = POWERCELL_GUESTS[self.runtime]
+        if (self.os, self.architecture) != (profile.os, profile.architecture):
+            raise ValueError("Guest OS and architecture must match the runtime")
+        return self
 
 
 class ConnectionRevision(Input):
     revision: int
+    connected: bool
 
 
 class Capacity(Input):
@@ -72,7 +91,7 @@ class Cleanup(Input):
 
 class OwnerCleanup(Cleanup):
     expected_revision: int | None = Field(default=None, ge=1, strict=True)
-    expected_credential_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    protocol_version: Literal[3] | None = None
 
 
 class Disconnect(Cleanup):

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from throng_api.models import AvailabilityBaseline, Computer
 
-from .conftest import connection_payload
+from .conftest import connect_device, connection_payload
 
 pytestmark = pytest.mark.anyio
 PATH = "/v1/connected-computers"
@@ -400,15 +400,25 @@ async def test_transfer_receipt_reflects_current_read_permission_and_membership(
 async def test_unlinking_an_ownership_returns_the_computer_to_the_unassigned_state(
     api, company, connected_worker
 ):
-    """Removing a pool keeps the registering account's computer visible and assignable."""
+    """Removing a pool leaves the computer visible and assignable by its account.
+
+    A retry of the previous move reports the current unassigned state and
+    leaves the fresh assignment to a new request.
+    """
     session, _ = connected_worker
     computer_id = session["computer_id"]
     path = f"{PATH}/{computer_id}/pool"
     payload = {"company_id": company["id"], "expected_company_id": None}
-    assert (await api.patch(path, json=payload)).status_code == 200
+    headers = {"Idempotency-Key": str(uuid4())}
+    assert (await api.patch(path, json=payload, headers=headers)).status_code == 200
     ownerships = await api.get("/v1/computer-ownerships")
     owner = next(row for row in ownerships.json() if row["computer_id"] == computer_id)
     assert (await api.delete(f"/v1/computer-ownerships/{owner['id']}")).status_code == 204
+    replayed = await api.patch(path, json=payload, headers=headers)
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json() == {"company_id": None, "name": None}
+    assert replayed.headers["x-computer-pool-assigned"] == "false"
+    assert replayed.headers["x-computer-read-allowed"] == "true"
     page = (await api.get(PATH, params={"computer_id": computer_id})).json()
     assert page["total"] == 1 and page["items"][0]["pool"] is None
     assert (await api.get(f"/v1/computers/{computer_id}")).status_code == 200
@@ -416,6 +426,107 @@ async def test_unlinking_an_ownership_returns_the_computer_to_the_unassigned_sta
         path, json={"company_id": company["id"], "expected_company_id": None}
     )
     assert confirmed.status_code == 200 and confirmed.json()["company_id"] == company["id"]
+
+
+async def test_delayed_pool_move_cannot_cross_an_unassigned_reconnection(
+    api, client, company, user
+):
+    """Reject a pool move prepared for an earlier unassigned binding of the same UUID."""
+    identifier = str(uuid4())
+    first = await connect_device(api, identifier, assign_pool=False)
+    roster = f"{PATH}?computer_id={identifier}"
+    original = (await api.get(roster)).json()["items"][0]
+    assert original["pool"] is None
+    released = await client.post(
+        "/agent/v1/unbind",
+        headers={
+            "Authorization": "Bearer " + first.binding["credential"],
+            "Idempotency-Key": str(uuid4()),
+        },
+        json={"cleanup_confirmed": True},
+    )
+    assert released.status_code == 200, released.text
+    generation = (await api.get(first.path)).json()["revision"]
+    await connect_device(api, identifier, assign_pool=False, revision=generation)
+
+    path = f"{PATH}/{identifier}/pool"
+    payload = {
+        "company_id": company["id"],
+        "expected_company_id": None,
+        "expected_user_id": user["id"],
+        "expected_revision": original["pool_revision"],
+    }
+    delayed = await api.patch(path, headers={"Idempotency-Key": str(uuid4())}, json=payload)
+    assert delayed.status_code == 409, delayed.text
+    assert delayed.json()["code"] == "computer_pool_changed"
+    current = (await api.get(roster)).json()["items"][0]
+    assert current["pool"] is None
+    assert current["pool_revision"] != original["pool_revision"]
+    fresh = await api.patch(
+        path,
+        headers={"Idempotency-Key": str(uuid4())},
+        json={**payload, "expected_revision": current["pool_revision"]},
+    )
+    assert fresh.status_code == 200 and fresh.json()["company_id"] == company["id"], fresh.text
+
+
+async def test_negative_pool_revision_is_invalid_input(api):
+    """The pool endpoint validates a nonnegative revision before resolving stale moves."""
+    identifier = str(uuid4())
+    await connect_device(api, identifier, assign_pool=False)
+    response = await api.patch(
+        f"{PATH}/{identifier}/pool",
+        json={"company_id": None, "expected_company_id": None, "expected_revision": -1},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"][0]["loc"] == ["body", "expected_revision"]
+
+
+async def test_delayed_pool_move_cannot_cross_a_round_trip_to_unassigned(api, company, user):
+    """Returning to no pool invalidates the old intent and preserves the binding generation.
+
+    Writes for other computers leave the newly unassigned computer's pool revision intact.
+    """
+    identifier = str(uuid4())
+    device = await connect_device(api, identifier, assign_pool=False)
+    roster = f"{PATH}?computer_id={identifier}"
+    path = f"{PATH}/{identifier}/pool"
+    original = (await api.get(roster)).json()["items"][0]
+    generation = (await api.get(device.path)).json()
+    assert original["pool"] is None and generation["connected"]
+
+    expected = {
+        "expected_user_id": user["id"],
+        "expected_company_id": None,
+        "expected_revision": original["pool_revision"],
+    }
+    assigned = await api.patch(path, json={**expected, "company_id": None})
+    assert assigned.status_code == 200, assigned.text
+    owners = (await api.get("/v1/computer-ownerships")).json()
+    owner = next(row for row in owners if row["computer_id"] == identifier)
+    released = await api.delete(f"/v1/computer-ownerships/{owner['id']}")
+    assert released.status_code == 204, released.text
+    assert (await api.get(device.path)).json() == generation
+
+    delayed = await api.patch(
+        path,
+        headers={"Idempotency-Key": str(uuid4())},
+        json={**expected, "company_id": company["id"]},
+    )
+    assert delayed.status_code == 409, delayed.text
+    assert delayed.json()["code"] == "computer_pool_changed"
+    current = (await api.get(roster)).json()["items"][0]
+    assert current["pool"] is None and current["pool_revision"] != original["pool_revision"]
+    await connect_device(api, str(uuid4()), assign_pool=False)
+    fresh = await api.patch(
+        path,
+        json={
+            **expected,
+            "expected_revision": current["pool_revision"],
+            "company_id": company["id"],
+        },
+    )
+    assert fresh.status_code == 200 and fresh.json()["company_id"] == company["id"], fresh.text
 
 
 async def test_enrollment_completed_with_an_api_token_is_excluded(api, user, client):

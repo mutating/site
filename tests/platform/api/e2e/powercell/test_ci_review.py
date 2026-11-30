@@ -563,35 +563,11 @@ async def test_ci_isolates_reject_manual_mutations(
     )
     assert response.status_code == 201
     route = response.json()
-    # A public ownership transfer rotates the device's credential and session.
-    computer = (await api.get(f"/v1/computers/{powercell.computer_id}")).json()
-    ownership = next(
-        row
-        for row in (await api.get("/v1/computer-ownerships")).json()
-        if row["computer_id"] == powercell.computer_id
-    )
     response = await api.patch(
-        f"/v1/computer-ownerships/{ownership['id']}", json={"company_id": company["id"]}
+        f"/v1/connected-computers/{powercell.computer_id}/pool",
+        json={"company_id": company["id"], "expected_company_id": None},
     )
-    assert response.status_code == 200
-    credential = await api.post(f"/v1/computers/{powercell.computer_id}/credentials")
-    assert credential.status_code == 201
-    powercell.client.headers["Authorization"] = "Bearer " + credential.json()["token"]
-    previous = (await powercell.client.get("/agent/v1/session")).json()
-    response = await powercell.client.post(
-        "/agent/v1/session",
-        headers={"Idempotency-Key": "org-session"},
-        json={"clean_start": True, "previous_session_id": previous["session_id"]},
-    )
-    assert response.status_code == 200
-    powercell.client.headers["X-Agent-Session"] = response.json()["session_id"]
-    assert (
-        await powercell.client.post(
-            "/agent/v1/capacity",
-            headers={"Idempotency-Key": "org-capacity"},
-            json=computer["capacity_report"],
-        )
-    ).status_code == 200
+    assert response.status_code == 200, response.text
     if phase == "before_registration":
         await provision_only(client, route, ci_peer, powercell, app, clock)
     else:
