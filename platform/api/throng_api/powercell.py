@@ -396,10 +396,13 @@ async def read_diagnostic(computer_id: UUID, diagnostic_id: UUID, request: Reque
                 AgentDiagnostic.expires_at > request.app.state.clock(),
                 or_(
                     Computer.deleted_at.is_(None),
-                    # Migration retired old Power Cell entries without a connection revision.
+                    # A migration keeps the original pool's report available until reconnect.
                     and_(
                         Computer.runtime.in_(tuple(POWERCELL_GUESTS)),
-                        ConnectionState.computer_id.is_(None),
+                        or_(
+                            ConnectionState.computer_id.is_(None),
+                            ConnectionState.retain_retired_diagnostics.is_(True),
+                        ),
                     ),
                 ),
             )

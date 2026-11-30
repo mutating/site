@@ -1,6 +1,7 @@
 """A forward upgrade retires old Power Cell connections without losing history."""
 
 from datetime import UTC, datetime
+from hashlib import sha256
 from uuid import uuid4
 
 import anyio
@@ -23,6 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
+from tests.platform.api.e2e.powercell.conftest import connect_device
 from throng_api.controller import run_once
 from throng_api.models import (
     Computer,
@@ -53,6 +55,130 @@ async def test_connection_upgrade_preserves_deleted_uuid_revision(alembic_config
         tables = await connection.run_sync(lambda sync: inspect(sync).get_table_names())
     assert "deleted_computer_connections" not in tables
     assert "cancelled_connection_attempts" not in tables
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+@pytest.mark.parametrize(
+    ("legacy_state", "retired_revision"),
+    [("bound", 2), ("pool_removed", 2), ("rotated", 3), ("detached", 2)],
+)
+async def test_upgrade_retires_v2_keys_and_keeps_v3_bindings(
+    alembic_config, app, api, agent_api, client, clock, other_api, legacy_state, retired_revision
+):
+    """Retire every v2 registration, retain its history and reuse its UUID.
+
+    The 0031 rows model an original credential, an unpooled account binding,
+    a v2 credential rotated with neither request marker, and a prior unbind.
+    A generic agent and an unrelated v3 binding keep their live sessions.
+    An unexpired diagnostic remains with the original pool during retirement.
+    """
+    legacy, current = [await connect_device(api, uuid4()) for _ in range(2)]
+    legacy_id = legacy.binding["computer_id"]
+    old_key = {"Authorization": f"Bearer {legacy.binding['credential']}"}
+    new_key = {"Authorization": f"Bearer {current.binding['credential']}"}
+    sessions = []
+    for key in (old_key, new_key):
+        started = await client.post(
+            "/agent/v1/session",
+            headers={**key, "Idempotency-Key": str(uuid4())},
+            json={"clean_start": True},
+        )
+        assert started.status_code == 200, started.text
+        sessions.append(started.json()["session_id"])
+    generic_session = (await agent_api.get("/agent/v1/session")).json()["session_id"]
+    diagnostic_id = str(uuid4())
+    record = {"id": diagnostic_id, "created": clock.now.isoformat(), "message": "v2 report"}
+    uploaded = await client.put(
+        f"/agent/v1/diagnostics/{diagnostic_id}", headers=old_key, json=record
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    diagnostic = f"/v1/computers/{legacy_id}/diagnostics/{diagnostic_id}"
+    if legacy_state == "pool_removed":
+        owners = (await api.get("/v1/computer-ownerships")).json()
+        owner = next(row for row in owners if row["computer_id"] == legacy_id)
+        removed = await api.delete(f"/v1/computer-ownerships/{owner['id']}")
+        assert removed.status_code == 204, removed.text
+        assert (await api.get(legacy.path)).json()["connected"]
+    elif legacy_state == "detached":
+        removed = await client.post(
+            "/agent/v1/unbind",
+            headers={**old_key, "Idempotency-Key": str(uuid4())},
+            json={"cleanup_confirmed": True},
+        )
+        assert removed.status_code == 200, removed.text
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0031")
+    computers = table(
+        "computers",
+        column("id", Uuid(as_uuid=False)),
+        column("connection_revision"),
+        column("pool_revoked_credential_hash"),
+    )
+    credentials = table(
+        "agent_credentials",
+        column("computer_id", Uuid(as_uuid=False)),
+        column("token_hash"),
+        column("connection_request_revision"),
+    )
+    async with app.state.db.write() as session:
+        legacy_values = {"pool_revoked_credential_hash": None}
+        if legacy_state == "pool_removed":
+            legacy_values["pool_revoked_credential_hash"] = sha256(
+                legacy.binding["credential"].encode()
+            ).hexdigest()
+        elif legacy_state == "rotated":
+            rotated_key = f"agt_{uuid4().hex}"
+            old_key = {"Authorization": f"Bearer {rotated_key}"}
+            legacy_values["connection_revision"] = 2
+            await session.execute(
+                credentials.update()
+                .where(credentials.c.computer_id == legacy_id)
+                .values(token_hash=sha256(rotated_key.encode()).hexdigest())
+            )
+        elif legacy_state == "bound":
+            await session.execute(
+                credentials.update()
+                .where(credentials.c.computer_id == legacy_id)
+                .values(connection_request_revision=0)
+            )
+        await session.execute(
+            computers.update().where(computers.c.id == legacy_id).values(**legacy_values)
+        )
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+
+    assert (await client.get("/agent/v1/session", headers=old_key)).status_code == 401
+    still_connected = await client.get("/agent/v1/session", headers=new_key)
+    assert still_connected.status_code == 200, still_connected.text
+    assert still_connected.json()["session_id"] == sessions[1]
+    assert (await agent_api.get("/agent/v1/session")).json()["session_id"] == generic_session
+    async with app.state.db.read() as session:
+        computer = await session.get(Computer, legacy_id)
+        assert computer.session_id is None
+        assert not computer.online
+        assert computer.deleted_at is not None
+        assert computer.registered_by_user_id is None
+        assert not computer.resources
+        assert await session.scalar(
+            select(ComputerResourceChange.id)
+            .where(
+                ComputerResourceChange.computer_id == legacy_id,
+                ComputerResourceChange.reason == "computer_deleted",
+            )
+            .limit(1)
+        )
+    state = await api.get(legacy.path)
+    assert state.json() == {"revision": retired_revision, "connected": False}
+    archived = await api.get(diagnostic)
+    assert archived.status_code == 200, archived.text
+    assert archived.json() == record
+    assert (await other_api.get(diagnostic)).status_code == 404
+    if legacy_state == "rotated":
+        await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0031")
+        await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+        assert (await api.get(diagnostic)).json() == record
+    rebound = await connect_device(api, legacy_id, revision=state.json()["revision"])
+    assert rebound.binding["computer_id"] == legacy_id
+    assert (await api.delete(f"/v1/computers/{legacy_id}")).status_code == 204
+    assert (await api.get(diagnostic)).status_code == 404
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)

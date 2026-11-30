@@ -239,6 +239,7 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         computer.deleted_at = None
         state.revision += 1
         state.cancellable = True
+        state.retain_retired_diagnostics = False
         session.add(state)
         computer.reset_capacity_report()
         computer.accepting_work = False

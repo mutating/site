@@ -66,12 +66,19 @@ def test_receipt_guide_limits_original_key_requirement_to_powercell():
     assert "Power Cell uses the bearer that originally received the task" in text
 
 
-def test_powercell_rollout_guides_unfinished_v2_connections():
-    """Tell operators how to resume setup when migration has preserved only a committed binding."""
+def test_powercell_guide_documents_replay_and_reconnection():
+    """Explain replay and how v2 clients with and without a UUIDv4 reconnect."""
     path = Path(__file__).resolve().parents[4] / "platform/api/docs/powercell.md"
-    rollout = " ".join(path.read_text().rsplit("\n## ", 1)[1].split())
+    guide = path.read_text()
+    rollout = " ".join(guide.rsplit("\n## ", 1)[1].split())
     assert "select their previous pool" in rollout
-    assert "Start unfinished v2 connections again" in rollout
+    assert "retires v2 connections" in rollout
+    assert "reuse the existing UUIDv4" in rollout
+    assert "use a new UUIDv4 and reselect the computer in CI" in rollout
+    deployment = path.parents[3] / "docs/deployment.md"
+    instructions = " ".join(deployment.read_text().split())
+    assert "новый UUIDv4" in instructions and "заново выберите Mac в CI" in instructions
+    assert "A retry with the same account, key and original revision" in " ".join(guide.split())
 
 
 async def test_docs_and_redoc_are_public_and_link_to_the_live_schema(client):

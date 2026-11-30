@@ -20,11 +20,11 @@ registration awaiting a pool. A management entry can still be available
 for connection.
 
 The API commits the inventory, pool and key together and returns
-`{"computer_id":"…"}`. An exact retry by the same account with the same key and
-original revision returns that acknowledgment. Inventory edits and pool moves
-use their management endpoints. A different key cannot replace an existing
-connection in a PUT. The owner can recover it using the current revision from
-the conflict response or the connection endpoint.
+`{"computer_id":"…"}`. A retry with the same account, key and original revision
+returns that acknowledgment and leaves the saved inventory and pool intact.
+Inventory edits and pool moves use their management endpoints. Replacing an
+existing key requires owner recovery at the current revision from the conflict
+response or the connection endpoint.
 
 `assign_pool: true` with a null `company_id` selects a personal pool. Password
 logins can defer pool selection through Connected Computers. A personal API
@@ -92,11 +92,10 @@ Reconnect those Macs with the updated app and select their previous pool. CI
 selections follow their Macs where the migration could resolve a UUIDv4.
 Reselect the others in CI.
 
-Migration `0032` preserves registered UUIDs and their connection revisions.
-The v3 client and connection endpoints require UUIDv4. For a custom installation
-that used a different UUID version, detach the prior connection with its saved
-agent key and connect using a UUIDv4. Deploy the API and client together for
-`powercell.connection.v3`. Start unfinished
-v2 connections again. If the server already registered that UUID, the app offers
-confirmed unbinding before reconnecting. Restore a pre-migration backup if an
-operational rollback requires old attempt receipts.
+Migration `0032` retires v2 connections and keeps their UUIDs and history.
+Reconnect from the updated client and select the previous pool. Installations
+with a UUIDv4 reuse the existing UUIDv4. For a v2 ID of another version,
+use a new UUIDv4 and reselect the computer in CI.
+Deploy the API and client together for `powercell.connection.v3`. Restore a
+pre-migration backup if an operational rollback requires the earlier connections
+or attempt receipts.
