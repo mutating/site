@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from fastapi import HTTPException
 
 from throng_api.github_client import GitHubError
-from throng_api.jsonutil import jwk_key, strict_json, unb64
+from throng_api.jsonutil import rsa_jwk_key, strict_json, unb64
 
 ISSUER = "https://token.actions.githubusercontent.com"
 JWKS_URL = ISSUER + "/.well-known/jwks"
@@ -45,8 +45,8 @@ class ActionsOIDC:
                     keys = {}
                     for row in data["keys"]:
                         if row.get("kty") == "RSA" and row.get("alg") == "RS256":
-                            keys[row["kid"]] = jwk_key(
-                                {name: row[name] for name in ("kty", "n", "e")}, "RS256"
+                            keys[row["kid"]] = rsa_jwk_key(
+                                {name: row[name] for name in ("kty", "n", "e")}
                             )
                     self.keys, self.refreshed = keys, self.monotonic()
             self.keys[kid].verify(

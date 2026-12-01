@@ -26,6 +26,7 @@ from throng_api.execution import (
     remember,
     replay,
     task_for_agent,
+    task_for_evidence,
 )
 from throng_api.models import (
     AgentTask,
@@ -36,7 +37,7 @@ from throng_api.models import (
     Isolate,
     TaskArtifact,
 )
-from throng_api.schemas import Claim, ComputerConnectionConfirmation, SessionStart, TaskComplete
+from throng_api.schemas import Claim, SessionStart, TaskComplete
 from throng_api.security import (
     agent_auth,
     agent_credential_scheme,
@@ -45,6 +46,7 @@ from throng_api.security import (
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/agent/v1",
@@ -110,26 +112,12 @@ def session_info(computer, now):
     }
 
 
-def confirm_connected_account(computer, credential):
-    if credential.pending_connected_user_id is not None:
-        computer.connected_user_id = credential.pending_connected_user_id
-        credential.pending_connected_user_id = None
-
-
-@router.post("/connection/confirm", status_code=204)
-async def confirm_connection(data: ComputerConnectionConfirmation, request: Request):
-    """Confirm the persisted key without starting a worker or a lease."""
-    async with request.app.state.db.write() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
-        if computer.id != str(data.computer_id):
-            raise HTTPException(404, "Computer not found")
-        confirm_connected_account(computer, credential)
-
-
 @router.post("/session", response_model=out.AgentSession)
 async def start_session(data: SessionStart, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
+        computer = await agent_auth(session, request, require_session=False)
+        if computer.runtime in POWERCELL_GUESTS and "protocol_version" not in data.model_fields_set:
+            raise HTTPException(422, "Power Cell session requires protocol_version")
         now = request.app.state.clock()
         namespace = f"agent:{computer.id}"
         payload = data.model_dump(mode="json")
@@ -140,15 +128,18 @@ async def start_session(data: SessionStart, request: Request, idempotency_key: s
                 or not computer.online
                 or computer.lease_expires_at <= now
             ):
-                raise HTTPException(409, "Handshake belongs to an expired or superseded session")
+                raise ProtocolError(
+                    "session_handshake_obsolete",
+                    "Handshake belongs to an expired or superseded session",
+                )
             return session_info(computer, now)
         expected = str(data.previous_session_id) if data.previous_session_id else None
         if expected != computer.session_id:
-            raise HTTPException(
-                409, "Session changed; reconcile and clean up before starting again"
+            raise ProtocolError(
+                "session_handshake_obsolete",
+                "Session changed; reconcile and clean up before starting again",
             )
         await clean_start(session, computer, now, request.app.state.settings)
-        confirm_connected_account(computer, credential)
         remember(session, namespace, "start_session", idempotency_key, payload, computer.session_id)
         return session_info(computer, now)
 
@@ -163,7 +154,6 @@ async def current_session(request: Request, include_pool: bool = False):
             "session_id": computer.session_id,
             "server_time": now,
             "lease_expires_at": computer.lease_expires_at,
-            "transfer_pending": False,
             "active": bool(
                 computer.online and computer.lease_expires_at and computer.lease_expires_at > now
             ),
@@ -222,7 +212,7 @@ async def claim(data: Claim, request: Request):
             continue
         # Release the transaction before waiting; works across processes/restarts.
         async with request.app.state.db.write() as session:
-            computer = await agent_auth(session, request)
+            computer, credential = await authenticated_agent(session, request)
             now = request.app.state.clock()
             tasks = (
                 await session.scalars(
@@ -270,6 +260,7 @@ async def claim(data: Claim, request: Request):
                 if payload is None:
                     continue
                 task.status = "dispatched"
+                task.agent_credential_id = credential.id
                 task.delivered_at = task.delivered_at or now
                 payload.update(status=task.status, delivered_at=task.delivered_at)
                 delivered.append(payload)
@@ -359,14 +350,14 @@ async def receipt(
     task_id: UUID,
     data: TaskComplete,
     request: Request,
-    original_session: UUID = Header(alias="X-Agent-Session"),
+    original_session: UUID = Header(
+        alias="X-Agent-Session", description="UUID of the original session that received the task."
+    ),
 ):
     """Reconcile an exact result without renewing or reviving its original session."""
     async with request.app.state.db.read() as session:
-        computer = await agent_auth(session, request, require_session=False)
-        task = await session.get(AgentTask, str(task_id))
-        if not task or task.computer_id != computer.id or task.session_id != str(original_session):
-            raise HTTPException(404, "Task not assigned to this computer and session")
+        computer, credential = await authenticated_agent(session, request, require_session=False)
+        task = await task_for_evidence(session, task_id, computer, credential, original_session)
         accepted = task.completion_hash is not None
         if accepted and task.completion_hash != fingerprint(data.model_dump()):
             raise ProtocolError("completion_conflict", "Task already has a different completion")

@@ -209,7 +209,6 @@ class Computer(Identity):
     default_isolation: str
     network_enabled: bool
     internet_only: bool
-    device_id: str | None
     enabled: bool
     online: bool
     session_active: bool
@@ -238,7 +237,6 @@ class ConnectedComputer(BaseModel):
     pool_membership_id: str | None
     pool_revision: int
     can_move: bool
-    transfer_pending: bool
 
 
 class ConnectedComputers(BaseModel):
@@ -250,14 +248,6 @@ class ConnectedComputers(BaseModel):
 class AgentCredential(BaseModel):
     computer_id: str
     token: str
-
-
-class RecoveredComputerCredential(AgentCredential):
-    ownership: ComputerOwnership
-
-
-class ComputerRecoverySnapshot(BaseModel):
-    revision: int | None
 
 
 class Artifact(Identity, Owner):
@@ -366,7 +356,6 @@ class AgentPoolOwner(BaseModel):
 
 
 class CurrentAgentSession(BaseModel):
-    transfer_pending: bool = False
     pool_owner: AgentPoolOwner | None = None
     computer_id: str
     session_id: str | None

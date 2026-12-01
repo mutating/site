@@ -53,7 +53,7 @@ from throng_api.security import (
     personal,
 )
 from throng_api.serialization import public
-from throng_api.workload_images import IMAGE_ALIASES
+from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, IMAGE_ALIASES
 
 router = APIRouter(
     prefix="/v1/github", tags=["GitHub CI"], dependencies=[Depends(access_token_scheme)]
@@ -68,6 +68,7 @@ public_router = APIRouter(
 )
 ACTIVE = ("preparing", "ready", "selected", "running")
 GiB = 1024**3
+CI_GUEST = DEFAULT_POWERCELL_GUEST
 
 
 class RouteCreate(Input):
@@ -210,8 +211,9 @@ async def validate_computers(session, data, owner):
         )
         if not computer or not ownership:
             raise HTTPException(404, "Computer unavailable in the selected pool")
-        if computer.runtime != "powercell-ubuntu-arm64-v1":
-            raise HTTPException(422, "CI requires a Linux ARM64 computer")
+        if computer.runtime != CI_GUEST.runtime:
+            guest = f"{CI_GUEST.os.capitalize()} {CI_GUEST.architecture.upper()}"
+            raise HTTPException(422, f"CI requires a {guest} computer")
 
 
 @router.post("/routes", status_code=201)
@@ -637,9 +639,9 @@ async def reserve_once(route_id, data, request):
                 company_id=route.company_id,
                 state_artifact_id=route.state_artifact_id,
                 image=IMAGE_ALIASES["actions"],
-                os="linux",
-                architecture="arm64",
-                runtime="powercell-ubuntu-arm64-v1",
+                os=CI_GUEST.os,
+                architecture=CI_GUEST.architecture,
+                runtime=CI_GUEST.runtime,
                 cpu_millis=profile["cpu_millis"],
                 memory_bytes=profile["memory_bytes"],
                 disk_bytes=profile["disk_bytes"],

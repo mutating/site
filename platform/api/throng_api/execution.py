@@ -25,7 +25,7 @@ from throng_api.models import (
 )
 from throng_api.resource_ledger import change_resource
 from throng_api.transport import ProtocolError
-from throng_api.workload_images import supports_image
+from throng_api.workload_images import POWERCELL_GUESTS, supports_image
 
 TERMINAL = frozenset({"completed", "cancelled", "timed_out", "isolate_failed", "failed"})
 TASK_TERMINAL = frozenset({"completed", "failed", "obsolete"})
@@ -259,10 +259,9 @@ async def clean_start(session, computer, now, settings):
     for isolate in await invalidate_computer(session, computer, now, "agent_restarted"):
         await release_reservation(session, isolate, now)
         isolate.destroyed_at = now
-    computer.capacity_revision = -1
-    computer.capacity_report = None
-    computer.accepting_work = True
-    computer.target_cpu = computer.target_memory = computer.target_disk = None
+    computer.reset_capacity_report()
+    # Power Cell publishes its effective limits and policy for each new session.
+    computer.accepting_work = computer.runtime not in POWERCELL_GUESTS
     computer.session_id = new_id()
     computer.online = True
     computer.last_seen_at = now
@@ -276,6 +275,19 @@ async def task_for_agent(session, task_id, computer):
         raise HTTPException(404, "Task not found")
     if task.session_id != computer.session_id:
         raise HTTPException(409, "Task belongs to an obsolete session")
+    return task
+
+
+async def task_for_evidence(session, task_id, computer, credential, session_id):
+    """Scope task evidence to its assignment and, for Power Cell, its connection."""
+    task = await session.get(AgentTask, str(task_id))
+    if (
+        not task
+        or task.computer_id != computer.id
+        or (session_id is not None and task.session_id != str(session_id))
+        or (computer.runtime in POWERCELL_GUESTS and task.agent_credential_id != credential.id)
+    ):
+        raise HTTPException(404, "Task not assigned to this computer and session")
     return task
 
 

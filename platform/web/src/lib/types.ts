@@ -155,7 +155,6 @@ export interface ConnectedComputer {
   pool_membership_id: string | null;
   pool_revision: number;
   can_move: boolean;
-  transfer_pending: boolean;
 }
 export interface ConnectedComputerPage {
   items: ConnectedComputer[];

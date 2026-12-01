@@ -1,14 +1,23 @@
 """Retire the old CI capacity queue without disturbing normal pending work."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 import anyio
 import pytest
 from alembic import command
-from sqlalchemy import select
+from sqlalchemy import DateTime, String, Uuid, column, select, table
 
+from throng_api.ci_policy import record_revision, snapshot
 from throng_api.cli import migration_config
-from throng_api.models import CIReservation, CIRoute, Isolate
+from throng_api.models import (
+    CIReservation,
+    CIRoute,
+    CIRouteRevision,
+    Computer,
+    ConnectionState,
+    Isolate,
+)
 
 from .test_ci import ci_peer as ci_peer
 from .test_ci import github as github
@@ -22,6 +31,102 @@ pytestmark = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("local_id", "remapped"),
+    [
+        ("ffffffff-ffff-4fff-bfff-ffffffffffff", True),
+        ("ffffffff-ffff-7fff-bfff-ffffffffffff", False),
+        ("occupied", False),
+    ],
+    ids=["routable-uuid4", "unsupported-uuid", "occupied-uuid"],
+)
+async def test_connection_upgrade_preserves_explicit_ci_computer_selection(
+    route, computer, api, app, clock, local_id, remapped
+):
+    """Keep the same Mac selected in both default and workflow-specific CI settings.
+
+    Only a known UUID accepted by the new registration can be remapped. Keep a
+    selection restricted when the stored key cannot be used as an installation UUID.
+    The UUID remapping gets its own system revision and keeps past policy immutable.
+    Keep the order used by ordinary policy saves so the form can remain a no-op.
+    """
+    old_id = computer["id"]
+    unmapped_id = "ffffffff-ffff-4fff-bfff-fffffffffffe"
+    if local_id == "occupied":
+        response = await api.post(
+            "/v1/computers",
+            json={
+                "name": "occupied worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 2000,
+                "memory_bytes": 2048,
+                "disk_bytes": 8192,
+            },
+        )
+        assert response.status_code == 201, response.text
+        local_id = response.json()["id"]
+    workflow = route["workflow_path"]
+    async with app.state.db.write() as session:
+        row = await session.get(CIRoute, route["id"])
+        row.computer_ids = [old_id, unmapped_id]
+        row.workflow_profiles = {
+            workflow: {"computer_ids": [old_id, unmapped_id], "cpu_millis": 500}
+        }
+        record_revision(session, row, None, "updated", clock.now)
+        original_revision = row.revision
+        original_policy = snapshot(row)
+
+    config = migration_config(app.state.settings)
+    await anyio.to_thread.run_sync(command.downgrade, config, "0029")
+    uuid = Uuid(as_uuid=False)
+    devices = table(
+        "devices",
+        column("id", uuid),
+        column("client_key", String()),
+        column("created_at", DateTime(timezone=True)),
+    )
+    computers = table(
+        "computers", column("id", uuid), column("device_id", uuid), column("runtime", String())
+    )
+    device = str(uuid4())
+    async with app.state.db.write() as session:
+        await session.execute(
+            devices.insert().values(id=device, client_key=local_id, created_at=clock.now)
+        )
+        await session.execute(
+            computers.update()
+            .where(computers.c.id == old_id)
+            .values(device_id=device, runtime="powercell-ubuntu-arm64-v1")
+        )
+    await anyio.to_thread.run_sync(command.upgrade, config, "head")
+
+    async with app.state.db.read() as session:
+        row = await session.get(CIRoute, route["id"])
+        selected = [unmapped_id, local_id] if remapped else [old_id, unmapped_id]
+        assert row.computer_ids == selected
+        assert row.workflow_profiles == {workflow: {"computer_ids": selected, "cpu_millis": 500}}
+        assert await session.get(Computer, old_id) is not None
+        assert row.revision == original_revision + int(remapped)
+        revisions = await session.scalars(
+            select(CIRouteRevision)
+            .where(
+                CIRouteRevision.route_id == row.id, CIRouteRevision.revision >= original_revision
+            )
+            .order_by(CIRouteRevision.revision)
+        )
+        old, *changes = revisions.all()
+        assert old.configuration == original_policy
+        if remapped:
+            [migrated] = changes
+            assert migrated.actor_id is None
+            assert migrated.revision == row.revision
+            assert migrated.configuration == snapshot(row)
+        else:
+            assert changes == []
+
+
 # Assertions: upgrade stops all legacy CI-only capacity waiting, including
 # unassigned isolates of already-terminal reservations; ordinary pending work
 # still allocates, assigned CI stays intact, and history/cleanup are retained.
@@ -31,10 +136,20 @@ async def test_upgrade_retires_only_unassigned_ci_work(
     """Preserve allocated CI and history while permanently closing its former queue."""
     async with app.state.db.write() as session:
         policy = await session.get(CIRoute, route["id"])
-        policy.cpu_millis, policy.memory_bytes, policy.disk_bytes = 500, 512 * 1024**2, 4 * 1024**3
+        policy.cpu_millis, policy.memory_bytes, policy.disk_bytes = (
+            500,
+            512 * 1024**2,
+            4 * 1024**3,
+        )
     allocated = (await reserve(client, route, ci_peer)).json()
     async with app.state.db.write() as session:
         policy = await session.get(CIRoute, route["id"])
+        # The fixture has already exercised CI allocation. Use a generic
+        # runtime for the remaining work to isolate the historical queue upgrade
+        # from the later UUID migration. The revision row belongs to our fixture.
+        worker = await session.get(Computer, powercell.computer_id)
+        worker.runtime = "linux-migration-fixture"
+        await session.delete(await session.get(ConnectionState, worker.id))
         base = dict(
             user_id=policy.user_id,
             company_id=policy.company_id,
@@ -42,7 +157,7 @@ async def test_upgrade_retires_only_unassigned_ci_work(
             image="ubuntu:24.04",
             os="linux",
             architecture="arm64",
-            runtime="powercell-ubuntu-arm64-v1",
+            runtime=worker.runtime,
             cpu_millis=500,
             memory_bytes=512 * 1024**2,
             disk_bytes=4 * 1024**3,

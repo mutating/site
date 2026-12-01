@@ -1,12 +1,12 @@
 """Versioned additions to the existing execution transport."""
 
-from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from throng_api.schemas import ComputerCreate, Input
+from throng_api.schemas import ComputerCreate, Input, ProtocolVersion
+from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, POWERCELL_GUESTS
 
 Budget = Annotated[int, Field(ge=0, le=2**60, strict=True)]
 Isolation = Literal["vm", "shared"]
@@ -26,44 +26,46 @@ Reason = Literal[
 ]
 
 
-class EnrollmentCreate(ComputerCreate):
-    device_id: UUID | None = None
-    installation_id: UUID | None = None
+CredentialHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+GuestOS = Literal[*sorted({profile.os for profile in POWERCELL_GUESTS.values()})]
+GuestArchitecture = Literal[
+    *sorted({profile.architecture for profile in POWERCELL_GUESTS.values()})
+]
+GuestRuntime = Literal[*POWERCELL_GUESTS]
+
+
+class ConnectionAttempt(Input):
+    protocol_version: ProtocolVersion
+    expected_revision: int = Field(ge=0, le=2**63 - 2, strict=True)
+    credential_hash: CredentialHash | None = None
+
+
+class ComputerConnection(ComputerCreate, ConnectionAttempt):
+    credential_hash: CredentialHash
     assign_pool: bool = False
-    os: Literal["linux"] = "linux"
-    architecture: Literal["arm64"] = "arm64"
-    runtime: Literal["powercell-ubuntu-arm64-v1"] = "powercell-ubuntu-arm64-v1"
+    os: GuestOS = DEFAULT_POWERCELL_GUEST.os
+    architecture: GuestArchitecture = DEFAULT_POWERCELL_GUEST.architecture
+    runtime: GuestRuntime = DEFAULT_POWERCELL_GUEST.runtime
     isolation_modes: list[Isolation] = Field(min_length=1, max_length=2)
 
     @model_validator(mode="after")
-    def identify_device(self):
-        if self.device_id is None and self.installation_id is None:
-            raise ValueError("device_id is required")
+    def matching_guest_profile(self):
+        profile = POWERCELL_GUESTS[self.runtime]
+        if (self.os, self.architecture) != (profile.os, profile.architecture):
+            raise ValueError("Guest OS and architecture must match the runtime")
         return self
 
-    @property
-    def client_device_id(self) -> UUID:
-        return self.device_id or self.installation_id
 
-
-class EnrollmentStatus(Input):
-    id: str
-    status: Literal["verified", "expired"]
-    expires_at: datetime
-
-
-class EnrollmentFinish(Input):
-    credential_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class Binding(Input):
-    computer_id: str
-    device_id: str
+class ConnectionRevision(Input):
+    revision: int
+    connected: bool
 
 
 class Capacity(Input):
     image_families: list[Literal["ghcr.io/actions/actions-runner"]] = Field(
-        default_factory=list, max_length=1
+        default_factory=list,
+        max_length=1,
+        description="Required for Power Cell. Send an empty list when no image families are available.",
     )
     revision: int = Field(ge=0, le=2**63 - 1, strict=True)
     accepting_work: bool
@@ -89,6 +91,11 @@ class Cleanup(Input):
     cleanup_confirmed: Literal[True]
 
 
+class OwnerCleanup(Cleanup):
+    expected_revision: int | None = Field(default=None, ge=1, strict=True)
+    protocol_version: ProtocolVersion | None = None
+
+
 class Disconnect(Cleanup):
     reason: Reason
 
@@ -103,7 +110,7 @@ class NetworkAttempt(Input):
     request_id: UUID
     method: str = Field(max_length=16)
     path: str = Field(max_length=2048)
-    transport: Literal["direct", "relay"]
+    transport: Literal["direct"]
     session_id: UUID | None = None
     attempt: int = Field(ge=1, le=3)
     duration_ms: float = Field(ge=0, allow_inf_nan=False)

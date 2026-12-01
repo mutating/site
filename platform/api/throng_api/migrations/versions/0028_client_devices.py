@@ -21,6 +21,8 @@ depends_on = None
 
 def upgrade():
     connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     op.drop_table("device_certificates")
     op.drop_table("protocol_nonces")
     op.rename_table("physical_devices", "devices")
@@ -48,76 +50,80 @@ def upgrade():
     with op.batch_alter_table("agent_enrollments") as batch:
         batch.add_column(sa.Column("device_id", sa.Uuid(as_uuid=False)))
 
-    # The installation id was the durable local key in the old protocol. Keep
-    # it as the device key so an offline client can finish its pending attempt.
-    seen = {}
+    uuid = sa.Uuid(as_uuid=False)
+    devices = sa.table(
+        "devices",
+        sa.column("id", uuid),
+        sa.column("client_key", sa.String()),
+        sa.column("created_at", sa.DateTime(timezone=True)),
+    )
+    enrollments = sa.table(
+        "agent_enrollments",
+        sa.column("id", uuid),
+        sa.column("actor_id", uuid),
+        sa.column("installation_id", uuid),
+        sa.column("device_id", uuid),
+    )
+    users = sa.table("users", sa.column("id", uuid))
+    # The old enrollment table allowed attempts to outlive account deletion.
+    connection.execute(
+        enrollments.delete().where(enrollments.c.actor_id.not_in(sa.select(users.c.id)))
+    )
+    computers = sa.table(
+        "computers",
+        sa.column("device_id", uuid),
+        sa.column("registered_by_user_id", uuid),
+        sa.column("connected_user_id", uuid),
+    )
+    accounts = sa.table(
+        "device_accounts",
+        sa.column("device_id", uuid),
+        sa.column("user_id", uuid),
+        sa.column("first_seen_at", sa.DateTime(timezone=True)),
+        sa.column("last_seen_at", sa.DateTime(timezone=True)),
+    )
     seen_accounts = set()
 
-    def account_key(device_id, user_id):
-        return (
-            str(device_id).replace("-", "").lower(),
-            str(user_id).replace("-", "").lower(),
+    def link_account(device, user):
+        key = (device, user)
+        if key in seen_accounts:
+            return
+        seen_accounts.add(key)
+        connection.execute(
+            accounts.insert().values(
+                device_id=device,
+                user_id=user,
+                first_seen_at=sa.func.now(),
+                last_seen_at=sa.func.now(),
+            )
         )
 
-    rows = connection.execute(
-        sa.text("SELECT id, actor_id, installation_id FROM agent_enrollments")
-    ).all()
-    for row in rows:
-        installation = str(row.installation_id or "").lower()
+    # Use the migration's UUID types for reads and writes on both databases.
+    known_devices = {}
+    for row in connection.execute(
+        sa.select(enrollments.c.id, enrollments.c.actor_id, enrollments.c.installation_id)
+    ).all():
+        installation = row.installation_id
         if not installation:
             continue
-        device = seen.get(installation)
+        device = known_devices.get(installation)
         if device is None:
             device = connection.execute(
-                sa.text("SELECT id FROM devices WHERE client_key = :key"),
-                {"key": installation},
+                sa.select(devices.c.id).where(devices.c.client_key == installation)
             ).scalar_one_or_none()
             if device is None:
                 device = str(uuid4())
                 connection.execute(
-                    sa.text(
-                        "INSERT INTO devices (id, client_key, created_at) "
-                        "VALUES (:id, :key, CURRENT_TIMESTAMP)"
-                    ),
-                    {"id": device, "key": installation},
+                    devices.insert().values(
+                        id=device, client_key=installation, created_at=sa.func.now()
+                    )
                 )
-            seen[installation] = device
+            known_devices[installation] = device
         connection.execute(
-            sa.text("UPDATE agent_enrollments SET device_id = :device WHERE id = :id"),
-            {"device": device, "id": row.id},
+            enrollments.update().where(enrollments.c.id == row.id).values(device_id=device)
         )
-        exists = connection.execute(
-            sa.text("SELECT 1 FROM device_accounts WHERE device_id = :device AND user_id = :user"),
-            {"device": device, "user": row.actor_id},
-        ).first()
-        if not exists:
-            connection.execute(
-                sa.text(
-                    "INSERT INTO device_accounts "
-                    "(device_id, user_id, first_seen_at, last_seen_at) "
-                    "VALUES (:device, :user, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                ),
-                {"device": device, "user": row.actor_id},
-            )
-        seen_accounts.add(account_key(device, row.actor_id))
+        link_account(device, row.actor_id)
 
-    # Preserve the account link for already connected computers.
-    computers = sa.table(
-        "computers",
-        sa.column("id", sa.Uuid(as_uuid=False)),
-        sa.column("device_id", sa.Uuid(as_uuid=False)),
-        sa.column("registered_by_user_id", sa.Uuid(as_uuid=False)),
-        sa.column("connected_user_id", sa.Uuid(as_uuid=False)),
-        schema=None,
-    )
-    accounts = sa.table(
-        "device_accounts",
-        sa.column("device_id", sa.Uuid(as_uuid=False)),
-        sa.column("user_id", sa.Uuid(as_uuid=False)),
-        sa.column("first_seen_at", sa.DateTime(timezone=True)),
-        sa.column("last_seen_at", sa.DateTime(timezone=True)),
-        schema=None,
-    )
     for row in connection.execute(
         sa.select(
             computers.c.device_id,
@@ -126,18 +132,7 @@ def upgrade():
         ).where(computers.c.device_id.is_not(None))
     ):
         for user_id in {row.registered_by_user_id, row.connected_user_id} - {None}:
-            key = account_key(row.device_id, user_id)
-            if key in seen_accounts:
-                continue
-            seen_accounts.add(key)
-            connection.execute(
-                accounts.insert().values(
-                    device_id=row.device_id,
-                    user_id=user_id,
-                    first_seen_at=sa.func.now(),
-                    last_seen_at=sa.func.now(),
-                )
-            )
+            link_account(row.device_id, user_id)
 
     with op.batch_alter_table("agent_enrollments") as batch:
         for name in (
@@ -163,6 +158,8 @@ def downgrade():
     # downgrade restores the schema shape with nullable legacy fields so an
     # operator can restore a pre-0028 backup when attestation is required.
     connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     # Preserve the durable device key as the old installation key. Without it
     # an upgrade after a schema-only downgrade could not rebuild device_id for
     # enrollments created after 0028.

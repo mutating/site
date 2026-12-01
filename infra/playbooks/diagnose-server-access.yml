@@ -64,7 +64,7 @@
         executable: /bin/sh
       loop:
         - name: listeners
-          command: "ss -ltnp '( sport = :22 or sport = :80 or sport = :443 or sport = :8444 )'"
+          command: "ss -ltnp '( sport = :22 or sport = :80 or sport = :443 )'"
         - name: nftables
           command: 'if command -v nft >/dev/null; then nft -a list ruleset; else echo NOT_INSTALLED; fi'
         - name: iptables

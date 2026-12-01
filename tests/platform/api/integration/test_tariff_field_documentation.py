@@ -4800,7 +4800,8 @@ async def test_billing_upgrade_keeps_references_to_legacy_owner_schemas(
         name = connection.dialect.identifier_preparer.quote_identifier(database.engine.url.database)
         await connection.exec_driver_sql(f"ALTER DATABASE {name} SET search_path TO {path}")
     await database.close()
-    await anyio.to_thread.run_sync(alembic.upgrade, alembic_config, "head")
+    # Inspect historical transfer foreign keys at the revision that introduced them.
+    await anyio.to_thread.run_sync(alembic.upgrade, alembic_config, "0027")
     async with database.engine.begin() as connection:
         assert await documentation_guard_is_active(connection)
         for table, expected in (

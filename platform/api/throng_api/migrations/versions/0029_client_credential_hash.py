@@ -14,10 +14,16 @@ depends_on = None
 
 
 def upgrade():
+    connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     with op.batch_alter_table("agent_enrollments") as batch:
         batch.drop_column("credential_encrypted")
 
 
 def downgrade():
+    connection = op.get_bind()
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
     with op.batch_alter_table("agent_enrollments") as batch:
         batch.add_column(sa.Column("credential_encrypted", sa.LargeBinary(), nullable=True))

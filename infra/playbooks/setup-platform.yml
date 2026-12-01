@@ -95,6 +95,73 @@
         - {path: /var/www/letsencrypt/.well-known/acme-challenge, owner: root, group: root, mode: '0755'}
         - {path: /etc/letsencrypt/renewal-hooks/deploy, owner: root, group: root, mode: '0755'}
 
+    - name: Remove superseded origin service files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/letsencrypt/renewal-hooks/deploy/throng-powercell
+        - /usr/local/sbin/throng-powercell-setup
+      tags: [origin-artifacts]
+
+    - name: Reconcile managed origin firewall allowances
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          export LC_ALL=C
+          if command -v ufw >/dev/null; then
+            rules=$(ufw status numbered |
+              sed -nE 's|^\[[[:blank:]]*([0-9]+)\][[:blank:]]+[0-9]{4,5}/tcp([[:blank:]]+\(v6\))?[[:blank:]]+ALLOW IN[[:blank:]]+Anywhere([[:blank:]]+\(v6\))?[[:blank:]]+# Power Cell relay[[:blank:]]*$|\1|p' |
+              sort -rn)
+            for number in $rules; do ufw --force delete "$number"; done
+          fi
+          if [ -z "${THRONG_ORIGIN_FIREWALL_ZONE:-}" ] || ! command -v firewall-cmd >/dev/null ||
+            [ ! -r "$THRONG_SERVER_ENV" ]; then exit 0; fi
+          port=$(sed -nE \
+            -e 's#^THRONG_POWERCELL_RELAY_URL=https://[^/"@[:space:]]+:([0-9]{4,5})/?[[:blank:]]*$#\1/tcp#p' \
+            -e 's#^THRONG_POWERCELL_RELAY_URL="https://[^/"@[:space:]]+:([0-9]{4,5})/?"[[:blank:]]*$#\1/tcp#p' \
+            "$THRONG_SERVER_ENV")
+          if [ -z "$port" ]; then exit 0; fi
+          status=0
+          firewall-cmd --state >/dev/null 2>&1 || status=$?
+          case "$status" in
+            0) ;;
+            252) exit 0 ;;
+            *) exit "$status" ;;
+          esac
+          firewall=(firewall-cmd "--zone=$THRONG_ORIGIN_FIREWALL_ZONE")
+          for scope in runtime permanent; do
+            if [ "$scope" = permanent ]; then firewall+=(--permanent); fi
+            status=0
+            "${firewall[@]}" "--query-port=$port" >/dev/null || status=$?
+            case "$status" in
+              0) "${firewall[@]}" "--remove-port=$port" ;;
+              1) ;;
+              *) exit "$status" ;;
+            esac
+          done
+      environment:
+        THRONG_SERVER_ENV: /etc/throng/throng.env
+        THRONG_ORIGIN_FIREWALL_ZONE: "{{ origin_firewalld_cleanup_zone | default('') }}"
+      register: origin_firewall_cleanup
+      changed_when: origin_firewall_cleanup.stdout | trim | length > 0
+      tags: [origin-artifacts]
+
+    - name: Remove retired origin environment entries
+      ansible.builtin.lineinfile:
+        path: /etc/throng/throng.env
+        regexp: '^THRONG_POWERCELL_'
+        state: absent
+      no_log: true
+      tags: [never, origin-credentials]
+
+    - name: Remove retired origin key material
+      ansible.builtin.file:
+        path: /etc/throng/powercell
+        state: absent
+      tags: [never, origin-credentials]
+
     - name: Check for the persistent environment
       ansible.builtin.stat:
         path: /etc/throng/throng.env

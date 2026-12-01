@@ -23,8 +23,8 @@ from throng_api import (
     ci_bindings,
     ci_controller,
     computers,
+    connections,
     controller,
-    enrollment,
     github,
     github_catalog,
     github_webhook,
@@ -97,8 +97,9 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
             "Внешняя отмена доставленной команды проходит через `cancel_requested` "
             "до подтверждения остановки агентом.\n\n"
             "**Агент:** используйте **Authorize → AgentCredential**, затем "
-            "`POST /agent/v1/session`. Для остальных запросов, кроме чтения текущей сессии, "
-            "указывайте `X-Agent-Session`. Heartbeat продлевает lease; задания выдаются "
+            "`POST /agent/v1/session`. Для операций активной сессии передавайте "
+            "`X-Agent-Session` с её UUID. При сверке результата (`receipt`) укажите "
+            "UUID исходной сессии задания. Heartbeat продлевает lease; задания выдаются "
             "исходящим long polling.\n\n"
             "Файлы передаются сырыми байтами (`application/octet-stream`). "
             "Плагин Throng, исполняющий агент, веб-интерфейс и админка реализуются отдельно."
@@ -224,8 +225,8 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
         agents.router,
         powercell.router,
         powercell.user_router,
-        enrollment.router,
-        enrollment.public_router,
+        connections.router,
+        connections.public_router,
         github.router,
         github.public_router,
         ci.router,

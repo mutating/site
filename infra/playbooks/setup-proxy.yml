@@ -17,8 +17,10 @@
     proxy_public_ipv4: "{{ ansible_host | default(inventory_hostname) }}"
     proxy_connect_timeout: 5s
     proxy_idle_timeout: 300s
-    proxy_relay_idle_timeout: 1h
     proxy_replace_existing_nginx: false
+    proxy_tcp_ports: [80, 443]
+    proxy_ufw_retired_rule: >-
+      ^\[\s*(\d+)\]\s+(?!(?:{{ proxy_tcp_ports | join('|') }})/tcp\s)\d+/tcp(?:\s+\(v6\))?\s+ALLOW IN\s+Anywhere(?:\s+\(v6\))?\s+# Nginx TCP proxy\s*$
     proxy_checks:
       - {url: 'https://mutating.tech/', status: 200, format: html}
       - {url: 'https://api.mutating.tech/v1/agent-capabilities', status: 200, format: json}
@@ -28,7 +30,6 @@
       - {url: 'http://mutating.tech/', status: 308, location: 'https://mutating.tech/'}
       - {url: 'http://api.mutating.tech/', status: 308, location: 'https://api.mutating.tech/'}
       - {url: 'http://platform.mutating.tech/', status: 308, location: 'https://platform.mutating.tech/'}
-      - {url: 'https://api.mutating.tech:8444', format: mtls}
     proxy_dns_checks: "{{ proxy_checks[:4] }}"
     proxy_probe_source: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/probe_proxy.py') }}"
 
@@ -143,7 +144,7 @@
           register: proxy_ufw_binary
 
         - name: Inspect UFW without enabling or resetting it
-          ansible.builtin.command: /usr/sbin/ufw status
+          ansible.builtin.command: /usr/sbin/ufw status numbered
           environment:
             LC_ALL: C
           register: proxy_ufw_status
@@ -151,12 +152,26 @@
           check_mode: false
           when: proxy_ufw_binary.stat.exists
 
+        - name: Remove proxy rules without a listener
+          ansible.builtin.command:
+            argv: [/usr/sbin/ufw, --force, delete, "{{ item }}"]
+          environment:
+            LC_ALL: C
+          loop: >-
+            {{ (proxy_ufw_status.stdout | default(''))
+            | regex_findall(proxy_ufw_retired_rule, multiline=true) | reverse | list }}
+          register: proxy_ufw_removed
+          changed_when: "'Rule deleted' in proxy_ufw_removed.stdout"
+          when:
+            - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
+            - not ansible_check_mode
+
         - name: Allow the proxy ports if UFW is already active
           ansible.builtin.command:
             argv: [/usr/sbin/ufw, allow, "{{ item }}/tcp", comment, Nginx TCP proxy]
           environment:
             LC_ALL: C
-          loop: [80, 443, 8444]
+          loop: "{{ proxy_tcp_ports }}"
           register: proxy_ufw_rule
           changed_when: "'Rule added' in proxy_ufw_rule.stdout or 'Rules updated' in proxy_ufw_rule.stdout"
           when:
@@ -192,7 +207,7 @@
 
         - name: Read public TCP listeners
           ansible.builtin.command:
-            argv: [ss, -ltnp, '( sport = :80 or sport = :443 or sport = :8444 )']
+            argv: [ss, -ltnp, '( sport = :80 or sport = :443 )']
           register: proxy_listeners
           changed_when: false
 
@@ -224,18 +239,11 @@
           ansible.builtin.debug:
             msg: "{{ proxy_controller_probe.stdout | from_json }}"
 
-        - name: Require working HTTPS redirects and unchanged relay identity through the proxy
+        - name: Require working HTTPS and redirects through the proxy
           ansible.builtin.assert:
             that:
               - proxy_controller_probe.rc == 0
-              - >-
-                (proxy_controller_probe.stdout | from_json
-                 | selectattr('certificate_sha256', 'defined')
-                 | map(attribute='certificate_sha256') | list)
-                == (proxy_origin_probe.stdout | from_json
-                    | selectattr('certificate_sha256', 'defined')
-                    | map(attribute='certificate_sha256') | list)
-            fail_msg: Proxy checks failed or the relay certificate differs from the origin.
+            fail_msg: Proxy checks failed.
 
     - name: Check ordinary DNS access from the current controller network
       tags: [dns]

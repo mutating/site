@@ -292,7 +292,7 @@ async def test_initial_local_denial_cannot_allocate_without_github_verification(
     When repository admin has also been lost, allocation is always forbidden
     (the existing test_github_permission_revocation_prevents_any_isolate contract).
     The permission changes use the real API; only their interleaving is hooked.
-    Every database, device key and GitHub response is private fixture data.
+    The database, agent credential and GitHub responses come from fixtures.
     """
     assert (
         await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})

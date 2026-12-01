@@ -11,44 +11,15 @@ import pytest
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def capacity_report():
-    """Offer the same inventory as the regular worker with explicit runtime policy."""
-    return {
-        "revision": 0,
-        "accepting_work": True,
-        "mode": "idle",
-        "cpu_millis": 2000,
-        "memory_bytes": 2048,
-        "disk_bytes": 8192,
-        "default_isolation": "shared",
-        "network_enabled": False,
-        "internet_only": True,
-        "running_commands": 0,
-        "cpu_used_millis": 0,
-        "memory_used_bytes": 0,
-    }
-
-
-async def test_capabilities_need_no_operator_pki_but_require_device_login(client, api):
-    """Registration is always advertised, while an unknown device still cannot enroll."""
+async def test_capabilities_advertise_the_connection_contract(client, api):
+    """Advertise only the current contract and reject requests to retired registration routes."""
     response = await client.get("/v1/agent-capabilities")
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     body = response.json()
+    assert "powercell.connection.v1" in body["extensions"]
     assert "attestation_required" not in body
-    assert {"powercell.enrollment.v1", "powercell.device.v1"} <= set(body["extensions"])
-    response = await api.post(
-        "/v1/agent-enrollments",
-        headers={"Idempotency-Key": str(uuid4())},
-        json={
-            "device_id": str(uuid4()),
-            "isolation_modes": ["vm", "shared"],
-            "cpu_millis": 2000,
-            "memory_bytes": 2048,
-            "disk_bytes": 8192,
-        },
-    )
-    assert response.status_code == 409
+    assert "powercell.enrollment.v1" not in body["extensions"]
+    assert (await api.post("/v1/agent-enrollments", json={})).status_code == 404
 
 
 async def test_targets_below_reservations_and_revisions_are_atomic(
@@ -275,7 +246,11 @@ async def test_disconnect_retry_and_session_fencing(
     response = await agent_api.post(
         "/agent/v1/session",
         headers={"Idempotency-Key": str(uuid4())},
-        json={"clean_start": True, "previous_session_id": agent["session"]["session_id"]},
+        json={
+            "protocol_version": 1,
+            "clean_start": True,
+            "previous_session_id": agent["session"]["session_id"],
+        },
     )
     assert response.status_code == 200
     new_session = response.json()["session_id"]
@@ -416,6 +391,45 @@ async def test_diagnostic_quota_expires_and_metadata_without_task_is_allowed(
         json={"id": ids[2], "created": clock.now.isoformat(), "message": "after retention"},
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("settings", [{"max_computer_diagnostics_bytes": 400}], indirect=True)
+@pytest.mark.parametrize("membership", ["admin"], indirect=True)
+async def test_ordinary_diagnostic_access_and_quota_after_a_computer_transfer(
+    api, agent_api, other_api, other_user, computer, company, membership, clock, client
+):
+    """Ordinary diagnostics require current computer access and share a worker-wide quota.
+
+    Transfer the computer away from the original report owner. A new owner and
+    key do not reset the quota or grant access to reports from another owner.
+    """
+
+    def report(identifier):
+        return {"id": identifier, "created": clock.now.isoformat(), "message": "x" * 150}
+
+    first, second = (str(uuid4()) for _ in range(2))
+    prefix = "/agent/v1/diagnostics"
+    first_reply = await agent_api.put(f"{prefix}/{first}", json=report(first))
+    assert first_reply.status_code == 200, first_reply.text
+    computer_url = f"/v1/computers/{computer['id']}"
+    diagnostic = f"{computer_url}/diagnostics/{first}"
+    assert (await api.get(diagnostic)).json() == report(first)
+    ownership = f"/v1/computer-ownerships/{computer['ownership']['id']}"
+    assert (await api.patch(ownership, json={"company_id": company["id"]})).status_code == 200
+    transferred = await other_api.patch(ownership, json={"user_id": other_user["id"]})
+    assert transferred.status_code == 200, transferred.text
+    key = await other_api.post(f"{computer_url}/credentials")
+    assert key.status_code == 201, key.text
+    uploaded = await client.put(
+        f"{prefix}/{second}",
+        headers={"Authorization": f"Bearer {key.json()['token']}"},
+        json=report(second),
+    )
+    assert (
+        (await api.get(diagnostic)).status_code,
+        (await other_api.get(diagnostic)).status_code,
+        uploaded.status_code,
+    ) == (404, 404, 409)
 
 
 @pytest.mark.parametrize(

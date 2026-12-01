@@ -309,7 +309,7 @@ async def test_bulk_computer_delete_cascade_rolls_back_and_is_limited_to_that_co
 async def test_postgres_benchmark_schema_uses_native_uuid_and_cascading_foreign_key(
     postgres_configuration,
 ):
-    """PostgreSQL compilation uses native UUID columns, the benchmark identity constraint, and a cascading computer foreign key."""
+    """PostgreSQL keeps benchmark identities within the live or archived attachment."""
     engine = postgres_configuration.engine.sync_engine
     ddl = str(CreateTable(BenchmarkResult.__table__).compile(bind=engine))
     assert "id UUID NOT NULL" in ddl
@@ -317,7 +317,7 @@ async def test_postgres_benchmark_schema_uses_native_uuid_and_cascading_foreign_
     assert "number FLOAT NOT NULL" in ddl
     assert "FOREIGN KEY(computer_id) REFERENCES computers (id) ON DELETE CASCADE" in ddl
     assert "run_id UUID NOT NULL" in ddl
-    assert "UNIQUE (computer_id, benchmark_name, run_id)" in ddl
+    assert "UNIQUE (computer_id, benchmark_name, run_id, archived_revision)" in ddl
     compiled = select(BenchmarkResult).where(BenchmarkResult.id == str(UUID(int=1)))
     assert "::UUID" in str(compiled.compile(bind=engine))
     assert postgres_configuration.engine.pool.checkedout() == 0

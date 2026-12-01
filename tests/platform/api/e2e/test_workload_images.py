@@ -1,5 +1,6 @@
-"""Image-aware routing stays compatible with old Power Cell capacity reports."""
+"""Routing respects the reported workload image inventory."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -9,7 +10,12 @@ from sqlalchemy import select
 from throng_api.controller import run_once
 from throng_api.execution import clean_start
 from throng_api.models import AgentTask, Computer
-from throng_api.workload_images import RUNNER_IMAGE_FAMILY, supports_image
+from throng_api.workload_images import (
+    DEFAULT_POWERCELL_GUEST,
+    POWERCELL_GUESTS,
+    RUNNER_IMAGE_FAMILY,
+    supports_image,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -42,8 +48,8 @@ def test_powercell_image_references_are_explicit_and_allowlisted(image, accepted
 
 
 @pytest.mark.parametrize("report", [None, {}, {"image_families": []}])
-def test_old_agents_only_accept_the_bundled_image(report):
-    """Restrict legacy agents without image capabilities to their bundled image."""
+def test_workstations_without_runner_images_accept_the_bundled_image(report):
+    """Publish only the bundled image until the workstation supplies a runner family."""
     computer = SimpleNamespace(
         runtime="powercell-ubuntu-arm64-v1", network_enabled=True, capacity_report=report
     )
@@ -51,8 +57,8 @@ def test_old_agents_only_accept_the_bundled_image(report):
     assert not supports_image(computer, RUNNER_IMAGE_FAMILY + ":latest")
 
 
-async def test_image_capabilities_preserve_old_capacity_replay(api, agent_api, computer):
-    """Preserve capacity-report replay semantics when image capabilities are present."""
+async def test_generic_capacity_replay_accepts_an_empty_image_list(api, agent_api, computer):
+    """Generic workers normalize an empty optional inventory to the same report."""
     report = {
         "revision": 0,
         "accepting_work": True,
@@ -132,8 +138,7 @@ async def test_powercell_image_selection_resolves_before_storage_replay_and_agen
     assert response.json()["image"] == reference
     assert (await api.get(f"/v1/isolates/{isolate['id']}")).json()["image"] == reference
     assert [row["image"] for row in (await api.get("/v1/isolates")).json()] == [reference]
-    # Enrollment/proofs have their own HTTP tests. Check the real scheduler's
-    # queued payload without bypassing attestation on the synthetic worker.
+    # Check the payload the scheduler actually queued for the worker.
     await run_once(app)
     async with app.state.db.read() as session:
         task = await session.scalar(
@@ -190,29 +195,41 @@ async def test_openapi_advertises_the_optional_image_and_ubuntu_default(client):
     assert schema["properties"]["image"]["type"] == "string"
 
 
-@pytest.mark.parametrize("image", ["actions", RUNNER_IMAGE_FAMILY + ":latest"])
+@pytest.mark.parametrize(
+    "image,alternate_guest",
+    [("actions", False), (RUNNER_IMAGE_FAMILY + ":latest", False), ("actions", True)],
+)
 async def test_scheduler_requires_image_support_and_network_then_forgets_it_on_restart(
-    api, agent_api, app, computer, isolate_payload, image
+    api, agent_api, app, computer, isolate_payload, monkeypatch, image, alternate_guest
 ):
+    """Apply Power Cell image and session rules to each registered guest.
+
+    A second runtime must resolve aliases, wait for current image and network
+    capabilities, and stop accepting work when a new session clears them.
+    """
     # Authentication/enrollment is tested separately. This models an already
     # enrolled physical worker while exercising the real database/controller.
-    """Require current image and network capabilities and discard them after restart."""
+    guest = DEFAULT_POWERCELL_GUEST
+    if alternate_guest:
+        guest = replace(guest, runtime="fixture-runtime")
+        monkeypatch.setitem(POWERCELL_GUESTS, guest.runtime, guest)
     async with app.state.db.write() as session:
         row = await session.get(Computer, computer["id"])
-        row.runtime = "powercell-ubuntu-arm64-v1"
-        row.architecture = "arm64"
+        row.runtime = guest.runtime
+        row.architecture = guest.architecture
         row.capacity_report = {}
     response = await api.post(
         "/v1/isolates",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             **isolate_payload,
-            "runtime": "powercell-ubuntu-arm64-v1",
-            "architecture": "arm64",
+            "runtime": guest.runtime,
+            "architecture": guest.architecture,
             "image": image,
         },
     )
     assert response.status_code == 202, response.text
+    assert response.json()["image"] == RUNNER_IMAGE_FAMILY + ":latest"
     isolate_id = response.json()["id"]
     for report, network in [({}, True), ({"image_families": [RUNNER_IMAGE_FAMILY]}, False)]:
         async with app.state.db.write() as session:
@@ -232,6 +249,7 @@ async def test_scheduler_requires_image_support_and_network_then_forgets_it_on_r
         row = await session.get(Computer, computer["id"])
         await clean_start(session, row, app.state.clock(), app.state.settings)
         assert row.capacity_report is None
+        assert not row.accepting_work
         assert not supports_image(row, RUNNER_IMAGE_FAMILY + ":latest")
 
 

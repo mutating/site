@@ -6,13 +6,22 @@ import time
 from contextvars import ContextVar
 from uuid import UUID, uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
+from fastapi.responses import RedirectResponse
 
 logger = logging.getLogger("throng.transport")
 logger.setLevel(logging.INFO)
 if not logger.handlers:
     logger.addHandler(logging.StreamHandler())
 db_wait = ContextVar("transport_db_wait", default=None)
+
+
+def platform_redirect(request: Request, path: str) -> RedirectResponse:
+    platform = request.app.state.settings.platform_origin
+    origin = str(platform).rstrip("/") if platform else ""
+    return RedirectResponse(
+        f"{origin}{path}", status_code=303, headers={"Cache-Control": "no-store"}
+    )
 
 
 class ProtocolError(HTTPException):

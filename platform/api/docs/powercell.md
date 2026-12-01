@@ -1,57 +1,90 @@
-# Power Cell server protocol
+# Power Cell connection protocol
 
-Power Cell registration is a client-generated installation id plus a normal
-agent credential. Migration `0028` removes device certificates, ACME
-enrollments, request nonces and the native relay; migration `0029` removes the
-server-side encrypted credential copy.
+The Mac creates a local UUIDv4 and uses it as the computer ID on each API.
+The computer ID identifies the scheduler entry. The agent bearer authorizes
+the agent, and `X-Agent-Session` identifies the session used by an operation.
+
+The API advertises `powercell.connection.v1` in `GET /v1/agent-capabilities`.
+The app checks it before sending login credentials.
+
+## Connection
+
+Sign in with `POST /v1/auth/login`. Send an account-authorized
+`PUT /v1/computers/{computer_id}/connection` with `protocol_version: 1`,
+`expected_revision`, the inventory and the lowercase SHA-256 `credential_hash`.
+The Mac saves its random `agt_` bearer and the request before sending the PUT.
+Revision zero is the first connection. Use a read of `GET .../connection` to
+obtain the revision and connected status during reconnection or recovery.
+A computer counts as connected if it has an agent key or a password
+registration awaiting a pool. A management entry can still be available
+for connection.
+
+The API commits the inventory, pool and key together and returns
+`{"computer_id":"…"}`. A retry with the same account, key and original revision
+returns that acknowledgment and leaves the saved inventory and pool intact.
+Inventory edits and pool moves use their management endpoints. Replacing an
+existing key requires owner recovery at the current revision from the conflict
+response or the connection endpoint.
+
+`assign_pool: true` with a null `company_id` selects a personal pool. Password
+logins can defer pool selection through Connected Computers. A personal API
+token registration is excluded from that list. If access to a requested
+organization has changed, choose an available pool.
+
+## Cancellation and recovery
+
+Cancel an uncertain PUT using an account-authorized
+`DELETE /v1/computers/{computer_id}/connection` with `protocol_version: 1`,
+the original `expected_revision` and `credential_hash`. If the UUID is still
+free at that revision, cancellation advances it. Any PUT still using the old
+revision is then stale, and a previously unknown UUID stays out of Connected
+Computers. If the PUT won, cancellation may revoke only the originating
+account's matching key before a session or an accepted measurement or diagnostic
+report. The current pool administrator can learn that
+the matching connection survived and proceed to explicit recovery.
+If the targeted connection survives, the
+response is `{"unbound":false,"computer_id":"…","revision":…}`. Explicit owner
+recovery can then target that revision. A settled cancellation responds with
+`{"unbound":true,"computer_id":"…"}`. More recent bindings cannot be detached
+by a delayed cancel.
+
+PUT and DELETE reject a revision ahead of the server with
+`409 computer_connection_revision_ahead`. The client keeps its saved attempt
+available for retry while the server is behind.
+
+To recover an existing connection, the owner confirms local cleanup and POSTs
+`/v1/computers/{computer_id}/unbind` with `protocol_version: 1`,
+`cleanup_confirmed: true`, the connection's `expected_revision` and an
+`Idempotency-Key`. The API checks the current owner and target revision before
+revoking the key or settling work. Unbind and deletion advance the revision.
+An earlier revision is acknowledged as already retired. The acknowledgement
+can be replayed by the same account and leaves any newer connection active.
+A password registration keeps its revision while it is unpooled and awaiting
+explicit unbind. Removing a pool from an API-token registration retires its
+revision immediately.
+If the pending key cannot be read, the client can fence a free revision by
+omitting the hash from cancellation. Use owner-confirmed cleanup for a
+connection that already exists.
+
+Agent requests use `Authorization: Bearer agt_…`. Operations in the active
+session carry its ID in `X-Agent-Session`. Mutations retain the idempotency
+required by the [agent protocol](agent-protocol.md).
+
+[Completion receipts](network-recovery.md) carry the assignment's original
+session ID. Receipts and task diagnostics remain accessible to the credential
+that received the assignment, including after opening a new session. A new
+credential for the same computer starts its own task history.
+
+Deleting a computer removes it from the inventory and keeps its UUID, revision
+and execution history. Diagnostic records retain their original pool. The upload
+quota applies to each computer and pool.
+Moving a connected Mac between pools keeps its Benchset history. A new
+connection for the same UUID starts with a fresh history and archives previous
+measurements.
 
 ## Deployment
 
-Run `throng-api migrate` before starting an updated API/controller. Power Cell
-has no credential-encryption setting: the client generates the agent credential
-and sends only its SHA-256 hash to `finish`. The server stores that hash in
-`agent_credentials` and returns only `{computer_id, device_id}`. There is no CA,
-profile, relay listener or certificate renewal hook to configure.
-
-Additional limits: `THRONG_ENROLLMENT_SECONDS` (3600),
-`THRONG_AGENT_MUTATION_SECONDS` (86400), `THRONG_MAX_DIAGNOSTIC_BYTES` (8 MiB),
-`THRONG_MAX_COMPUTER_DIAGNOSTICS_BYTES` (64 MiB),
-`THRONG_DIAGNOSTIC_RETENTION_DAYS` (30).
-
-## Device login
-
-`POST /api/v1/auth/login` accepts `device_id` (UUID). The server stores it in
-`devices` and associates it with the authenticated user in `device_accounts`.
-The id may be reused by another account on the same computer; it is an
-installation identifier, not a hardware proof.
-
-## Registration
-
-`POST /api/v1/agent-enrollments` requires that the device already signed in for
-the same account. The response is immediately verified; no profile challenge
-exists. The client generates the `agt_` credential, sends its SHA-256 hash as
-`{"credential_hash": "..."}` to `finish`, and keeps the raw credential locally.
-`finish` returns `{computer_id, device_id}`; repeating the same hash and
-idempotency key returns the same computer, while a different hash or key
-conflicts.
-
-`assign_pool` defaults to false. Without it the computer has no
-`ComputerOwnership`: it is visible to its account, cannot receive tasks, and can
-be assigned later from the app or dashboard. Set `assign_pool` and `company_id`
-to bind personal (`null`) or an organization pool at registration.
-
-## Agent authentication
-
-Agent endpoints accept the `agt_` bearer credential plus the live
-`X-Agent-Session` and idempotency headers where required. There are no request
-signatures, certificates, nonces or relay connections.
-
-## Data migration
-
-`0028` renames `physical_devices` to `devices`, keeps existing device ids,
-backfills account associations from connected computers, preserves pending
-enrollment installation ids as device keys, and drops certificate/nonce tables
-and certificate columns. `0029` drops `agent_enrollments.credential_encrypted`
-because the client owns the raw credential and the server keeps only the hash
-in `agent_credentials`. Existing computers keep their credentials and become
-normal credential-authenticated workers.
+Apply `throng-api migrate` through revision `0033` with the API stopped and
+a database backup. Check that the API advertises `powercell.connection.v1`.
+Connect a Mac, run a task from its chosen pool, then unbind and reconnect it
+using the same installation UUID.

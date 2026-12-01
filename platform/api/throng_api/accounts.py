@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import String, and_, cast, delete, func, or_, select, true, union_all, update
 from sqlalchemy.orm import aliased, load_only
 
@@ -16,8 +17,6 @@ from throng_api.models import (
     AccessToken,
     Company,
     CompanyInvitation,
-    Device,
-    DeviceAccount,
     GitHubAccount,
     GitHubOAuthFlow,
     LegacyCredential,
@@ -72,7 +71,7 @@ from throng_api.sharing import (
     member_with_profile,
     resolve_user,
 )
-from throng_api.transport import ProtocolError
+from throng_api.transport import ProtocolError, platform_redirect
 
 public_router = APIRouter(prefix="/v1", tags=["accounts"])
 router = APIRouter(prefix="/v1", tags=["accounts"], dependencies=[Depends(access_token_scheme)])
@@ -98,6 +97,11 @@ def reject_personal_company_tokens(principal, company_id):
         raise HTTPException(403, "Personal API tokens cannot manage organization tokens")
 
 
+@public_router.get("/registration/browser", response_class=RedirectResponse, status_code=303)
+async def registration_browser(request: Request):
+    return platform_redirect(request, "/register")
+
+
 @public_router.post("/users", status_code=201, response_model=UserOut)
 async def create_user(data: UserCreate, request: Request):
     if not request.app.state.settings.allow_registration:
@@ -106,36 +110,6 @@ async def create_user(data: UserCreate, request: Request):
     values["password_hash"] = await hash_password(data.password)
     async with request.app.state.db.write() as session:
         return await saved(session, User(**values))
-
-
-async def remember_device(session, user, device_id, now):
-    """Persist a client-generated installation id and its account association.
-
-    Login is the only place a new installation announces itself. Repeating the
-    same id is idempotent and adds a fresh account association instead of
-    replacing the previous one, so switching accounts keeps billing history.
-    """
-    if device_id is None:
-        return None
-    client_key = str(device_id).lower()
-    device = await session.scalar(select(Device).where(Device.client_key == client_key))
-    if device is None:
-        device = Device(client_key=client_key)
-        session.add(device)
-        await session.flush()
-    association = await session.get(DeviceAccount, (device.id, user.id))
-    if association is None:
-        session.add(
-            DeviceAccount(
-                device_id=device.id,
-                user_id=user.id,
-                first_seen_at=now,
-                last_seen_at=now,
-            )
-        )
-    else:
-        association.last_seen_at = now
-    return device
 
 
 async def issue_login(data: Login, request: Request):
@@ -154,7 +128,6 @@ async def issue_login(data: Login, request: Request):
         if not user or user.password_hash != encoded:
             raise HTTPException(401, "Credentials changed; retry login")
         now = request.app.state.clock()
-        await remember_device(session, user, data.device_id, now)
         raw = secret("thr_")
         token = LoginSession(
             user_id=user.id,

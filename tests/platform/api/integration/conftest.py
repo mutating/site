@@ -2,9 +2,12 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from threading import Event
 
+import anyio
 import pytest
 from alembic.script import ScriptDirectory
+from sqlalchemy import Engine, event
 
 from throng_api import controller
 from throng_api.cli import migration_config
@@ -50,6 +53,37 @@ def alembic_config(settings):
 def migration_head(alembic_config):
     """Return the project's current single Alembic head."""
     return ScriptDirectory.from_config(alembic_config).get_current_head()
+
+
+@pytest.fixture
+def pause_migration():
+    """Hold a migration at a SQL statement while another connection writes."""
+
+    @asynccontextmanager
+    async def pause(operation, alembic_config, target, event_name, sql_fragment):
+        loop = asyncio.get_running_loop()
+        reached = asyncio.Event()
+        proceed = Event()
+
+        def hold(_connection, _cursor, statement, *_):
+            if sql_fragment in statement:
+                loop.call_soon_threadsafe(reached.set)
+                if not proceed.wait(timeout=10):
+                    raise RuntimeError("concurrent write did not finish")
+
+        event.listen(Engine, event_name, hold)
+        migration = asyncio.create_task(anyio.to_thread.run_sync(operation, alembic_config, target))
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=10)
+            yield
+        finally:
+            proceed.set()
+            try:
+                await asyncio.wait_for(migration, timeout=10)
+            finally:
+                event.remove(Engine, event_name, hold)
+
+    return pause
 
 
 @pytest.fixture

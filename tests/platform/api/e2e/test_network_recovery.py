@@ -342,10 +342,11 @@ async def test_withheld_delivery_payload_is_never_dispatched(agent_api, create_t
     assert response.status_code == 200 and response.json()["tasks"] == []
 
 
+@pytest.mark.parametrize(("transport", "status"), [("direct", 200), ("relay", 422)])
 async def test_structured_network_diagnostic_round_trips_without_losing_error_context(
-    agent_api, api, agent, clock
+    agent_api, api, agent, clock, transport, status
 ):
-    """Uploaded native failure telemetry preserves timestamps, correlation and error codes."""
+    """Preserve direct telemetry's context and reject a new report using the retired relay."""
     identifier = str(uuid4())
     network = {
         "created": clock.now.isoformat(),
@@ -353,7 +354,7 @@ async def test_structured_network_diagnostic_round_trips_without_losing_error_co
         "request_id": str(uuid4()),
         "method": "POST",
         "path": "/agent/v1/heartbeat",
-        "transport": "relay",
+        "transport": transport,
         "attempt": 1,
         "duration_ms": 1234.5,
         "error_domain": "NSURLErrorDomain",
@@ -366,9 +367,12 @@ async def test_structured_network_diagnostic_round_trips_without_losing_error_co
         "network": network,
     }
     response = await agent_api.put("/agent/v1/diagnostics/" + identifier, json=record)
-    assert response.status_code == 200, response.text
+    assert response.status_code == status, response.text
     response = await api.get(f"/v1/computers/{agent['computer']['id']}/diagnostics/{identifier}")
-    assert response.status_code == 200 and response.json()["network"] == network
+    if status == 200:
+        assert response.status_code == 200 and response.json()["network"] == network
+    else:
+        assert response.status_code == 404
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)

@@ -3,7 +3,7 @@
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 
 from throng_api import outputs as out
 from throng_api.benchmark_schemas import (
@@ -12,7 +12,7 @@ from throng_api.benchmark_schemas import (
     BenchmarkUpdate,
     semver_key,
 )
-from throng_api.computers import computer_for_user
+from throng_api.computers import computer_for_user, mark_connection_used
 from throng_api.models import (
     BenchmarkAggregateInvalidation,
     BenchmarkResult,
@@ -28,6 +28,7 @@ from throng_api.security import (
     owned_filter,
 )
 from throng_api.serialization import public
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/v1", tags=["benchmark results"], dependencies=[Depends(access_token_scheme)]
@@ -39,15 +40,30 @@ agent_router = APIRouter(
 )
 
 
+async def archive_runs(session, computer_id, revision):
+    """Keep results from the previous attachment outside the current Benchset history."""
+    await session.execute(
+        update(BenchmarkResult)
+        .where(BenchmarkResult.computer_id == computer_id, BenchmarkResult.archived_revision == 0)
+        .values(archived_revision=revision)
+    )
+    await session.execute(
+        delete(BenchmarkAggregateInvalidation).where(
+            BenchmarkAggregateInvalidation.computer_id == computer_id
+        )
+    )
+
+
 async def record_run(session, computer_id, version, measurements, run_id, *, aggregated_scores):
     # Clients keep this ID across transport retries and generate a new one for
-    # each actual run. Legacy clients without an ID create a run per upload.
+    # each actual run. An omitted ID creates one new run for the request.
     run_id = str(run_id or uuid4())
     existing = list(
         await session.scalars(
             select(BenchmarkResult).where(
                 BenchmarkResult.computer_id == computer_id,
                 BenchmarkResult.run_id == run_id,
+                BenchmarkResult.archived_revision == 0,
             )
         )
     )
@@ -98,6 +114,7 @@ async def record_run(session, computer_id, version, measurements, run_id, *, agg
                 raise HTTPException(409, "Benchmark run already has different measurement metadata")
         await session.flush()
         results.append(public(row))
+    await mark_connection_used(session, computer_id)
     return results
 
 
@@ -132,6 +149,7 @@ async def results_for_computer(session, request, computer_id, latest_only):
         .outerjoin(ComputerOwnership, ComputerOwnership.computer_id == Computer.id)
         .where(
             BenchmarkResult.computer_id == computer.id,
+            BenchmarkResult.archived_revision == 0,
             # A transfer can commit after the initial computer check; read
             # measurements only within the owner scope of this statement.
             or_(
@@ -198,7 +216,7 @@ async def list_results(computer_id: UUID, request: Request, latest_only: bool = 
 async def result_for_user(session, request, result_id, *, write=False):
     principal = await authenticate(session, request, "manage" if write else "read")
     row = await session.get(BenchmarkResult, str(result_id))
-    if row is None:
+    if row is None or row.archived_revision != 0:
         raise HTTPException(404, "Benchmark result not found")
     await computer_for_user(session, principal, row.computer_id, admin=write)
     return row
@@ -213,6 +231,7 @@ async def invalidate_run_aggregate(session, row):
         .where(
             BenchmarkResult.computer_id == computer_id,
             BenchmarkResult.run_id == run_id,
+            BenchmarkResult.archived_revision == 0,
         )
         .values(aggregated_scores=None)
     )
@@ -224,7 +243,7 @@ async def invalidate_run_aggregate(session, row):
     response_model_exclude_none=True,
 )
 async def get_result(result_id: UUID, request: Request):
-    async with request.app.state.db.read() as session:
+    async with request.app.state.db.read(snapshot=True) as session:
         return public(await result_for_user(session, request, result_id))
 
 
@@ -259,6 +278,8 @@ async def upload_suite(data: BenchmarkSuite, request: Request):
     """All measurements commit together. Works before the first agent session."""
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request, require_session=False)
+        if computer.runtime in POWERCELL_GUESTS and data.run_id is None:
+            raise HTTPException(422, "Power Cell benchmark reports require a run_id")
         return await record_run(
             session,
             computer.id,

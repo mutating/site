@@ -1,9 +1,7 @@
 """Run-history migration preserves populated databases and refuses lossy rollback."""
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from threading import Event
 from uuid import uuid4
 
 import anyio
@@ -11,6 +9,7 @@ import pytest
 from alembic import command as alembic
 from alembic.util import CommandError
 from sqlalchemy import (
+    JSON,
     DateTime,
     Engine,
     Float,
@@ -30,36 +29,24 @@ from throng_api.models import (
     BenchmarkResult,
     Computer,
     ComputerOwnership,
+    UTCDateTime,
 )
 from throng_api.serialization import public
 
 pytestmark = pytest.mark.anyio
 
-
-@asynccontextmanager
-async def pause_migration(operation, alembic_config, target, event_name, sql_fragment):
-    """Hold migration 0019 at a SQL statement while another connection writes."""
-    loop = asyncio.get_running_loop()
-    reached = asyncio.Event()
-    proceed = Event()
-
-    def pause(connection, cursor, statement, parameters, context, executemany):
-        if sql_fragment in statement:
-            loop.call_soon_threadsafe(reached.set)
-            if not proceed.wait(timeout=10):
-                raise RuntimeError("concurrent write did not finish")
-
-    event.listen(Engine, event_name, pause)
-    migration = asyncio.create_task(anyio.to_thread.run_sync(operation, alembic_config, target))
-    try:
-        await asyncio.wait_for(reached.wait(), timeout=10)
-        yield
-    finally:
-        proceed.set()
-        try:
-            await asyncio.wait_for(migration, timeout=10)
-        finally:
-            event.remove(Engine, event_name, pause)
+BENCHMARK_RESULTS_0019 = table(
+    "benchmark_results",
+    column("id", Uuid(as_uuid=False)),
+    column("computer_id", Uuid(as_uuid=False)),
+    column("run_id", Uuid(as_uuid=False)),
+    column("created_at", UTCDateTime()),
+    column("benchmark_name", String),
+    column("benchmarker_version", String),
+    column("number", Float),
+    column("pi_equivalent", Float),
+    column("aggregated_scores", JSON),
+)
 
 
 async def set_postgres_database_default(migration_database, setting):
@@ -166,19 +153,23 @@ async def test_billing_upgrade_and_downgrade_preserve_existing_pi_metadata(
     await asyncio.wait_for(http_server.task, timeout=10)
     await migration_database.close()
     await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0019")
-    result = BenchmarkResult(
-        computer_id=computer["id"],
-        benchmark_name="single_core",
-        benchmarker_version="0.0.9",
-        number=42,
-        pi_equivalent=0.75,
-        aggregated_scores={"pi_equivalent": 1.25},
-    )
+    expected = {
+        "id": str(uuid4()),
+        "computer_id": computer["id"],
+        "run_id": str(uuid4()),
+        "created_at": datetime(2026, 10, 8, tzinfo=UTC),
+        "benchmark_name": "single_core",
+        "benchmarker_version": "0.0.9",
+        "number": 42,
+        "pi_equivalent": 0.75,
+        "aggregated_scores": {"pi_equivalent": 1.25},
+    }
     invalidation = BenchmarkAggregateInvalidation(computer_id=computer["id"], run_id=str(uuid4()))
     async with migration_database.write() as session:
-        session.add_all([result, invalidation])
-    expected = public(result)
+        await session.execute(BENCHMARK_RESULTS_0019.insert().values(expected))
+        session.add(invalidation)
     invalidation_id = (invalidation.computer_id, invalidation.run_id)
+    query = select(BENCHMARK_RESULTS_0019).where(BENCHMARK_RESULTS_0019.c.id == expected["id"])
 
     for operation, target, revision in (
         (alembic.upgrade, "head", migration_head),
@@ -188,7 +179,7 @@ async def test_billing_upgrade_and_downgrade_preserve_existing_pi_metadata(
         await anyio.to_thread.run_sync(operation, alembic_config, target)
         async with migration_database.read() as session:
             assert await session.scalar(text("SELECT version_num FROM alembic_version")) == revision
-            assert public(await session.get(BenchmarkResult, result.id)) == expected
+            assert (await session.execute(query)).mappings().one() == expected
             assert await session.get(BenchmarkAggregateInvalidation, invalidation_id) is not None
 
 
@@ -248,8 +239,11 @@ async def test_downgrade_preserves_saved_pi_metadata(
     await migration_database.close()
     with pytest.raises(CommandError, match="benchset Pi metadata"):
         await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0018")
+    results = BENCHMARK_RESULTS_0019.c
     async with migration_database.read() as session:
-        result = await session.get(BenchmarkResult, saved["id"])
+        result = (
+            await session.execute(select(results.pi_equivalent).where(results.id == saved["id"]))
+        ).one_or_none()
         if deleted:
             assert result is None
             assert await session.get(
@@ -257,6 +251,38 @@ async def test_downgrade_preserves_saved_pi_metadata(
             )
         else:
             assert result.pi_equivalent == 0.0
+
+
+async def test_connection_downgrade_preserves_archived_benchmark_history(
+    api, computer, http_server, migration_database, alembic_config
+):
+    """Keep the archived revision even when the older unique key could store the run.
+
+    Dropping the archive marker would expose this result as live after re-upgrade.
+    """
+    response = await api.post(
+        "/v1/benchmark-results",
+        json={
+            "computer_id": computer["id"],
+            "benchmark_name": "single_core",
+            "benchmarker_version": "0.0.9",
+            "number": 10,
+        },
+    )
+    assert response.status_code == 201, response.text
+    result_id = response.json()["id"]
+    async with migration_database.write() as session:
+        row = await session.get(BenchmarkResult, result_id)
+        row.archived_revision = 3
+    http_server.server.should_exit = True
+    await asyncio.wait_for(http_server.task, timeout=10)
+    await migration_database.close()
+    with pytest.raises(CommandError, match="archived Benchset history"):
+        await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0029")
+    async with migration_database.read() as session:
+        assert await session.scalar(text("SELECT version_num FROM alembic_version")) == "0033"
+        row = await session.get(BenchmarkResult, result_id)
+        assert row.archived_revision == 3 and row.number == 10
 
 
 @pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
@@ -303,7 +329,13 @@ async def test_pi_schema_change_can_be_retried_after_interruption(
 
 @pytest.mark.parametrize("write", ["score", "invalidation"])
 async def test_downgrade_locks_writers_before_checking_pi_metadata(
-    api, computer, http_server, migration_database, alembic_config, write
+    api,
+    computer,
+    http_server,
+    migration_database,
+    alembic_config,
+    write,
+    pause_migration,
 ):
     """An overlapping writer cannot save a score or invalidation after the downgrade's data check."""
     response = await api.post(
@@ -319,6 +351,8 @@ async def test_downgrade_locks_writers_before_checking_pi_metadata(
     saved = response.json()
     http_server.server.should_exit = True
     await asyncio.wait_for(http_server.task, timeout=10)
+    await migration_database.close()
+    await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0019")
 
     if write == "score":
         statement = (
@@ -348,7 +382,7 @@ async def test_downgrade_locks_writers_before_checking_pi_metadata(
 
 
 async def test_postgres_downgrade_sees_metadata_committed_before_the_table_lock(
-    api, computer, http_server, migration_database, alembic_config
+    api, computer, http_server, migration_database, alembic_config, pause_migration
 ):
     """A PostgreSQL database default of repeatable read cannot hide a committed Pi score."""
     if migration_database.engine.dialect.name != "postgresql":
@@ -366,6 +400,8 @@ async def test_postgres_downgrade_sees_metadata_committed_before_the_table_lock(
     result_id = response.json()["id"]
     http_server.server.should_exit = True
     await asyncio.wait_for(http_server.task, timeout=10)
+    await migration_database.close()
+    await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0019")
     await set_postgres_database_default(
         migration_database, "default_transaction_isolation TO 'repeatable read'"
     )
@@ -388,13 +424,14 @@ async def test_postgres_downgrade_sees_metadata_committed_before_the_table_lock(
                     .values(pi_equivalent=0.5)
                 )
     async with migration_database.read() as session:
-        result = await session.get(BenchmarkResult, result_id)
-        assert result.pi_equivalent == 0.5
+        results = BENCHMARK_RESULTS_0019.c
+        score = await session.scalar(select(results.pi_equivalent).where(results.id == result_id))
+        assert score == 0.5
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
 async def test_postgres_upgrade_allows_computer_deletion_before_migration_locks(
-    api, computer, migration_database, alembic_config
+    api, computer, migration_database, alembic_config, pause_migration
 ):
     """The migration takes its computer lock before locking benchmark results."""
     if migration_database.engine.dialect.name != "postgresql":

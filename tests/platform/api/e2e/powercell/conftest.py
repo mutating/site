@@ -1,122 +1,50 @@
-"""Shared Power Cell registration fixtures without hardware attestation."""
+"""Connect real HTTP agents with a UUID and client-generated bearer."""
 
-import hashlib
-import secrets
+from hashlib import sha256
+from secrets import token_urlsafe
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from throng_api.app import create_app
 
-
-@pytest.fixture
-def app(settings, clock):
-    """Run the real API with its normal client-generated credential flow."""
-    return create_app(settings, clock=lambda: clock.now)
-
-
-def proof_headers(_key, _certificate, _method, _target, _body, headers, _now, **_kwargs):
-    """Legacy callers now send ordinary bearer requests; no proof headers exist."""
-    return dict(headers)
-
-
-async def register_device(api, device_id, **overrides):
-    """Create and finish a registration for a device already linked at login."""
-    key = str(uuid4())
-    payload = {
-        "device_id": str(device_id),
+def connection_payload(key, *, revision=0, **overrides):
+    """Build the account request from the client's locally stored bearer."""
+    return {
         "name": "My Mac",
         "cpu_millis": 2000,
-        "memory_bytes": 2048,
+        "memory_bytes": 4096,
         "disk_bytes": 8192,
         "isolation_modes": ["vm", "shared"],
+        "assign_pool": True,
+        "credential_hash": sha256(key.encode()).hexdigest(),
+        "expected_revision": revision,
+        "protocol_version": 1,
         **overrides,
     }
-    response = await api.post(
-        "/v1/agent-enrollments", headers={"Idempotency-Key": key}, json=payload
-    )
-    assert response.status_code == 201, response.text
-    enrollment = response.json()
-    target = f"/v1/agent-enrollments/{enrollment['id']}/finish"
-    headers = {"Idempotency-Key": "finish-" + enrollment["id"]}
-    credential = "agt_" + secrets.token_urlsafe(32)
-    response = await api.post(
-        target,
-        headers=headers,
-        json={"credential_hash": hashlib.sha256(credential.encode()).hexdigest()},
+
+
+async def connect_device(api, computer_id, **overrides):
+    """Submit one durable binding and keep the bearer on the caller side."""
+    credential = "agt_" + token_urlsafe(32)
+    path = f"/v1/computers/{computer_id}/connection"
+    response = await api.put(path, json=connection_payload(credential, **overrides))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"computer_id": str(computer_id)}
+    return SimpleNamespace(binding={**response.json(), "credential": credential}, path=path)
+
+
+async def report_capacity(client, headers, report):
+    """Publish the policy required before a Power Cell session can accept work."""
+    response = await client.post(
+        "/agent/v1/capacity",
+        headers={**headers, "Idempotency-Key": str(uuid4())},
+        json={"image_families": [], **report},
     )
     assert response.status_code == 200, response.text
-    binding = response.json()
-    assert "credential" not in binding
-    binding["credential"] = credential
-    return SimpleNamespace(
-        enrollment=enrollment,
-        binding=binding,
-        target=target,
-        headers=headers,
-        device_id=str(device_id),
-        identity=SimpleNamespace(key=None, certificate=None),
-    )
 
 
 @pytest.fixture
-async def enrollment(api):
-    """Create a pending registration whose device was announced by the account."""
-    device_id = uuid4()
-    response = await api.post(
-        "/v1/auth/login",
-        json={
-            "login": "alice",
-            "password": "  correct horse battery staple  ",
-            "device_id": str(device_id),
-        },
-    )
-    assert response.status_code == 200, response.text
-    payload = {
-        "device_id": str(device_id),
-        "name": "My Mac",
-        "cpu_millis": 2000,
-        "memory_bytes": 2048,
-        "disk_bytes": 8192,
-        "isolation_modes": ["vm", "shared"],
-    }
-    key = str(uuid4())
-    response = await api.post(
-        "/v1/agent-enrollments", headers={"Idempotency-Key": key}, json=payload
-    )
-    assert response.status_code == 201, response.text
-    return SimpleNamespace(row=response.json(), payload=payload, key=key, device_id=device_id)
-
-
-@pytest.fixture
-async def bound_device(api, user):
-    """Register one computer for Alice and put it in her personal pool.
-
-    Most session, CI and pool tests predate the explicit unassigned state and
-    describe an installation that already chose a pool. The registration tests
-    exercise the unassigned default separately.
-    """
-    device_id = uuid4()
-    response = await api.post(
-        "/v1/auth/login",
-        json={
-            "login": "alice",
-            "password": "  correct horse battery staple  ",
-            "device_id": str(device_id),
-        },
-    )
-    assert response.status_code == 200, response.text
-    device = await register_device(api, device_id)
-    moved = await api.patch(
-        f"/v1/connected-computers/{device.binding['computer_id']}/pool",
-        json={"company_id": None, "expected_company_id": None},
-    )
-    assert moved.status_code == 200, moved.text
-    return device
-
-
-@pytest.fixture
-async def verified_enrollment(bound_device):
-    """Compatibility alias for tests written around the old verified step."""
-    return bound_device
+async def bound_device(api):
+    """Connect a computer to Alice's personal pool for execution tests."""
+    return await connect_device(api, uuid4())

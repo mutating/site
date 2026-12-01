@@ -28,6 +28,7 @@ async def test_session_handshake_retries_cannot_clean_up_live_work(
         "/agent/v1/session", headers={"Idempotency-Key": str(uuid4())}, json=agent["handshake"]
     )
     assert response.status_code == 409
+    assert response.json()["code"] == "session_handshake_obsolete"
 
 
 async def test_new_session_fences_old_tasks_and_handshakes(
@@ -43,11 +44,11 @@ async def test_new_session_fences_old_tasks_and_handshakes(
     current = response.json()
     assert current["session_id"] != agent["session"]["session_id"]
     assert (await agent_api.post("/agent/v1/heartbeat")).status_code == 409
-    assert (
-        await agent_api.post(
-            "/agent/v1/session", headers={"Idempotency-Key": agent["key"]}, json=agent["handshake"]
-        )
-    ).status_code == 409
+    obsolete = await agent_api.post(
+        "/agent/v1/session", headers={"Idempotency-Key": agent["key"]}, json=agent["handshake"]
+    )
+    assert obsolete.status_code == 409
+    assert obsolete.json()["code"] == "session_handshake_obsolete"
     assert (
         await agent_api.post(
             f"/agent/v1/tasks/{running_command['task']['id']}/complete", json={"returncode": 0}
@@ -96,11 +97,11 @@ async def test_expired_worker_fails_commands_without_freeing_unconfirmed_capacit
     assert response.json()["result"]["error"] == "agent_lease_expired"
     state = (await api.get(f"/v1/computers/{computer['id']}")).json()
     assert not state["online"] and state["reserved_cpu"] == 1000
-    assert (
-        await agent_api.post(
-            "/agent/v1/session", headers={"Idempotency-Key": agent["key"]}, json=agent["handshake"]
-        )
-    ).status_code == 409
+    obsolete = await agent_api.post(
+        "/agent/v1/session", headers={"Idempotency-Key": agent["key"]}, json=agent["handshake"]
+    )
+    assert obsolete.status_code == 409
+    assert obsolete.json()["code"] == "session_handshake_obsolete"
     response = await agent_api.post(
         "/agent/v1/session",
         headers={"Idempotency-Key": "recover"},

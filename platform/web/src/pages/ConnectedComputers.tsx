@@ -154,8 +154,8 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
   const number = (value: number) => value.toLocaleString(locale);
   useReloadOnComputerPoolChange(userId, ({ computerId, previousCompanyId, previousRevision, assignment, superseded, checkedRevision }) => {
     const revision = assignment?.revision ?? checkedRevision;
-    const showsPreviousPool = (row: ConnectedComputer | undefined) => row?.pool &&
-      row.pool.company_id === previousCompanyId &&
+    const showsPreviousPool = (row: ConnectedComputer | undefined) => row && (row.pool || row.can_move) &&
+      (row.pool?.company_id ?? null) === previousCompanyId &&
       (previousRevision === undefined || row.pool_revision === previousRevision);
     if (!superseded) {
       rememberListFocus();
@@ -376,7 +376,6 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                                 poolLabel(poolName ?? null, t("personalPool"), t("organizationType"))}
                             </Link>
                           ) : <span>{t("unavailablePool")}</span>}
-                          {computer.transfer_pending && <small>{t("computerTransferPending")}</small>}
                         </div>
                         <span className="status-badge">
                           <span className={online ? "signal-dot" : "signal-dot inactive"} /> {label}

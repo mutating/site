@@ -13,16 +13,23 @@ from throng_api import outputs as out
 from throng_api.agents import AGENT_SESSION_DOCS
 from throng_api.artifacts import BINARY_UPLOAD_DOCS
 from throng_api.availability import sync_capacity
-from throng_api.computers import computer_for_user
-from throng_api.execution import fail_isolate, fingerprint, invalidate_computer, release_reservation
+from throng_api.computers import advance_connection, computer_for_user, mark_connection_used
+from throng_api.execution import (
+    fail_isolate,
+    fingerprint,
+    invalidate_computer,
+    release_reservation,
+    task_for_evidence,
+)
 from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
     AgentCredential,
     AgentDiagnostic,
     AgentMutation,
-    AgentTask,
+    Computer,
     ComputerOwnership,
+    ConnectionState,
     Isolate,
 )
 from throng_api.powercell_schemas import (
@@ -33,6 +40,7 @@ from throng_api.powercell_schemas import (
     DiagnosticRecord,
     Disconnect,
     Eviction,
+    OwnerCleanup,
 )
 from throng_api.resource_ledger import change_resource, resource_time, transfer_resources
 from throng_api.security import (
@@ -40,12 +48,14 @@ from throng_api.security import (
     agent_auth,
     agent_credential_scheme,
     authenticate,
+    authenticated_agent,
     bearer,
     digest,
     owner_access,
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/agent/v1",
@@ -87,9 +97,7 @@ async def mutation_replay(session, request, operation, key, payload, *, credenti
     return row.response
 
 
-def mutation_save(
-    session, request, computer, operation, key, payload, response, *, credential_hash=None
-):
+def mutation_save(session, request, operation, key, payload, response, *, credential_hash=None):
     identity = mutation_key(request, operation, key)
     session.add(
         AgentMutation(
@@ -110,8 +118,10 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request)
         payload = data.model_dump(mode="json")
-        # Keep replay fingerprints compatible with reports predating image support.
-        if not data.image_families:
+        if computer.runtime in POWERCELL_GUESTS:
+            if "image_families" not in data.model_fields_set:
+                raise HTTPException(422, "Power Cell capacity requires image_families")
+        elif not data.image_families:
             payload.pop("image_families")
         previous = await mutation_replay(session, request, "capacity", idempotency_key, payload)
         if previous:
@@ -123,7 +133,7 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
                 "capacity_conflict", "Capacity revision is stale or has conflicting contents"
             )
         if computer.isolation_modes and data.default_isolation not in computer.isolation_modes:
-            raise HTTPException(422, "Isolation mode was not advertised during enrollment")
+            raise HTTPException(422, "Isolation mode was not advertised for this computer")
         now = request.app.state.clock()
         # Preserve occupied <= inventory. Falling targets never manufacture a release.
         for type_id, amount in (
@@ -147,7 +157,7 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
         computer.network_enabled, computer.internet_only = data.network_enabled, data.internet_only
         await sync_capacity(session, computer, now)
         response = {"revision": data.revision, "accepted": True}
-        mutation_save(session, request, computer, "capacity", idempotency_key, payload, response)
+        mutation_save(session, request, "capacity", idempotency_key, payload, response)
         return response
 
 
@@ -178,7 +188,7 @@ async def evict(
             isolate.destroyed_at = now
             await sync_capacity(session, computer, now)
         response = public(isolate)
-        mutation_save(session, request, computer, operation, idempotency_key, payload, response)
+        mutation_save(session, request, operation, idempotency_key, payload, response)
         return response
 
 
@@ -209,12 +219,12 @@ async def detach_computer(session, computer, now, actor_id=None):
 
 @user_router.post("/computers/{computer_id}/unbind")
 async def recover_unbind(
-    computer_id: UUID, data: Cleanup, request: Request, idempotency_key: str = Header()
+    computer_id: UUID, data: OwnerCleanup, request: Request, idempotency_key: str = Header()
 ):
-    """Recover from a lost device key after the owner confirms local sandbox cleanup."""
+    """Unlink an account's connection after the owner confirms local sandbox cleanup."""
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        payload = data.model_dump(mode="json")
+        payload = data.model_dump(mode="json", exclude_none=True)
         operation = f"owner_unbind:{computer_id}"
         # A response lost during recovery must remain recoverable after a fresh login.
         identity = digest("powercell.owner-recovery.v1:" + principal.key)
@@ -223,13 +233,30 @@ async def recover_unbind(
         )
         if previous:
             return previous
-        computer = await computer_for_user(session, principal, computer_id, admin=True)
-        await detach_computer(session, computer, request.app.state.clock(), principal.actor_id)
-        response = {"unbound": True, "computer_id": computer.id}
+        identifier = str(computer_id)
+        response = {"unbound": True, "computer_id": identifier}
+        state = await session.get(ConnectionState, identifier)
+        if state is None:
+            if data.protocol_version is not None or data.expected_revision is not None:
+                raise ProtocolError(
+                    "computer_connection_changed", "Computer connection has changed"
+                )
+        elif data.protocol_version is None or data.expected_revision is None:
+            raise ProtocolError(
+                "computer_connection_changed", "A versioned connection revision is required"
+            )
+        elif data.expected_revision > state.revision:
+            raise ProtocolError("computer_connection_changed", "Computer connection has changed")
+        # A lower revision has already been retired. Store the same acknowledgement
+        # as an exact unbind so a retry cannot affect the replacement connection.
+        if state is None or data.expected_revision == state.revision:
+            computer = await computer_for_user(session, principal, computer_id, admin=True)
+            await detach_computer(session, computer, request.app.state.clock(), principal.actor_id)
+            if state is not None:
+                state.revision += 1
         mutation_save(
             session,
             request,
-            computer,
             operation,
             idempotency_key,
             payload,
@@ -251,7 +278,7 @@ async def disconnect(data: Disconnect, request: Request, idempotency_key: str = 
         await agent_auth(session, request)
         await settle(session, computer, request.app.state.clock(), data.reason)
         response = {"disconnected": True, "computer_id": computer.id}
-        mutation_save(session, request, computer, "disconnect", idempotency_key, payload, response)
+        mutation_save(session, request, "disconnect", idempotency_key, payload, response)
         return response
 
 
@@ -266,8 +293,9 @@ async def unbind(data: Cleanup, request: Request, idempotency_key: str = Header(
         computer = await agent_auth(session, request, require_session=False)
         now = request.app.state.clock()
         await detach_computer(session, computer, now)
+        await advance_connection(session, computer.id)
         response = {"unbound": True, "computer_id": computer.id}
-        mutation_save(session, request, computer, "unbind", idempotency_key, payload, response)
+        mutation_save(session, request, "unbind", idempotency_key, payload, response)
         return response
 
 
@@ -277,7 +305,6 @@ async def bounded_body(request, limit):
         if len(body) + len(chunk) > limit:
             raise HTTPException(413, "Request exceeds the configured size limit")
         body.extend(chunk)
-    # Proof verification and the handler must see exactly the same bytes.
     request._body = bytes(body)
     return request._body
 
@@ -300,7 +327,12 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
         raise HTTPException(422, "Diagnostic ID does not match its URL")
     checksum = hashlib.sha256(content).hexdigest()
     async with request.app.state.db.write() as session:
-        computer = await agent_auth(session, request, require_session=False)
+        computer, credential = await authenticated_agent(session, request, require_session=False)
+        task = (
+            await task_for_evidence(session, data.task_id, computer, credential, data.session_id)
+            if data.task_id
+            else None
+        )
         now = request.app.state.clock()
         await session.execute(delete(AgentDiagnostic).where(AgentDiagnostic.expires_at <= now))
         previous = await session.get(AgentDiagnostic, (computer.id, str(diagnostic_id)))
@@ -308,18 +340,13 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
             if previous.sha256 != checksum:
                 raise HTTPException(409, "Diagnostic ID already has different contents")
             return {"id": previous.id, "sha256": previous.sha256}
-        owner = await session.scalar(
-            select(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
+        owner = (
+            await session.get(Isolate, task.isolate_id)
+            if task
+            else await session.scalar(
+                select(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
+            )
         )
-        if data.task_id:
-            task = await session.get(AgentTask, str(data.task_id))
-            if (
-                not task
-                or task.computer_id != computer.id
-                or (data.session_id and task.session_id != str(data.session_id))
-            ):
-                raise HTTPException(404, "Task not assigned to this computer and session")
-            owner = await session.get(Isolate, task.isolate_id)
         if not owner:
             raise HTTPException(409, "Computer needs an owner for diagnostics")
         # Session-only diagnostic metadata is an untrusted historical label, not authorization.
@@ -327,13 +354,18 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
             days=settings.diagnostic_retention_days
         ):
             raise HTTPException(422, "Diagnostic timestamp is outside the retention window")
-        used = await session.scalar(
-            select(func.coalesce(func.sum(AgentDiagnostic.size_bytes), 0)).where(
-                AgentDiagnostic.computer_id == computer.id
-            )
+        usage = select(func.coalesce(func.sum(AgentDiagnostic.size_bytes), 0)).where(
+            AgentDiagnostic.computer_id == computer.id
         )
+        if computer.runtime in POWERCELL_GUESTS:
+            usage = usage.where(
+                AgentDiagnostic.user_id == owner.user_id,
+                AgentDiagnostic.company_id == owner.company_id,
+            )
+        used = await session.scalar(usage)
         if used + len(content) > settings.max_computer_diagnostics_bytes:
             raise HTTPException(409, "Computer diagnostic quota exceeded")
+        await mark_connection_used(session, computer.id)
         session.add(
             AgentDiagnostic(
                 computer_id=computer.id,
@@ -354,12 +386,24 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
 
 @user_router.get("/computers/{computer_id}/diagnostics/{diagnostic_id}", response_class=Response)
 async def read_diagnostic(computer_id: UUID, diagnostic_id: UUID, request: Request):
-    async with request.app.state.db.read() as session:
+    async with request.app.state.db.read(snapshot=True) as session:
         principal = await authenticate(session, request)
-        await computer_for_user(session, principal, computer_id, admin=True)
-        row = await session.get(AgentDiagnostic, (str(computer_id), str(diagnostic_id)))
-        if not row or row.expires_at <= request.app.state.clock():
+        result = await session.execute(
+            select(AgentDiagnostic, Computer.runtime)
+            .join(Computer, Computer.id == AgentDiagnostic.computer_id)
+            .where(
+                AgentDiagnostic.computer_id == str(computer_id),
+                AgentDiagnostic.id == str(diagnostic_id),
+                AgentDiagnostic.expires_at > request.app.state.clock(),
+                Computer.deleted_at.is_(None),
+            )
+        )
+        match = result.one_or_none()
+        if match is None:
             raise HTTPException(404, "Diagnostic not found")
+        row, runtime = match
+        if runtime not in POWERCELL_GUESTS:
+            await computer_for_user(session, principal, computer_id, admin=True)
         await owner_access(session, principal, row, admin=True)
         await session.refresh(row, ["content"])
         return Response(

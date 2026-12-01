@@ -3,7 +3,7 @@
 import base64
 import json
 
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 
 def strict_json(data):
@@ -31,24 +31,13 @@ def unb64(value):
     return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
 
 
-def jwk_key(jwk, algorithm):
-    """Build an EC P-256 or RSA public key from a minimal JWK."""
-    if (
-        algorithm == "ES256"
-        and set(jwk) == {"kty", "crv", "x", "y"}
-        and jwk["kty"] == "EC"
-        and jwk["crv"] == "P-256"
-    ):
-        return ec.EllipticCurvePublicNumbers(
-            int.from_bytes(unb64(jwk["x"]), "big"),
-            int.from_bytes(unb64(jwk["y"]), "big"),
-            ec.SECP256R1(),
-        ).public_key()
-    if algorithm == "RS256" and set(jwk) == {"kty", "n", "e"} and jwk["kty"] == "RSA":
-        key = rsa.RSAPublicNumbers(
-            int.from_bytes(unb64(jwk["e"]), "big"), int.from_bytes(unb64(jwk["n"]), "big")
-        ).public_key()
-        if not 2048 <= key.key_size <= 4096:
-            raise ValueError("Unsupported RSA account key size")
-        return key
-    raise ValueError("Unsupported account algorithm or JWK")
+def rsa_jwk_key(jwk):
+    """Build an RSA public key from a minimal JWK."""
+    if set(jwk) != {"kty", "n", "e"} or jwk["kty"] != "RSA":
+        raise ValueError("Invalid RSA JWK")
+    key = rsa.RSAPublicNumbers(
+        int.from_bytes(unb64(jwk["e"]), "big"), int.from_bytes(unb64(jwk["n"]), "big")
+    ).public_key()
+    if not 2048 <= key.key_size <= 4096:
+        raise ValueError("Unsupported RSA account key size")
+    return key

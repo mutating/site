@@ -6,8 +6,9 @@ from uuid import uuid4
 import pytest
 import yaml
 
-from throng_api import ci_controller
+from throng_api import ci, ci_controller
 from throng_api.models import CIReservation, Command, Computer, Isolate
+from throng_api.workload_images import POWERCELL_GUESTS, GuestProfile
 
 from .test_ci import ready_runner, reserve
 from .test_repository_bindings import catalog_peer as catalog_peer
@@ -162,6 +163,43 @@ async def test_signed_workflow_selects_actual_vm_resources_and_time_budgets(
         jobs["build"]["strategy"]["matrix"]["include"][0]["timeout_minutes"]
         == (duration + 59) // 60
     )
+
+
+async def test_ci_selection_and_allocation_use_the_same_guest(
+    api, client, catalog_peer, ci_peer, powercell, app, monkeypatch
+):
+    """Use the selected guest for both workflow computer validation and the isolate request.
+
+    A synthetic profile differs in every field so hard-coding any value from
+    the default guest makes either binding creation or allocation fail.
+    """
+    guest = GuestProfile(runtime="fixture-runtime", os="fixture-os", architecture="fixture-arch")
+    monkeypatch.setitem(POWERCELL_GUESTS, guest.runtime, guest)
+    monkeypatch.setattr(ci, "CI_GUEST", guest)
+    async with app.state.db.write() as session:
+        computer = await session.get(Computer, powercell.computer_id)
+        computer.os, computer.architecture, computer.runtime = (
+            guest.os,
+            guest.architecture,
+            guest.runtime,
+        )
+
+    binding = await create(
+        api, workflow_profiles={DEPLOY: {"computer_ids": [powercell.computer_id]}}
+    )
+    response = await reserve(
+        client, binding, ci_peer, workflow_ref=f"test-org/repo/{DEPLOY}@refs/heads/main"
+    )
+    assert response.status_code == 200 and response.json()["status"] == "preparing", response.text
+    async with app.state.db.read() as session:
+        reservation = await session.get(CIReservation, response.json()["id"])
+        isolate = await session.get(Isolate, reservation.isolate_id)
+        assert isolate.computer_id == powercell.computer_id
+        assert (isolate.os, isolate.architecture, isolate.runtime) == (
+            guest.os,
+            guest.architecture,
+            guest.runtime,
+        )
 
 
 @pytest.mark.parametrize("editing", [False, True])

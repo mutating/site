@@ -16,12 +16,14 @@ from pydantic import (
 )
 
 from throng_api.permissions import Permission
+from throng_api.workload_images import IMAGE_ALIASES, POWERCELL_GUESTS, RUNNER_IMAGE
 
 Scope = Literal["read", "manage", "execute"]
 Role = Literal["creator", "admin", "user"]
 Positive = Annotated[int, Field(gt=0, le=2**60)]
 Password = Annotated[str, StringConstraints(strip_whitespace=False)]
 PaginationOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
+ProtocolVersion = Annotated[int, Field(strict=True, ge=1, le=1)]
 
 
 def storage_text(value: str) -> str:
@@ -88,7 +90,6 @@ class Login(Input):
         min_length=1, max_length=320, validation_alias=AliasChoices("login", "email")
     )
     password: Password = Field(max_length=1024)
-    device_id: UUID | None = None
 
 
 class CompanyInput(Input):
@@ -169,12 +170,6 @@ class ComputerPoolUpdate(Input):
     expected_revision: int | None = Field(default=None, ge=0)
 
 
-class ComputerTransferRecovery(Input):
-    expected_user_id: UUID
-    expected_company_id: UUID | None
-    expected_revision: int = Field(ge=0)
-
-
 class TokenOptions(Input):
     name: str = Field(min_length=1, max_length=100)
     scopes: list[Scope] = Field(min_length=1, max_length=3)
@@ -205,7 +200,7 @@ class IsolateCreate(Input):
         max_length=300,
         description=(
             "Image reference; defaults to ubuntu when omitted. "
-            "For powercell-ubuntu-arm64-v1, aliases ubuntu and actions "
+            f"For {', '.join(POWERCELL_GUESTS)}, aliases ubuntu and actions "
             "resolve to ubuntu:24.04 and ghcr.io/actions/actions-runner:latest; "
             "responses contain the full reference. Explicit runner tags/digests are also accepted."
         ),
@@ -219,9 +214,7 @@ class IsolateCreate(Input):
 
     @model_validator(mode="after")
     def supported_powercell_image(self):
-        from throng_api.workload_images import IMAGE_ALIASES, RUNNER_IMAGE
-
-        if self.runtime == "powercell-ubuntu-arm64-v1":
+        if self.runtime in POWERCELL_GUESTS:
             self.image = IMAGE_ALIASES.get(self.image, self.image)
             if self.image != "ubuntu:24.04" and not RUNNER_IMAGE.fullmatch(self.image):
                 raise ValueError(
@@ -270,12 +263,10 @@ class IDs(Input):
     ids: list[UUID] = Field(min_length=1, max_length=200)
 
 
-class ComputerConnectionConfirmation(Input):
-    computer_id: UUID
-
-
 class SessionStart(Input):
-    protocol_version: Literal[1] = 1
+    protocol_version: ProtocolVersion = Field(
+        default=1, description="Required explicitly for Power Cell agents."
+    )
     clean_start: Literal[True]
     previous_session_id: UUID | None = None
 
