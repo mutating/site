@@ -246,7 +246,11 @@ async def test_disconnect_retry_and_session_fencing(
     response = await agent_api.post(
         "/agent/v1/session",
         headers={"Idempotency-Key": str(uuid4())},
-        json={"protocol_version": 1, "clean_start": True, "previous_session_id": agent["session"]["session_id"]},
+        json={
+            "protocol_version": 1,
+            "clean_start": True,
+            "previous_session_id": agent["session"]["session_id"],
+        },
     )
     assert response.status_code == 200
     new_session = response.json()["session_id"]

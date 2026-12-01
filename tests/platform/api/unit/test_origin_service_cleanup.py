@@ -12,11 +12,13 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 def origin_cleanup(tag="origin-artifacts"):
+    """Return the origin cleanup tasks selected by the Ansible tag."""
     (play,) = yaml.safe_load((ROOT / "infra/playbooks/setup-platform.yml").read_text())
     return [task for task in play["tasks"] if tag in task.get("tags", [])]
 
 
 def reconcile_origin(env):
+    """Run the firewall cleanup task with the fixture environment."""
     shell = next(
         task["ansible.builtin.shell"]
         for task in origin_cleanup()

@@ -32,7 +32,9 @@ pytestmark = pytest.mark.anyio
     [{}, {"protocol_version": True}, {"protocol_version": 1.0}, {"protocol_version": 2}],
     ids=["omitted", "boolean", "float", "different"],
 )
-async def test_powercell_session_requires_an_explicit_integer_protocol_version(client, bound_device, version):
+async def test_powercell_session_requires_an_explicit_integer_protocol_version(
+    client, bound_device, version
+):
     """Reject malformed handshakes before creating a session or consuming their idempotency key."""
     headers = {
         "Authorization": "Bearer " + bound_device.binding["credential"],
@@ -43,19 +45,30 @@ async def test_powercell_session_requires_an_explicit_integer_protocol_version(c
     assert rejected.status_code == 422, rejected.text
     assert (await client.get(path, headers=headers)).json()["session_id"] is None
 
-    accepted = await client.post(path, headers=headers, json={"clean_start": True, "protocol_version": 1})
+    accepted = await client.post(
+        path, headers=headers, json={"clean_start": True, "protocol_version": 1}
+    )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["protocol_version"] == 1
 
 
-async def test_current_capacity_reports_require_the_image_inventory(api, client, bound_device, capacity_report):
+async def test_current_capacity_reports_require_the_image_inventory(
+    api, client, bound_device, capacity_report
+):
     """An empty inventory still belongs to the Power Cell report and its replay fingerprint."""
     device = bound_device.binding
     agent = {"Authorization": "Bearer " + device["credential"]}
-    session = await client.post("/agent/v1/session", headers={**agent, "Idempotency-Key": str(uuid4())},
-                                json={"protocol_version": 1, "clean_start": True})
+    session = await client.post(
+        "/agent/v1/session",
+        headers={**agent, "Idempotency-Key": str(uuid4())},
+        json={"protocol_version": 1, "clean_start": True},
+    )
     assert session.status_code == 200, session.text
-    headers = {**agent, "X-Agent-Session": session.json()["session_id"], "Idempotency-Key": str(uuid4())}
+    headers = {
+        **agent,
+        "X-Agent-Session": session.json()["session_id"],
+        "Idempotency-Key": str(uuid4()),
+    }
     path = "/agent/v1/capacity"
     report = {name: value for name, value in capacity_report.items() if name != "image_families"}
     assert (await client.post(path, headers=headers, json=report)).status_code == 422
@@ -967,7 +980,12 @@ async def test_a_released_computer_uses_fresh_connection_defaults(
             "Idempotency-Key": str(uuid4()),
             "X-Agent-Session": session.json()["session_id"],
         },
-        json={**capacity_report, "image_families": [], "network_enabled": True, "internet_only": False},
+        json={
+            **capacity_report,
+            "image_families": [],
+            "network_enabled": True,
+            "internet_only": False,
+        },
     )
     assert report.status_code == 200, report.text
     assert (await api.patch(computer, json={"enabled": False})).status_code == 200

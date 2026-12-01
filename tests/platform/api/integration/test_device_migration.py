@@ -139,11 +139,20 @@ async def test_connected_installation_requires_a_backup_for_downgrade(alembic_co
     """A downgrade must preserve the first UUID registration and its routing state."""
     identifier = str(uuid4())
     path = f"/v1/computers/{identifier}/connection"
-    response = await api.put(path, json={
-        "name": "Current Mac", "cpu_millis": 1000, "memory_bytes": 4096, "disk_bytes": 8192,
-        "isolation_modes": ["vm"], "assign_pool": True, "protocol_version": 1, "expected_revision": 0,
-        "credential_hash": sha256(b"first UUID connection").hexdigest(),
-    })
+    response = await api.put(
+        path,
+        json={
+            "name": "Current Mac",
+            "cpu_millis": 1000,
+            "memory_bytes": 4096,
+            "disk_bytes": 8192,
+            "isolation_modes": ["vm"],
+            "assign_pool": True,
+            "protocol_version": 1,
+            "expected_revision": 0,
+            "credential_hash": sha256(b"first UUID connection").hexdigest(),
+        },
+    )
     assert response.status_code == 200, response.text
 
     with pytest.raises(CommandError, match="pre-0033 backup"):

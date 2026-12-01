@@ -287,7 +287,11 @@ async def test_lost_mac_reconnects_cleanly_without_replaying_a_ci_job(chain, pow
     response = await powercell.client.post(
         "/agent/v1/session",
         headers={"Idempotency-Key": "chain-reconnect"},
-        json={"protocol_version": 1, "clean_start": True, "previous_session_id": current.json()["session_id"]},
+        json={
+            "protocol_version": 1,
+            "clean_start": True,
+            "previous_session_id": current.json()["session_id"],
+        },
     )
     assert response.status_code == 200, response.text
     powercell.client.headers["X-Agent-Session"] = response.json()["session_id"]

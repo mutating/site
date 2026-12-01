@@ -275,9 +275,9 @@ def retire_registrations(connection):
                 mutations.c.operation == "unbind",
                 mutations.c.operation.startswith("owner_unbind:", autoescape=True),
             ),
-            mutations.c.response["computer_id"].as_string().in_(
-                [str(UUID(str(registration))) for registration in registrations]
-            ),
+            mutations.c.response["computer_id"]
+            .as_string()
+            .in_([str(UUID(str(registration))) for registration in registrations]),
         )
     )
     connection.execute(

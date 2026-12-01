@@ -178,7 +178,11 @@ async def test_ci_selection_and_allocation_use_the_same_guest(
     monkeypatch.setattr(ci, "CI_GUEST", guest)
     async with app.state.db.write() as session:
         computer = await session.get(Computer, powercell.computer_id)
-        computer.os, computer.architecture, computer.runtime = guest.os, guest.architecture, guest.runtime
+        computer.os, computer.architecture, computer.runtime = (
+            guest.os,
+            guest.architecture,
+            guest.runtime,
+        )
 
     binding = await create(
         api, workflow_profiles={DEPLOY: {"computer_ids": [powercell.computer_id]}}
@@ -192,7 +196,9 @@ async def test_ci_selection_and_allocation_use_the_same_guest(
         isolate = await session.get(Isolate, reservation.isolate_id)
         assert isolate.computer_id == powercell.computer_id
         assert (isolate.os, isolate.architecture, isolate.runtime) == (
-            guest.os, guest.architecture, guest.runtime
+            guest.os,
+            guest.architecture,
+            guest.runtime,
         )
 
 
