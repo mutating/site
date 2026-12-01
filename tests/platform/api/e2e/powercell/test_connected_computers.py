@@ -34,13 +34,14 @@ async def connected_worker(client, bound_device, clock):
             headers={**headers, "Idempotency-Key": str(uuid4())},
         )
 
-    started = await post("/agent/v1/session", {"clean_start": True})
+    started = await post("/agent/v1/session", {"protocol_version": 1, "clean_start": True})
     assert started.status_code == 200, started.text
     session = started.json()
     headers["X-Agent-Session"] = session["session_id"]
     reported = await post(
         "/agent/v1/capacity",
         {
+            "image_families": [],
             "revision": 0,
             "accepting_work": True,
             "mode": "idle",

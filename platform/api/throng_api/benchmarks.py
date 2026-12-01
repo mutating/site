@@ -28,6 +28,7 @@ from throng_api.security import (
     owned_filter,
 )
 from throng_api.serialization import public
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/v1", tags=["benchmark results"], dependencies=[Depends(access_token_scheme)]
@@ -55,7 +56,7 @@ async def archive_runs(session, computer_id, revision):
 
 async def record_run(session, computer_id, version, measurements, run_id, *, aggregated_scores):
     # Clients keep this ID across transport retries and generate a new one for
-    # each actual run. Legacy clients without an ID create a run per upload.
+    # each actual run. An omitted ID creates one new run for the request.
     run_id = str(run_id or uuid4())
     existing = list(
         await session.scalars(
@@ -277,6 +278,8 @@ async def upload_suite(data: BenchmarkSuite, request: Request):
     """All measurements commit together. Works before the first agent session."""
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request, require_session=False)
+        if computer.runtime in POWERCELL_GUESTS and data.run_id is None:
+            raise HTTPException(422, "Power Cell benchmark reports require a run_id")
         return await record_run(
             session,
             computer.id,

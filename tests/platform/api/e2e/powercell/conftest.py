@@ -19,7 +19,7 @@ def connection_payload(key, *, revision=0, **overrides):
         "assign_pool": True,
         "credential_hash": sha256(key.encode()).hexdigest(),
         "expected_revision": revision,
-        "protocol_version": 3,
+        "protocol_version": 1,
         **overrides,
     }
 
@@ -39,7 +39,7 @@ async def report_capacity(client, headers, report):
     response = await client.post(
         "/agent/v1/capacity",
         headers={**headers, "Idempotency-Key": str(uuid4())},
-        json=report,
+        json={"image_families": [], **report},
     )
     assert response.status_code == 200, response.text
 

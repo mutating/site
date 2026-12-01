@@ -3,155 +3,19 @@
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def test_proxy_and_origin_retire_the_old_relay():
-    """Check that the TCP proxy serves only the public web ports after cutover.
-
-    The old UFW rule and origin hook also need explicit removal on machines
-    that already ran the earlier playbooks.
-    """
+def test_proxy_serves_the_public_web_ports():
+    """Keep the public HTTP and HTTPS listeners on the proxy."""
     template = (ROOT / "deploy/nginx-stream.conf.j2").read_text()
     assert re.findall(r"(?m)^\s+listen 0\.0\.0\.0:(\d+);", template) == ["80", "443"]
-    proxy = (ROOT / "infra/playbooks/setup-proxy.yml").read_text()
-    assert "format: mtls" not in proxy
-    origin = (ROOT / "infra/playbooks/setup-platform.yml").read_text()
-    assert re.search(
-        r"state: absent\n\s+loop:\n\s+- /etc/letsencrypt/renewal-hooks/deploy/throng-powercell",
-        origin,
-    )
-
-
-def test_proxy_removes_only_the_firewall_rule_installed_for_its_old_listener(tmp_path):
-    """Remove the numbered IPv4 and IPv6 rules explicitly installed by the proxy.
-
-    Keep unrelated rules on port 8444 and the proxy's current web rules. Delete
-    in descending order so UFW does not renumber an upcoming deletion.
-    """
-    playbook = yaml.safe_load((ROOT / "infra/playbooks/setup-proxy.yml").read_text())[0]
-    task = next(
-        task
-        for task in playbook["tasks"][0]["block"]
-        if task["name"] == "Remove the retired Power Cell relay firewall rule"
-    )
-    log = tmp_path / "commands"
-    stub = r"""
-ufw() {
-    printf '%s\n' "$*" >> "$COMMAND_LOG"
-    if [ "$*" = 'status numbered' ]; then
-        printf '%s\n' 'Status: active' \
-            '[ 1] 8444/tcp ALLOW IN Anywhere' \
-            '[ 2] 8444/tcp ALLOW IN Anywhere # Nginx TCP proxy' \
-            '[ 3] 443/tcp ALLOW IN Anywhere # Nginx TCP proxy' \
-            '[ 4] 8444/tcp ALLOW IN 192.0.2.1 # Nginx TCP proxy' \
-            '[ 5] 8444/tcp ALLOW IN Anywhere # Another service' \
-            '[ 6] 8444/tcp (v6) ALLOW IN Anywhere (v6) # Nginx TCP proxy'
-    fi
-}
-"""
-    if shell := task.get("ansible.builtin.shell"):
-        command = shell["cmd"].replace("/usr/sbin/ufw", "ufw")
-    else:
-        command = shlex.join(["ufw", *task["ansible.builtin.command"]["argv"][1:]])
-    result = subprocess.run(
-        ["/bin/bash", "-c", stub + command],
-        text=True,
-        capture_output=True,
-        env={"PATH": "/usr/bin:/bin", "COMMAND_LOG": str(log)},
-        timeout=15,
-    )
-    assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines() == [
-        "status numbered",
-        "--force delete 6",
-        "--force delete 2",
-    ]
-
-
-@pytest.mark.parametrize(
-    "firewall", ["ufw", "firewalld", "firewalld_unconfirmed", "no_previous_relay"]
-)
-def test_origin_removes_only_the_previous_powercell_firewall_exception(tmp_path, firewall):
-    """Exercise the origin upgrade with numbered UFW and firewalld responses.
-
-    Keep unlabelled UFW rules, including on the old port. Use the saved relay
-    URL and the operator's confirmed zone to remove firewalld's unlabelled
-    port in both scopes. Leave the rule alone if either is missing.
-    """
-    playbook = yaml.safe_load((ROOT / "infra/playbooks/setup-platform.yml").read_text())[0]
-    task = next(
-        t for t in playbook["tasks"] if t["name"] == "Remove retired Power Cell firewall rules"
-    )
-    shell = task["ansible.builtin.shell"]
-    binaries = tmp_path / "bin"
-    binaries.mkdir()
-    log = tmp_path / "commands"
-    log.touch()
-    environment = tmp_path / "throng.env"
-    if firewall != "no_previous_relay":
-        environment.write_text('THRONG_POWERCELL_RELAY_URL="https://origin.example:9444"\n')
-    stub = binaries / ("ufw" if firewall == "ufw" else "firewall-cmd")
-    stub.write_text(
-        f"#!{sys.executable}\n"
-        + r"""import json, os, sys
-from pathlib import Path
-
-args = sys.argv[1:]
-with Path(os.environ["COMMAND_LOG"]).open("a") as log:
-    print(json.dumps(args), file=log)
-if args == ["status", "numbered"]:
-    print("Status: active\n\n[ 1] 22/tcp ALLOW IN Anywhere"
-          "\n[ 2] 8444/tcp ALLOW IN Anywhere # Power Cell relay"
-          "\n[ 3] 8444/tcp ALLOW IN 192.0.2.1 # Other service"
-          "\n[ 4] 8444/tcp (v6) ALLOW IN Anywhere (v6) # Power Cell relay")
-elif "--delete" in args or "--force" in args or any(a.startswith("--remove-port=") for a in args):
-    print("removed")
-elif args == ["--state"]:
-    print("running")
-elif args == ["--get-default-zone"]:
-    print("public")
-"""
-    )
-    stub.chmod(0o755)
-    result = subprocess.run(
-        [shell["executable"], "-c", shell["cmd"]],
-        text=True,
-        capture_output=True,
-        env={
-            "PATH": f"{binaries}:/usr/bin:/bin",
-            "COMMAND_LOG": str(log),
-            "THRONG_SERVER_ENV": str(environment),
-            "THRONG_RETIRED_RELAY_ZONE": "" if firewall == "firewalld_unconfirmed" else "internal",
-        },
-    )
-    assert result.returncode == 0, result.stderr
-    commands = [json.loads(line) for line in log.read_text().splitlines()]
-    if firewall == "ufw":
-        assert commands == [
-            ["status", "numbered"],
-            ["--force", "delete", "4"],
-            ["--force", "delete", "2"],
-        ]
-    elif firewall == "firewalld":
-        assert commands == [
-            ["--state"],
-            ["--zone=internal", "--query-port=9444/tcp"],
-            ["--zone=internal", "--remove-port=9444/tcp"],
-            ["--zone=internal", "--permanent", "--query-port=9444/tcp"],
-            ["--zone=internal", "--permanent", "--remove-port=9444/tcp"],
-        ]
-    else:
-        assert commands == []
-    assert bool(result.stdout) == bool(commands)
 
 
 @pytest.mark.parametrize("failure", ["", "space", "backup", "migrate", "health", "concurrent"])

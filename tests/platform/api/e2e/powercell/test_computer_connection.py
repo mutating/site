@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from fastapi import Request
 from sqlalchemy import select
+
 from throng_api import connections, powercell_schemas, workload_images
 from throng_api.models import (
     AgentTask,
@@ -26,18 +27,64 @@ from .conftest import connect_device, connection_payload, report_capacity
 pytestmark = pytest.mark.anyio
 
 
+@pytest.mark.parametrize(
+    "version",
+    [{}, {"protocol_version": True}, {"protocol_version": 1.0}, {"protocol_version": 2}],
+    ids=["omitted", "boolean", "float", "different"],
+)
+async def test_powercell_session_requires_an_explicit_integer_protocol_version(client, bound_device, version):
+    """Reject malformed handshakes before creating a session or consuming their idempotency key."""
+    headers = {
+        "Authorization": "Bearer " + bound_device.binding["credential"],
+        "Idempotency-Key": str(uuid4()),
+    }
+    path = "/agent/v1/session"
+    rejected = await client.post(path, headers=headers, json={"clean_start": True, **version})
+    assert rejected.status_code == 422, rejected.text
+    assert (await client.get(path, headers=headers)).json()["session_id"] is None
+
+    accepted = await client.post(path, headers=headers, json={"clean_start": True, "protocol_version": 1})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["protocol_version"] == 1
+
+
+async def test_current_capacity_reports_require_the_image_inventory(api, client, bound_device, capacity_report):
+    """An empty inventory still belongs to the Power Cell report and its replay fingerprint."""
+    device = bound_device.binding
+    agent = {"Authorization": "Bearer " + device["credential"]}
+    session = await client.post("/agent/v1/session", headers={**agent, "Idempotency-Key": str(uuid4())},
+                                json={"protocol_version": 1, "clean_start": True})
+    assert session.status_code == 200, session.text
+    headers = {**agent, "X-Agent-Session": session.json()["session_id"], "Idempotency-Key": str(uuid4())}
+    path = "/agent/v1/capacity"
+    report = {name: value for name, value in capacity_report.items() if name != "image_families"}
+    assert (await client.post(path, headers=headers, json=report)).status_code == 422
+    report["image_families"] = []
+    first = await client.post(path, headers=headers, json=report)
+    assert first.status_code == 200, first.text
+    repeated = await client.post(path, headers=headers, json=report)
+    assert repeated.status_code == 200
+    assert repeated.json() == first.json()
+    computer = await api.get(f"/v1/computers/{device['computer_id']}")
+    assert computer.json()["capacity_report"]["image_families"] == []
+
+
 async def test_connection_version_is_required(api, client):
-    """A v2 client must fail negotiation rather than reach a v3 connection write."""
+    """Advertise one connection format and reject other formats before reserving a UUID."""
     capabilities = (await client.get("/v1/agent-capabilities")).json()["extensions"]
-    assert "powercell.connection.v3" in capabilities
-    assert "powercell.connection.v2" not in capabilities
+    assert [name for name in capabilities if name.startswith("powercell.connection.")] == [
+        "powercell.connection.v1"
+    ]
     path = f"/v1/computers/{uuid4()}/connection"
     body = connection_payload(f"agt_{uuid4().hex}")
-    body.pop("protocol_version", None)
+    version = body.pop("protocol_version")
     rejected = await api.put(path, json=body)
     assert rejected.status_code == 422, rejected.text
-    assert (await api.get(path)).json()["revision"] == 0
-    attached = await api.put(path, json={**body, "protocol_version": 3})
+    for unsupported in (0, 99, True, 1.0):
+        rejected = await api.put(path, json={**body, "protocol_version": unsupported})
+        assert rejected.status_code == 422, rejected.text
+    assert (await api.get(path)).json() == {"revision": 0, "connected": False}
+    attached = await api.put(path, json={**body, "protocol_version": version})
     assert attached.status_code == 200, attached.text
 
 
@@ -99,13 +146,15 @@ async def test_connection_preserves_another_registered_guest(api, app, monkeypat
 
     computer_id = uuid4()
     headers = [(b"authorization", api.headers["authorization"].encode())]
-    request = Request({
-        "type": "http",
-        "method": "PUT",
-        "path": f"/v1/computers/{computer_id}/connection",
-        "app": app,
-        "headers": headers,
-    })
+    request = Request(
+        {
+            "type": "http",
+            "method": "PUT",
+            "path": f"/v1/computers/{computer_id}/connection",
+            "app": app,
+            "headers": headers,
+        }
+    )
     assert await connections.connect_computer(computer_id, validated, request) == {
         "computer_id": str(computer_id)
     }
@@ -116,9 +165,7 @@ async def test_connection_preserves_another_registered_guest(api, app, monkeypat
 
 
 @pytest.mark.parametrize("field", ["os", "architecture"])
-async def test_connection_requires_guest_fields_to_match_the_runtime(
-    api, monkeypatch, field
-):
+async def test_connection_requires_guest_fields_to_match_the_runtime(api, monkeypatch, field):
     """Reject individually valid fields when their combination disagrees with the runtime.
 
     Temporarily give the known runtime a different value after the field
@@ -154,6 +201,33 @@ async def test_powercell_connection_requires_a_random_uuid(api):
         assert (await api.put(path, json=body)).status_code == 422
         assert (await api.get(path)).status_code == 422
         assert (await api.request("DELETE", path, json=cancel)).status_code == 422
+
+
+@pytest.mark.parametrize("run_id", [{}, {"run_id": None}], ids=["missing", "null"])
+async def test_powercell_benchmark_requires_a_run_id(api, client, bound_device, run_id):
+    """A report without a run UUID cannot create a row or consume a fresh connection."""
+    device = bound_device.binding
+    report = await client.put(
+        "/agent/v1/benchmark-results",
+        headers={"Authorization": f"Bearer {device['credential']}"},
+        json={
+            **run_id,
+            "benchmarker_version": "0.0.2",
+            "results": [{"benchmark_name": "single_core", "number": 42}],
+        },
+    )
+    assert report.status_code == 422, report.text
+    attempt = connection_payload(device["credential"])
+    cancelled = await api.request(
+        "DELETE",
+        bound_device.path,
+        json={
+            key: attempt[key]
+            for key in ("protocol_version", "expected_revision", "credential_hash")
+        },
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["unbound"] is True
 
 
 @pytest.mark.parametrize("operation", ["benchmark", "owner_benchmark", "diagnostic"])
@@ -425,8 +499,17 @@ async def test_rebinding_keeps_diagnostics_with_the_original_pool(
     [("receipt", False), ("diagnostic", False), ("receipt", True)],
 )
 async def test_task_history_follows_issuing_credential_across_agent_sessions(
-    api, other_api, client, app, bound_device, isolate_payload, capacity_report, clock,
-    monkeypatch, operation, alternate_guest,
+    api,
+    other_api,
+    client,
+    app,
+    bound_device,
+    isolate_payload,
+    capacity_report,
+    clock,
+    monkeypatch,
+    operation,
+    alternate_guest,
 ):
     """Keep late delivery available to the original key after a restart.
 
@@ -440,7 +523,7 @@ async def test_task_history_follows_issuing_credential_across_agent_sessions(
     started = await client.post(
         "/agent/v1/session",
         headers={**agent, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True},
+        json={"protocol_version": 1, "clean_start": True},
     )
     assert started.status_code == 200, started.text
     session = started.json()["session_id"]
@@ -471,7 +554,7 @@ async def test_task_history_follows_issuing_credential_across_agent_sessions(
     restarted = await client.post(
         "/agent/v1/session",
         headers={**agent, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True, "previous_session_id": session},
+        json={"protocol_version": 1, "clean_start": True, "previous_session_id": session},
     )
     assert restarted.status_code == 200, restarted.text
     assert restarted.json()["session_id"] != session
@@ -667,7 +750,7 @@ async def test_future_connection_revision_is_not_retired(api):
     """
     path = f"/v1/computers/{uuid4()}/connection"
     payload = connection_payload(f"agt_{uuid4().hex}", revision=1)
-    attempt = {"protocol_version": 3, "expected_revision": 1}
+    attempt = {"protocol_version": 1, "expected_revision": 1}
     results = [
         await api.request("DELETE", path, json=attempt),
         await api.request(
@@ -874,7 +957,7 @@ async def test_a_released_computer_uses_fresh_connection_defaults(
     session = await client.post(
         "/agent/v1/session",
         headers={**agent, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True},
+        json={"protocol_version": 1, "clean_start": True},
     )
     assert session.status_code == 200, session.text
     report = await client.post(
@@ -884,7 +967,7 @@ async def test_a_released_computer_uses_fresh_connection_defaults(
             "Idempotency-Key": str(uuid4()),
             "X-Agent-Session": session.json()["session_id"],
         },
-        json={**capacity_report, "network_enabled": True, "internet_only": False},
+        json={**capacity_report, "image_families": [], "network_enabled": True, "internet_only": False},
     )
     assert report.status_code == 200, report.text
     assert (await api.patch(computer, json={"enabled": False})).status_code == 200
@@ -969,7 +1052,7 @@ async def test_restart_retires_its_unused_connection_before_attaching(client, ap
     active = await client.post(
         "/agent/v1/session",
         headers={**agent, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True},
+        json={"protocol_version": 1, "clean_start": True},
     )
     assert active.status_code == 200, active.text
     current = (await api.get(path)).json()["revision"]
@@ -1151,7 +1234,7 @@ async def test_a_powercell_session_waits_for_its_own_capacity(
         response = await client.post(
             "/agent/v1/session",
             headers={**agent, "Idempotency-Key": str(uuid4())},
-            json={"clean_start": True, "previous_session_id": previous},
+            json={"protocol_version": 1, "clean_start": True, "previous_session_id": previous},
         )
         assert response.status_code == 200, response.text
         return {**agent, "X-Agent-Session": response.json()["session_id"]}
@@ -1213,7 +1296,7 @@ async def test_delete_and_reconnect_computer_with_finished_work(
         response = await client.post(
             "/agent/v1/session",
             headers={**agent, "Idempotency-Key": str(uuid4())},
-            json={"clean_start": True, "previous_session_id": previous},
+            json={"protocol_version": 1, "clean_start": True, "previous_session_id": previous},
         )
         assert response.status_code == 200, response.text
         return response.json()["session_id"]
@@ -1337,14 +1420,14 @@ async def test_cancel_reports_a_connection_that_won_before_pool_removal(api, oth
         path,
         json={
             "expected_revision": 0,
-            "protocol_version": 3,
+            "protocol_version": 1,
             "credential_hash": original["credential_hash"],
         },
     )
     assert other_account.status_code == 200, other_account.text
     assert other_account.json() == {"unbound": True, "computer_id": computer_id}
     for hashed in (False, True):
-        cancel = {"expected_revision": 0, "protocol_version": 3}
+        cancel = {"expected_revision": 0, "protocol_version": 1}
         if hashed:
             cancel["credential_hash"] = original["credential_hash"]
         response = await api.request("DELETE", path, json=cancel)

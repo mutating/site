@@ -4,13 +4,13 @@ The Mac creates a local UUIDv4 and uses it as the computer ID on each API.
 The computer ID identifies the scheduler entry. The agent bearer authorizes
 the agent, and `X-Agent-Session` identifies the session used by an operation.
 
-The API advertises `powercell.connection.v3` in `GET /v1/agent-capabilities`.
+The API advertises `powercell.connection.v1` in `GET /v1/agent-capabilities`.
 The app checks it before sending login credentials.
 
 ## Connection
 
 Sign in with `POST /v1/auth/login`. Send an account-authorized
-`PUT /v1/computers/{computer_id}/connection` with `protocol_version: 3`,
+`PUT /v1/computers/{computer_id}/connection` with `protocol_version: 1`,
 `expected_revision`, the inventory and the lowercase SHA-256 `credential_hash`.
 The Mac saves its random `agt_` bearer and the request before sending the PUT.
 Revision zero is the first connection. Use a read of `GET .../connection` to
@@ -34,7 +34,7 @@ organization has changed, choose an available pool.
 ## Cancellation and recovery
 
 Cancel an uncertain PUT using an account-authorized
-`DELETE /v1/computers/{computer_id}/connection` with `protocol_version: 3`,
+`DELETE /v1/computers/{computer_id}/connection` with `protocol_version: 1`,
 the original `expected_revision` and `credential_hash`. If the UUID is still
 free at that revision, cancellation advances it. Any PUT still using the old
 revision is then stale, and a previously unknown UUID stays out of Connected
@@ -53,7 +53,7 @@ PUT and DELETE reject a revision ahead of the server with
 available for retry while the server is behind.
 
 To recover an existing connection, the owner confirms local cleanup and POSTs
-`/v1/computers/{computer_id}/unbind` with `protocol_version: 3`,
+`/v1/computers/{computer_id}/unbind` with `protocol_version: 1`,
 `cleanup_confirmed: true`, the connection's `expected_revision` and an
 `Idempotency-Key`. The API checks the current owner and target revision before
 revoking the key or settling work. Unbind and deletion advance the revision.
@@ -77,25 +77,14 @@ credential for the same computer starts its own task history.
 
 Deleting a computer removes it from the inventory and keeps its UUID, revision
 and execution history. Diagnostic records retain their original pool. The upload
-quota applies to each computer and pool. The original pool can still download
-unexpired reports from computers retired by the migration.
+quota applies to each computer and pool.
 Moving a connected Mac between pools keeps its Benchset history. A new
 connection for the same UUID starts with a fresh history and archives previous
 measurements.
 
 ## Deployment
 
-Apply `throng-api migrate` through revision `0032` with the API stopped and a
-pre-migration database backup. Migration `0030` retires the old registrations,
-while `0031` retains their history and releases references to former registrants.
-Reconnect those Macs with the updated app and select their previous pool. CI
-selections follow their Macs where the migration could resolve a UUIDv4.
-Reselect the others in CI.
-
-Migration `0032` retires v2 connections and keeps their UUIDs and history.
-Reconnect from the updated client and select the previous pool. Installations
-with a UUIDv4 reuse the existing UUIDv4. For a v2 ID of another version,
-use a new UUIDv4 and reselect the computer in CI.
-Deploy the API and client together for `powercell.connection.v3`. Restore a
-pre-migration backup if an operational rollback requires the earlier connections
-or attempt receipts.
+Apply `throng-api migrate` through revision `0033` with the API stopped and
+a database backup. Check that the API advertises `powercell.connection.v1`.
+Connect a Mac, run a task from its chosen pool, then unbind and reconnect it
+using the same installation UUID.

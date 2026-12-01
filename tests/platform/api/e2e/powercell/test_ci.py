@@ -262,7 +262,7 @@ async def powercell(client, bound_device, clock):
         response = await agent.post(
             "/agent/v1/session",
             headers={"Idempotency-Key": str(uuid4())},
-            json={"clean_start": True},
+            json={"protocol_version": 1, "clean_start": True},
         )
         assert response.status_code == 200, response.text
         agent.headers["X-Agent-Session"] = response.json()["session_id"]

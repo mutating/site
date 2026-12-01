@@ -277,12 +277,10 @@ async def test_connection_downgrade_preserves_archived_benchmark_history(
     http_server.server.should_exit = True
     await asyncio.wait_for(http_server.task, timeout=10)
     await migration_database.close()
-    await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0030")
-
     with pytest.raises(CommandError, match="archived Benchset history"):
         await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0029")
     async with migration_database.read() as session:
-        assert await session.scalar(text("SELECT version_num FROM alembic_version")) == "0030"
+        assert await session.scalar(text("SELECT version_num FROM alembic_version")) == "0033"
         row = await session.get(BenchmarkResult, result_id)
         assert row.archived_revision == 3 and row.number == 10
 
@@ -331,7 +329,13 @@ async def test_pi_schema_change_can_be_retried_after_interruption(
 
 @pytest.mark.parametrize("write", ["score", "invalidation"])
 async def test_downgrade_locks_writers_before_checking_pi_metadata(
-    api, computer, http_server, migration_database, alembic_config, write, pause_migration
+    api,
+    computer,
+    http_server,
+    migration_database,
+    alembic_config,
+    write,
+    pause_migration,
 ):
     """An overlapping writer cannot save a score or invalidation after the downgrade's data check."""
     response = await api.post(

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from throng_api.schemas import ComputerCreate, Input
+from throng_api.schemas import ComputerCreate, Input, ProtocolVersion
 from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, POWERCELL_GUESTS
 
 Budget = Annotated[int, Field(ge=0, le=2**60, strict=True)]
@@ -35,7 +35,7 @@ GuestRuntime = Literal[*POWERCELL_GUESTS]
 
 
 class ConnectionAttempt(Input):
-    protocol_version: Literal[3]
+    protocol_version: ProtocolVersion
     expected_revision: int = Field(ge=0, le=2**63 - 2, strict=True)
     credential_hash: CredentialHash | None = None
 
@@ -63,7 +63,9 @@ class ConnectionRevision(Input):
 
 class Capacity(Input):
     image_families: list[Literal["ghcr.io/actions/actions-runner"]] = Field(
-        default_factory=list, max_length=1
+        default_factory=list,
+        max_length=1,
+        description="Required for Power Cell. Send an empty list when no image families are available.",
     )
     revision: int = Field(ge=0, le=2**63 - 1, strict=True)
     accepting_work: bool
@@ -91,7 +93,7 @@ class Cleanup(Input):
 
 class OwnerCleanup(Cleanup):
     expected_revision: int | None = Field(default=None, ge=1, strict=True)
-    protocol_version: Literal[3] | None = None
+    protocol_version: ProtocolVersion | None = None
 
 
 class Disconnect(Cleanup):

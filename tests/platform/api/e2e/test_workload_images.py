@@ -1,4 +1,4 @@
-"""Image-aware routing stays compatible with old Power Cell capacity reports."""
+"""Routing respects the reported workload image inventory."""
 
 from dataclasses import replace
 from types import SimpleNamespace
@@ -48,8 +48,8 @@ def test_powercell_image_references_are_explicit_and_allowlisted(image, accepted
 
 
 @pytest.mark.parametrize("report", [None, {}, {"image_families": []}])
-def test_old_agents_only_accept_the_bundled_image(report):
-    """Restrict legacy agents without image capabilities to their bundled image."""
+def test_workstations_without_runner_images_accept_the_bundled_image(report):
+    """Publish only the bundled image until the workstation supplies a runner family."""
     computer = SimpleNamespace(
         runtime="powercell-ubuntu-arm64-v1", network_enabled=True, capacity_report=report
     )
@@ -57,8 +57,8 @@ def test_old_agents_only_accept_the_bundled_image(report):
     assert not supports_image(computer, RUNNER_IMAGE_FAMILY + ":latest")
 
 
-async def test_image_capabilities_preserve_old_capacity_replay(api, agent_api, computer):
-    """Preserve capacity-report replay semantics when image capabilities are present."""
+async def test_generic_capacity_replay_accepts_an_empty_image_list(api, agent_api, computer):
+    """Generic workers normalize an empty optional inventory to the same report."""
     report = {
         "revision": 0,
         "accepting_work": True,

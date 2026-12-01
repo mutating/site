@@ -1,6 +1,6 @@
 """A forward upgrade retires old Power Cell connections without losing history."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
-from tests.platform.api.e2e.powercell.conftest import connect_device
+from throng_api import models
 from throng_api.controller import run_once
 from throng_api.models import (
     Computer,
@@ -36,160 +36,21 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
-async def test_connection_upgrade_preserves_deleted_uuid_revision(alembic_config, app, api):
-    """A UUID deleted by 0030 keeps its revision when the new state table replaces tombstones."""
-    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0030")
-    computer = str(uuid4())
-    legacy = table(
-        "deleted_computer_connections",
-        column("computer_id", Uuid(as_uuid=False)),
-        column("revision"),
-    )
-    async with app.state.db.write() as session:
-        await session.execute(legacy.insert().values(computer_id=computer, revision=7))
-    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
-    reply = await api.get(f"/v1/computers/{computer}/connection")
-    assert reply.status_code == 200, reply.text
-    assert reply.json()["revision"] == 7
-    async with app.state.db.engine.connect() as connection:
-        tables = await connection.run_sync(lambda sync: inspect(sync).get_table_names())
-    assert "deleted_computer_connections" not in tables
-    assert "cancelled_connection_attempts" not in tables
-
-
-@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
-@pytest.mark.parametrize(
-    ("legacy_state", "retired_revision"),
-    [("bound", 2), ("pool_removed", 2), ("rotated", 3), ("detached", 2)],
-)
-async def test_upgrade_retires_v2_keys_and_keeps_v3_bindings(
-    alembic_config, app, api, agent_api, client, clock, other_api, legacy_state, retired_revision
-):
-    """Retire every v2 registration, retain its history and reuse its UUID.
-
-    The 0031 rows model an original credential, an unpooled account binding,
-    a v2 credential rotated with neither request marker, and a prior unbind.
-    A generic agent and an unrelated v3 binding keep their live sessions.
-    An unexpired diagnostic remains with the original pool during retirement.
-    """
-    legacy, current = [await connect_device(api, uuid4()) for _ in range(2)]
-    legacy_id = legacy.binding["computer_id"]
-    old_key = {"Authorization": f"Bearer {legacy.binding['credential']}"}
-    new_key = {"Authorization": f"Bearer {current.binding['credential']}"}
-    sessions = []
-    for key in (old_key, new_key):
-        started = await client.post(
-            "/agent/v1/session",
-            headers={**key, "Idempotency-Key": str(uuid4())},
-            json={"clean_start": True},
-        )
-        assert started.status_code == 200, started.text
-        sessions.append(started.json()["session_id"])
-    generic_session = (await agent_api.get("/agent/v1/session")).json()["session_id"]
-    diagnostic_id = str(uuid4())
-    record = {"id": diagnostic_id, "created": clock.now.isoformat(), "message": "v2 report"}
-    uploaded = await client.put(
-        f"/agent/v1/diagnostics/{diagnostic_id}", headers=old_key, json=record
-    )
-    assert uploaded.status_code == 200, uploaded.text
-    diagnostic = f"/v1/computers/{legacy_id}/diagnostics/{diagnostic_id}"
-    if legacy_state == "pool_removed":
-        owners = (await api.get("/v1/computer-ownerships")).json()
-        owner = next(row for row in owners if row["computer_id"] == legacy_id)
-        removed = await api.delete(f"/v1/computer-ownerships/{owner['id']}")
-        assert removed.status_code == 204, removed.text
-        assert (await api.get(legacy.path)).json()["connected"]
-    elif legacy_state == "detached":
-        removed = await client.post(
-            "/agent/v1/unbind",
-            headers={**old_key, "Idempotency-Key": str(uuid4())},
-            json={"cleanup_confirmed": True},
-        )
-        assert removed.status_code == 200, removed.text
-    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0031")
-    computers = table(
-        "computers",
-        column("id", Uuid(as_uuid=False)),
-        column("connection_revision"),
-        column("pool_revoked_credential_hash"),
-    )
-    credentials = table(
-        "agent_credentials",
-        column("computer_id", Uuid(as_uuid=False)),
-        column("token_hash"),
-        column("connection_request_revision"),
-    )
-    async with app.state.db.write() as session:
-        legacy_values = {"pool_revoked_credential_hash": None}
-        if legacy_state == "pool_removed":
-            legacy_values["pool_revoked_credential_hash"] = sha256(
-                legacy.binding["credential"].encode()
-            ).hexdigest()
-        elif legacy_state == "rotated":
-            rotated_key = f"agt_{uuid4().hex}"
-            old_key = {"Authorization": f"Bearer {rotated_key}"}
-            legacy_values["connection_revision"] = 2
-            await session.execute(
-                credentials.update()
-                .where(credentials.c.computer_id == legacy_id)
-                .values(token_hash=sha256(rotated_key.encode()).hexdigest())
-            )
-        elif legacy_state == "bound":
-            await session.execute(
-                credentials.update()
-                .where(credentials.c.computer_id == legacy_id)
-                .values(connection_request_revision=0)
-            )
-        await session.execute(
-            computers.update().where(computers.c.id == legacy_id).values(**legacy_values)
-        )
+async def test_connection_migration_is_independent_of_current_models(alembic_config, monkeypatch):
+    """An intermediate upgrade must describe its own schema, even if the current model changes."""
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
+    monkeypatch.setattr(models, "Computer", None)
+    monkeypatch.setattr(models, "CIRoute", None)
     await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
 
-    assert (await client.get("/agent/v1/session", headers=old_key)).status_code == 401
-    still_connected = await client.get("/agent/v1/session", headers=new_key)
-    assert still_connected.status_code == 200, still_connected.text
-    assert still_connected.json()["session_id"] == sessions[1]
-    assert (await agent_api.get("/agent/v1/session")).json()["session_id"] == generic_session
-    async with app.state.db.read() as session:
-        computer = await session.get(Computer, legacy_id)
-        assert computer.session_id is None
-        assert not computer.online
-        assert computer.deleted_at is not None
-        assert computer.registered_by_user_id is None
-        assert not computer.resources
-        assert await session.scalar(
-            select(ComputerResourceChange.id)
-            .where(
-                ComputerResourceChange.computer_id == legacy_id,
-                ComputerResourceChange.reason == "computer_deleted",
-            )
-            .limit(1)
-        )
-    state = await api.get(legacy.path)
-    assert state.json() == {"revision": retired_revision, "connected": False}
-    archived = await api.get(diagnostic)
-    assert archived.status_code == 200, archived.text
-    assert archived.json() == record
-    assert (await other_api.get(diagnostic)).status_code == 404
-    if legacy_state == "rotated":
-        await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0031")
-        await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
-        assert (await api.get(diagnostic)).json() == record
-    rebound = await connect_device(api, legacy_id, revision=state.json()["revision"])
-    assert rebound.binding["computer_id"] == legacy_id
-    assert (await api.delete(f"/v1/computers/{legacy_id}")).status_code == 204
-    assert (await api.get(diagnostic)).status_code == 404
 
-
-@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
 @pytest.mark.parametrize(
     ("revision", "target", "statement_prefix"),
     [
         ("0027", "head", "DROP TABLE device_certificates"),
         ("0028", "head", "CREATE TABLE _alembic_tmp_agent_enrollments"),
         ("0029", "head", "CREATE TABLE _alembic_tmp_computers"),
-        ("0030", "head", "CREATE INDEX ix_cancelled_connection_attempts_expires_at"),
-        ("0031", "head", "CREATE TABLE computer_connections"),
+        ("0029", "head", "CREATE TABLE computer_connections"),
         ("0028", "0027", "CREATE TABLE _alembic_tmp_agent_enrollments"),
         (
             "0029",
@@ -205,7 +66,7 @@ async def test_connection_migration_can_retry_after_interrupted_ddl(
 
     Interrupt real DDL after SQLite executes it, including the encrypted key
     table rebuilds and nullable columns in the 0028 and 0029 downgrades,
-    the new columns and index in 0031, and the revision table in 0032.
+    and the computer connection schema.
     Reopen the same database and retry with the original schema and revision.
     """
     if app.state.db.engine.dialect.name != "sqlite":
@@ -224,7 +85,7 @@ async def test_connection_migration_can_retry_after_interrupted_ddl(
                 for name in (
                     "agent_enrollments",
                     "computers",
-                    "cancelled_connection_attempts",
+                    "computer_connections",
                     "coordination",
                 )
                 if name in tables
@@ -263,28 +124,46 @@ async def test_connection_retirement_requires_a_backup_for_downgrade(
     deleted = await api.delete(f"/v1/computers/{identifier}")
     assert deleted.status_code == 204, deleted.text
 
-    with pytest.raises(CommandError, match="pre-0031 backup"):
-        await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0030")
+    with pytest.raises(CommandError, match="pre-0033 backup"):
+        await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
 
     async with app.state.db.read() as session:
         revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
-        assert revision in ("0031", "0032")
+        assert revision == "0033"
         retired = await session.scalar(select(Computer.deleted_at).where(Computer.id == identifier))
         assert retired is not None
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+async def test_connected_installation_requires_a_backup_for_downgrade(alembic_config, api):
+    """A downgrade must preserve the first UUID registration and its routing state."""
+    identifier = str(uuid4())
+    path = f"/v1/computers/{identifier}/connection"
+    response = await api.put(path, json={
+        "name": "Current Mac", "cpu_millis": 1000, "memory_bytes": 4096, "disk_bytes": 8192,
+        "isolation_modes": ["vm"], "assign_pool": True, "protocol_version": 1, "expected_revision": 0,
+        "credential_hash": sha256(b"first UUID connection").hexdigest(),
+    })
+    assert response.status_code == 200, response.text
+
+    with pytest.raises(CommandError, match="pre-0033 backup"):
+        await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
+
+    connection = await api.get(path)
+    assert connection.status_code == 200, connection.text
+    assert connection.json() == {"revision": 1, "connected": True}
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
 async def test_connection_downgrade_locks_writers_before_checking_retirement(
-    alembic_config, migration_database, pause_migration, clock
+    alembic_config, migration_database, pause_migration, clock, computer
 ):
-    """A writer must not add a dated cancellation after the downgrade's data check."""
-    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0031")
-    cancelled = table(
-        "cancelled_connection_attempts",
-        column("computer_id", Uuid(as_uuid=False)),
-        column("revision"),
-        column("credential_hash"),
-        column("expires_at", DateTime(timezone=True)),
+    """A writer cannot retire inventory while the downgrade checks whether it fits."""
+    computers = table(
+        "computers",
+        column("id", Uuid(as_uuid=False)),
+        column("deleted_at", DateTime(timezone=True)),
+        column("registered_by_user_id", Uuid(as_uuid=False)),
     )
     async with migration_database.engine.connect() as connection:
         if connection.dialect.name == "sqlite":
@@ -294,19 +173,16 @@ async def test_connection_downgrade_locks_writers_before_checking_retirement(
         async with pause_migration(
             command.downgrade,
             alembic_config,
-            "0030",
+            "0029",
             "after_cursor_execute",
-            "cancelled_connection_attempts.expires_at IS NOT NULL",
+            "computers.registered_by_user_id IS NULL",
         ):
             try:
                 with pytest.raises(DBAPIError, match="database is locked|lock timeout"):
                     await connection.execute(
-                        cancelled.insert().values(
-                            computer_id=str(uuid4()),
-                            revision=0,
-                            credential_hash="a" * 64,
-                            expires_at=clock.now,
-                        )
+                        computers.update()
+                        .where(computers.c.id == computer["id"])
+                        .values(deleted_at=clock.now, registered_by_user_id=None)
                     )
             finally:
                 await connection.rollback()
@@ -333,9 +209,8 @@ async def test_old_connection_is_retired_with_history(
     before the API can serve new UUID-keyed connections. Retire the column
     that tracked the abandoned transfer along with its device key. The
     retained computer must not hold the registrant or a resource type active.
-    Resource snapshots remain in the audit ledger. Diagnostic links continue
-    to be available to the original pool even if a client tries to reuse the
-    historical server-assigned identifier for a new connection.
+    Resource snapshots remain in the audit ledger. The retired registration
+    no longer serves diagnostics or accepts connection requests.
     """
     identifier = computer["id"]
     created = await api.post(
@@ -365,15 +240,12 @@ async def test_old_connection_is_retired_with_history(
 
     assert (await agent_api.get("/agent/v1/session")).status_code == 401
     assert (await api.get(f"/v1/computers/{identifier}")).status_code == 404
-    original = await api.get(diagnostic)
-    assert original.status_code == 200, original.text
-    assert original.json() == record
+    assert (await api.get(diagnostic)).status_code == 404
     assert (await other_api.get(diagnostic)).status_code == 404
     connection = f"/v1/computers/{identifier}/connection"
     cancellation = await api.request(
-        "DELETE", connection, json={"protocol_version": 3, "expected_revision": 1}
+        "DELETE", connection, json={"protocol_version": 1, "expected_revision": 1}
     )
-    assert (await api.get(diagnostic)).json() == record
     assert cancellation.status_code == 409, cancellation.text
     deleted = await api.delete(f"/v1/users/{user['id']}")
     assert deleted.status_code == 204, (
@@ -405,6 +277,106 @@ async def test_old_connection_is_retired_with_history(
             select(ComputerOwnership).where(ComputerOwnership.computer_id == identifier)
         )
         assert owner is None
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+async def test_retirement_removes_only_unbind_receipts_for_old_powercell_registrations(
+    alembic_config, app, api, computer, clock
+):
+    """Retire both kinds of cached unbind acknowledgement for historical Power Cell IDs.
+
+    The receipts can outlive the original device credentials. Preserve generic
+    worker receipts and stored results for other operations.
+    """
+    response = await api.post(
+        "/v1/computers",
+        json={
+            "name": "generic worker",
+            "os": "linux",
+            "architecture": "amd64",
+            "runtime": "oci",
+            "cpu_millis": 2000,
+            "memory_bytes": 2048,
+            "disk_bytes": 8192,
+        },
+    )
+    assert response.status_code == 201, response.text
+    generic = response.json()["id"]
+    retired = computer["id"]
+    receipt_namespace = "a" * 64
+    async with app.state.db.write() as session:
+        (await session.get(Computer, retired)).runtime = "powercell-ubuntu-arm64-v1"
+        for label, computer_id in (("retired", retired), ("generic", generic)):
+            for operation in ("unbind", f"owner_unbind:{computer_id}", "capacity"):
+                session.add(
+                    models.AgentMutation(
+                        credential_hash=receipt_namespace,
+                        operation=operation,
+                        key=f"{label}-{operation}",
+                        request_hash="b" * 64,
+                        response={"unbound": operation != "capacity", "computer_id": computer_id},
+                        expires_at=clock.now + timedelta(hours=1),
+                    )
+                )
+
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+    async with app.state.db.read() as session:
+        receipts = await session.scalars(
+            select(models.AgentMutation.key).where(
+                models.AgentMutation.credential_hash == receipt_namespace
+            )
+        )
+        assert set(receipts) == {
+            "retired-capacity",
+            "generic-unbind",
+            f"generic-owner_unbind:{generic}",
+            "generic-capacity",
+        }
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+async def test_connection_retirement_settles_assigned_work(
+    alembic_config, app, api, computer, agent_api, provisioning_isolate
+):
+    """Retirement preserves task identity, finishes its command and releases reserved capacity."""
+    identifier = computer["id"]
+    await run_once(app)
+    claimed = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 0, "limit": 1})
+    (create,) = claimed.json()["tasks"]
+    isolate_id = provisioning_isolate["id"]
+    assert create["isolate_id"] == isolate_id
+    assert (
+        await agent_api.post(f"/agent/v1/tasks/{create['id']}/complete", json={})
+    ).status_code == 200
+    queued = await api.post(
+        f"/v1/isolates/{isolate_id}/commands",
+        headers={"Idempotency-Key": "migration-command"},
+        json={"command": "true"},
+    )
+    assert queued.status_code == 202, queued.text
+    command_id = queued.json()["id"]
+    await run_once(app)
+    claimed = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 0, "limit": 1})
+    (running,) = claimed.json()["tasks"]
+    assert running["command_id"] == command_id
+    assert (await agent_api.post(f"/agent/v1/tasks/{running['id']}/started")).status_code == 200
+
+    async with app.state.db.write() as session:
+        (await session.get(Computer, identifier)).runtime = "powercell-ubuntu-arm64-v1"
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+    result = await api.get(f"/v1/commands/{command_id}/result")
+    assert result.json()["status"] == "isolate_failed"
+    assert result.json()["result"]["error"] == "logout"
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, identifier)
+        assert row.reserved_disk == 0
+        isolate = await session.get(models.Isolate, isolate_id)
+        assert not isolate.reserved
+        assert isolate.destroyed_at is not None
+        task = await session.get(models.AgentTask, running["id"])
+        assert task.status == "obsolete"
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)

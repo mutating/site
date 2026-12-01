@@ -71,7 +71,7 @@ async def test_pool_owner_can_recover_a_mac_registered_by_a_member(
         json={
             "cleanup_confirmed": True,
             "expected_revision": revision,
-            "protocol_version": 3,
+            "protocol_version": 1,
         },
     )
     assert confirmed.status_code == 200, confirmed.text
@@ -85,9 +85,9 @@ async def test_pool_owner_can_recover_a_mac_registered_by_a_member(
 async def test_versioned_recovery_cannot_unbind_an_unversioned_computer(
     api, computer, expected_revision
 ):
-    """An ordinary computer keeps its owner even if a v3 request omits the revision."""
+    """An ordinary computer keeps its owner even if a recovery request omits the revision."""
     path = f"/v1/computers/{computer['id']}"
-    payload = {"cleanup_confirmed": True, "protocol_version": 3}
+    payload = {"cleanup_confirmed": True, "protocol_version": 1}
     if expected_revision is not None:
         payload["expected_revision"] = expected_revision
     refused = await api.post(
@@ -131,7 +131,7 @@ async def test_owner_can_finish_unbinding_after_the_pool_is_removed(
     recovery = f"/v1/computers/{computer_id}/unbind"
     data = {
         "cleanup_confirmed": True,
-        "protocol_version": 3,
+        "protocol_version": 1,
         "expected_revision": 1,
     }
     unrelated = await other_api.post(recovery, headers={"Idempotency-Key": str(uuid4())}, json=data)
@@ -170,7 +170,7 @@ async def test_account_recovery_revokes_credential_and_reuses_device(
             json={
                 "cleanup_confirmed": True,
                 "expected_revision": revision,
-                "protocol_version": 3,
+                "protocol_version": 1,
             },
         )
         assert response.status_code == 200, response.text
@@ -205,7 +205,7 @@ async def test_account_recovery_accepts_the_revision_after_an_inventory_edit(
     assert changed.status_code == 200, changed.text
     data = {
         "cleanup_confirmed": True,
-        "protocol_version": 3,
+        "protocol_version": 1,
         "expected_revision": revision,
     }
     assert (await api.get(bound_device.path)).json()["revision"] == revision
@@ -227,7 +227,7 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
     old_revision = (await api.get(bound_device.path)).json()["revision"]
     stale = {
         "cleanup_confirmed": True,
-        "protocol_version": 3,
+        "protocol_version": 1,
         "expected_revision": old_revision,
     }
     unbound = await client.post(
@@ -243,7 +243,7 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
     active = await client.post(
         "/agent/v1/session",
         headers={**new_agent, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True},
+        json={"protocol_version": 1, "clean_start": True},
     )
     assert active.status_code == 200, active.text
 
@@ -270,7 +270,7 @@ async def test_delayed_owner_unbind_leaves_the_new_connection_active(
 
     current = {
         "cleanup_confirmed": True,
-        "protocol_version": 3,
+        "protocol_version": 1,
         "expected_revision": (await owner_api.get(bound_device.path)).json()["revision"],
     }
     headers = {"Idempotency-Key": str(uuid4())}
@@ -308,7 +308,7 @@ async def test_delayed_cleanup_preserves_a_reconnection_without_a_pool(api, clie
             headers={"Idempotency-Key": str(uuid4())},
             json={
                 "cleanup_confirmed": True,
-                "protocol_version": 3,
+                "protocol_version": 1,
                 "expected_revision": target,
             },
         )
@@ -327,7 +327,7 @@ async def test_account_cleanup_acknowledges_a_deleted_computer(api, bound_device
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "cleanup_confirmed": True,
-            "protocol_version": 3,
+            "protocol_version": 1,
             "expected_revision": revision - 1,
         },
     )
@@ -353,7 +353,7 @@ async def test_account_cleanup_acknowledges_a_key_already_unbound_elsewhere(
     headers = {"Idempotency-Key": str(uuid4())}
     data = {
         "cleanup_confirmed": True,
-        "protocol_version": 3,
+        "protocol_version": 1,
         "expected_revision": revision - 1,
     }
     response = await api.post(path, headers=headers, json=data)

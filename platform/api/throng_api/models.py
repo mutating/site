@@ -484,9 +484,6 @@ class ConnectionState(Base):
     computer_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
     revision: Mapped[int] = mapped_column(BigInteger)
     cancellable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    retain_retired_diagnostics: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=false()
-    )
 
 
 class ComputerResourceChange(Identity, Base):

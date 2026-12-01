@@ -5171,7 +5171,7 @@ test("an unassigned Mac can join the personal pool from Connected Computers", as
     const registered = await request.put(connection, {
       headers: headers(account),
       data: {
-        name, protocol_version: 3, expected_revision: revision,
+        name, protocol_version: 1, expected_revision: revision,
         credential_hash: createHash("sha256").update(key).digest("hex"),
         assign_pool: false, isolation_modes: ["vm"], cpu_millis: 2000, memory_bytes: 2048, disk_bytes: 8192,
       },

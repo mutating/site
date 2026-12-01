@@ -24,13 +24,14 @@ for registration and credential provisioning. Its session flow starts at step 3.
    handshake key and call `POST /agent/v1/session` with the credential,
    `Idempotency-Key: <persisted key>` and
    `{"protocol_version":1,"clean_start":true,"previous_session_id":"<observed session>"}`.
+   Power Cell sends `protocol_version` explicitly as the integer `1`.
    Use `null` when no previous session exists. `clean_start` asserts completed
-   cleanup; `previous_session_id` fences requests based on an obsolete generation.
+   cleanup. `previous_session_id` fences requests based on an obsolete generation.
    Retry an uncertain response with the SAME key and body. A current-session
    retry returns that session without cleanup or lease extension. A superseded
-   key, expired session or mismatched previous generation returns `409`. After
-   reconciling the current generation and completing full cleanup, use a new key. Never reuse
-   an old key for a new cleanup operation.
+   key, expired session or mismatched previous generation returns
+   `409 session_handshake_obsolete`. Read the current generation and complete
+   cleanup before starting that session with a new key.
 4. Persist the returned `session_id` and send it in `X-Agent-Session` for
    operations in the active session. [Receipt requests](network-recovery.md)
    use the session that received the task. A new session invalidates previous
@@ -39,7 +40,10 @@ for registration and credential provisioning. Its session flow starts at step 3.
    (for example every 15 seconds with the default 60-second lease). Claim requests
    do not renew it. Heartbeat runs independently of task execution and uploads.
 
-Session responses include `server_time` and `lease_expires_at`. Calculate a
+Session responses identify the authenticated `computer_id`. Check it against
+the saved binding before starting a session or renewing a lease. Heartbeat
+also repeats the active `session_id`. Responses include `server_time` and
+`lease_expires_at`. Calculate a
 conservative local deadline from their difference and the local monotonic time
 at request SEND, not receipt. Reserve a margin for delays. Handle machine sleep:
 after wakeup, validate the lease before allowing work to continue. If renewal
@@ -93,7 +97,9 @@ automatically launch an arbitrary command again.
 | `snapshot` | Export the current sandbox state, upload the snapshot, then confirm completion. The server queues no competing commands during the snapshot. |
 
 For Power Cell, publish limits and policy with `POST /agent/v1/capacity` in
-each new session. The scheduler waits for a current report with
+each new session. Power Cell requires `image_families` on every report.
+Send `[]` when no image families are available. A successful receipt contains
+the submitted `revision` and `accepted: true`. The scheduler waits for a current report with
 `accepting_work` set to true. It stores the effective network and isolation
 policy on each new isolate. The bundled `ubuntu:24.04` image is available in
 every eligible session. GitHub Actions images in the

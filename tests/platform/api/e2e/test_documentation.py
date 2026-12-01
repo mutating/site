@@ -3,8 +3,10 @@
 from pathlib import Path
 
 import pytest
+from anyio import Path as AsyncPath
 
 pytestmark = pytest.mark.anyio
+ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_deployment_runbook_retains_rollback_and_operations():
@@ -22,21 +24,12 @@ def test_deployment_runbook_retains_rollback_and_operations():
         "Данные и управление": "/var/lib/throng/throng.db",
         "Диагностика публичного доступа": "infra/playbooks/diagnose-server-access.yml",
         "GitHub App через Ansible": "infra/playbooks/setup-github-actions.yml",
-        "Обновление Power Cell": "Выберите прежний пул",
+        "Обновление Power Cell": "powercell.connection.v1",
     }
     for title, entry_point in sections.items():
         _, heading, section = runbook.partition(f"\n## {title}\n")
         assert heading, f"Missing deployment section: {title}"
         assert entry_point in section.split("\n## ", 1)[0], f"{title} must name {entry_point}"
-
-
-def test_deployment_runbook_explains_removal_of_retired_server_material():
-    """Identify the retired origin files and environment entries after the rollback window."""
-    path = Path(__file__).resolve().parents[4] / "docs/deployment.md"
-    rollout = path.read_text().split("## Обновление Power Cell", 1)[1].split("\n## ", 1)[0]
-    assert "После окна отката" in rollout
-    assert "`THRONG_POWERCELL_*`" in rollout
-    assert "`/etc/throng/powercell`" in rollout
 
 
 def test_powercell_guides_document_the_live_setup_and_session_policy():
@@ -67,18 +60,39 @@ def test_receipt_guide_limits_original_key_requirement_to_powercell():
 
 
 def test_powercell_guide_documents_replay_and_reconnection():
-    """Explain replay and how v2 clients with and without a UUIDv4 reconnect."""
+    """Document replay, the published capability and reusing the installation UUID."""
     path = Path(__file__).resolve().parents[4] / "platform/api/docs/powercell.md"
     guide = path.read_text()
     rollout = " ".join(guide.rsplit("\n## ", 1)[1].split())
-    assert "select their previous pool" in rollout
-    assert "retires v2 connections" in rollout
-    assert "reuse the existing UUIDv4" in rollout
-    assert "use a new UUIDv4 and reselect the computer in CI" in rollout
-    deployment = path.parents[3] / "docs/deployment.md"
-    instructions = " ".join(deployment.read_text().split())
-    assert "новый UUIDv4" in instructions and "заново выберите Mac в CI" in instructions
+    assert "powercell.connection.v1" in rollout
+    assert "using the same installation UUID" in rollout
     assert "A retry with the same account, key and original revision" in " ".join(guide.split())
+
+
+def test_powercell_rollout_explains_which_computers_and_ci_routes_need_attention():
+    """Administrators can restore all pool members and any unswitched CI selections after the migration."""
+    path = Path(__file__).resolve().parents[4] / "docs/deployment.md"
+    rollout = " ".join(
+        path.read_text().split("## Обновление Power Cell", 1)[1].split("## CI", 1)[0].split()
+    )
+    assert "переподключите каждый Mac" in rollout
+    assert "прежний пул" in rollout
+    assert "заново выберите компьютер в ограниченном CI-маршруте" in rollout
+
+
+async def test_capacity_documents_required_powercell_inventory_and_receipt(client):
+    """Publish the Power Cell inventory rule and revision receipt without changing the generic worker schema."""
+    path = AsyncPath(ROOT / "platform/api/docs/agent-protocol.md")
+    guide = " ".join((await path.read_text()).split())
+    assert "Power Cell requires `image_families` on every report" in guide
+    assert "Send `[]` when no image families are available" in guide
+    assert "the submitted `revision` and `accepted: true`" in guide
+
+    schema = (await client.get("/openapi.json")).json()
+    capacity = schema["components"]["schemas"]["Capacity"]
+    assert "image_families" not in capacity["required"]
+    inventory = capacity["properties"]["image_families"]["description"]
+    assert "Required for Power Cell" in inventory and "empty list" in inventory
 
 
 async def test_docs_and_redoc_are_public_and_link_to_the_live_schema(client):

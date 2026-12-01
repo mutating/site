@@ -1,4 +1,4 @@
-"""Power Cell image routing; legacy agents only implement the bundled Ubuntu root."""
+"""Route built-in Ubuntu and workload images to eligible Power Cell hosts."""
 
 import re
 from dataclasses import dataclass

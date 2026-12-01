@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import delete, func, select
 
 from throng_api import outputs as out
 from throng_api.agents import AGENT_SESSION_DOCS
@@ -118,8 +118,10 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request)
         payload = data.model_dump(mode="json")
-        # Keep replay fingerprints compatible with reports predating image support.
-        if not data.image_families:
+        if computer.runtime in POWERCELL_GUESTS:
+            if "image_families" not in data.model_fields_set:
+                raise HTTPException(422, "Power Cell capacity requires image_families")
+        elif not data.image_families:
             payload.pop("image_families")
         previous = await mutation_replay(session, request, "capacity", idempotency_key, payload)
         if previous:
@@ -239,7 +241,7 @@ async def recover_unbind(
                 raise ProtocolError(
                     "computer_connection_changed", "Computer connection has changed"
                 )
-        elif data.protocol_version != 3 or data.expected_revision is None:
+        elif data.protocol_version is None or data.expected_revision is None:
             raise ProtocolError(
                 "computer_connection_changed", "A versioned connection revision is required"
             )
@@ -389,22 +391,11 @@ async def read_diagnostic(computer_id: UUID, diagnostic_id: UUID, request: Reque
         result = await session.execute(
             select(AgentDiagnostic, Computer.runtime)
             .join(Computer, Computer.id == AgentDiagnostic.computer_id)
-            .outerjoin(ConnectionState, ConnectionState.computer_id == Computer.id)
             .where(
                 AgentDiagnostic.computer_id == str(computer_id),
                 AgentDiagnostic.id == str(diagnostic_id),
                 AgentDiagnostic.expires_at > request.app.state.clock(),
-                or_(
-                    Computer.deleted_at.is_(None),
-                    # A migration keeps the original pool's report available until reconnect.
-                    and_(
-                        Computer.runtime.in_(tuple(POWERCELL_GUESTS)),
-                        or_(
-                            ConnectionState.computer_id.is_(None),
-                            ConnectionState.retain_retired_diagnostics.is_(True),
-                        ),
-                    ),
-                ),
+                Computer.deleted_at.is_(None),
             )
         )
         match = result.one_or_none()

@@ -23,6 +23,7 @@ Role = Literal["creator", "admin", "user"]
 Positive = Annotated[int, Field(gt=0, le=2**60)]
 Password = Annotated[str, StringConstraints(strip_whitespace=False)]
 PaginationOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
+ProtocolVersion = Annotated[int, Field(strict=True, ge=1, le=1)]
 
 
 def storage_text(value: str) -> str:
@@ -263,7 +264,9 @@ class IDs(Input):
 
 
 class SessionStart(Input):
-    protocol_version: Literal[1] = 1
+    protocol_version: ProtocolVersion = Field(
+        default=1, description="Required explicitly for Power Cell agents."
+    )
     clean_start: Literal[True]
     previous_session_id: UUID | None = None
 

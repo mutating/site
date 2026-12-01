@@ -46,6 +46,7 @@ from throng_api.security import (
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
+from throng_api.workload_images import POWERCELL_GUESTS
 
 router = APIRouter(
     prefix="/agent/v1",
@@ -115,6 +116,8 @@ def session_info(computer, now):
 async def start_session(data: SessionStart, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request, require_session=False)
+        if computer.runtime in POWERCELL_GUESTS and "protocol_version" not in data.model_fields_set:
+            raise HTTPException(422, "Power Cell session requires protocol_version")
         now = request.app.state.clock()
         namespace = f"agent:{computer.id}"
         payload = data.model_dump(mode="json")
@@ -125,12 +128,16 @@ async def start_session(data: SessionStart, request: Request, idempotency_key: s
                 or not computer.online
                 or computer.lease_expires_at <= now
             ):
-                raise HTTPException(409, "Handshake belongs to an expired or superseded session")
+                raise ProtocolError(
+                    "session_handshake_obsolete",
+                    "Handshake belongs to an expired or superseded session",
+                )
             return session_info(computer, now)
         expected = str(data.previous_session_id) if data.previous_session_id else None
         if expected != computer.session_id:
-            raise HTTPException(
-                409, "Session changed; reconcile and clean up before starting again"
+            raise ProtocolError(
+                "session_handshake_obsolete",
+                "Session changed; reconcile and clean up before starting again",
             )
         await clean_start(session, computer, now, request.app.state.settings)
         remember(session, namespace, "start_session", idempotency_key, payload, computer.session_id)

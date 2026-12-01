@@ -18,6 +18,9 @@
     proxy_connect_timeout: 5s
     proxy_idle_timeout: 300s
     proxy_replace_existing_nginx: false
+    proxy_tcp_ports: [80, 443]
+    proxy_ufw_retired_rule: >-
+      ^\[\s*(\d+)\]\s+(?!(?:{{ proxy_tcp_ports | join('|') }})/tcp\s)\d+/tcp(?:\s+\(v6\))?\s+ALLOW IN\s+Anywhere(?:\s+\(v6\))?\s+# Nginx TCP proxy\s*$
     proxy_checks:
       - {url: 'https://mutating.tech/', status: 200, format: html}
       - {url: 'https://api.mutating.tech/v1/agent-capabilities', status: 200, format: json}
@@ -141,7 +144,7 @@
           register: proxy_ufw_binary
 
         - name: Inspect UFW without enabling or resetting it
-          ansible.builtin.command: /usr/sbin/ufw status
+          ansible.builtin.command: /usr/sbin/ufw status numbered
           environment:
             LC_ALL: C
           register: proxy_ufw_status
@@ -149,33 +152,28 @@
           check_mode: false
           when: proxy_ufw_binary.stat.exists
 
+        - name: Remove proxy rules without a listener
+          ansible.builtin.command:
+            argv: [/usr/sbin/ufw, --force, delete, "{{ item }}"]
+          environment:
+            LC_ALL: C
+          loop: >-
+            {{ (proxy_ufw_status.stdout | default(''))
+            | regex_findall(proxy_ufw_retired_rule, multiline=true) | reverse | list }}
+          register: proxy_ufw_removed
+          changed_when: "'Rule deleted' in proxy_ufw_removed.stdout"
+          when:
+            - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
+            - not ansible_check_mode
+
         - name: Allow the proxy ports if UFW is already active
           ansible.builtin.command:
             argv: [/usr/sbin/ufw, allow, "{{ item }}/tcp", comment, Nginx TCP proxy]
           environment:
             LC_ALL: C
-          loop: [80, 443]
+          loop: "{{ proxy_tcp_ports }}"
           register: proxy_ufw_rule
           changed_when: "'Rule added' in proxy_ufw_rule.stdout or 'Rules updated' in proxy_ufw_rule.stdout"
-          when:
-            - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
-            - not ansible_check_mode
-
-        - name: Remove the retired Power Cell relay firewall rule
-          ansible.builtin.shell:
-            executable: /bin/bash
-            cmd: |
-              set -euo pipefail
-              rules=$(
-                /usr/sbin/ufw status numbered |
-                  sed -nE 's|^\[[[:blank:]]*([0-9]+)\][[:blank:]]+8444/tcp([[:blank:]]+\(v6\))?[[:blank:]]+ALLOW IN[[:blank:]]+Anywhere([[:blank:]]+\(v6\))?[[:blank:]]+# Nginx TCP proxy[[:blank:]]*$|\1|p' |
-                  sort -rn
-              )
-              for number in $rules; do /usr/sbin/ufw --force delete "$number"; done
-          environment:
-            LC_ALL: C
-          register: retired_relay_rule
-          changed_when: "'Rule deleted' in retired_relay_rule.stdout"
           when:
             - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
             - not ansible_check_mode

@@ -16,7 +16,7 @@ async def test_capabilities_advertise_the_connection_contract(client, api):
     response = await client.get("/v1/agent-capabilities")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert "powercell.connection.v3" in body["extensions"]
+    assert "powercell.connection.v1" in body["extensions"]
     assert "attestation_required" not in body
     assert "powercell.enrollment.v1" not in body["extensions"]
     assert (await api.post("/v1/agent-enrollments", json={})).status_code == 404
@@ -246,7 +246,7 @@ async def test_disconnect_retry_and_session_fencing(
     response = await agent_api.post(
         "/agent/v1/session",
         headers={"Idempotency-Key": str(uuid4())},
-        json={"clean_start": True, "previous_session_id": agent["session"]["session_id"]},
+        json={"protocol_version": 1, "clean_start": True, "previous_session_id": agent["session"]["session_id"]},
     )
     assert response.status_code == 200
     new_session = response.json()["session_id"]

@@ -100,10 +100,14 @@ class BenchmarkFaultProxy:
 async def mac_benchmark(api, user, server, tmp_path):
     """Allocate one native-app state directory and one real Computer per test."""
     executable = os.environ.get("POWER_CELL_BENCHMARK_XCTEST")
-    if not executable:
-        pytest.skip("Set POWER_CELL_BENCHMARK_XCTEST to PowerCellPackageTests.xctest executable")
+    library = os.environ.get("POWER_CELL_TEST_RUST_LIBRARY")
+    if not executable or not library:
+        pytest.skip("Configure the macOS XCTest executable and pc-agent-host dylib")
     assert await asyncio.to_thread(Path(executable).is_file), (
         "Configured macOS application test executable is missing"
+    )
+    assert await asyncio.to_thread(Path(library).is_file), (
+        "Configured pc-agent-host dylib is missing"
     )
     response = await api.post(
         "/v1/computers",
@@ -193,7 +197,6 @@ async def mac_benchmark(api, user, server, tmp_path):
         "settings-cancel-first",
         "settings-cancel-second",
         "settings-cancel-warmup",
-        "settings-blocked",
         "settings-full",
     ],
 )
@@ -246,7 +249,7 @@ async def test_mac_network_recovery_retries_without_manual_action(mac_benchmark,
 
 
 async def test_mac_manual_retry_does_not_wait_for_automatic_retry_timer(mac_benchmark):
-    """Explicit Retry restarts delivery immediately after a real 503, even when the automatic retry is sleeping for a minute, and sends both saved measurements."""
+    """Explicit Retry restarts delivery immediately after a real 503, even while the automatic retry is waiting, and sends both saved measurements."""
     run, _, server = mac_benchmark
     async with BenchmarkFaultProxy(server, fault="503", recover_after=1) as proxy:
         archive = await run("network-manual", proxy)

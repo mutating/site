@@ -15,7 +15,7 @@ async def start_agent(client, binding):
     response = await client.post(
         "/agent/v1/session",
         headers={**headers, "Idempotency-Key": str(uuid4())},
-        json={"clean_start": True},
+        json={"protocol_version": 1, "clean_start": True},
     )
     assert response.status_code == 200, response.text
     session = response.json()
@@ -30,6 +30,7 @@ async def test_unassigned_computer_receives_no_work_until_pool_assignment(client
         "/agent/v1/capacity",
         headers={**agent_headers, "Idempotency-Key": str(uuid4())},
         json={
+            "image_families": [],
             "revision": 0,
             "accepting_work": True,
             "mode": "idle",

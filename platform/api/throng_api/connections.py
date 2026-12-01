@@ -44,7 +44,7 @@ async def capabilities():
     return {
         "protocol_version": 1,
         "extensions": [
-            "powercell.connection.v3",
+            "powercell.connection.v1",
             "powercell.capacity.v1",
             "powercell.eviction.v1",
             "powercell.diagnostics.v1",
@@ -63,7 +63,7 @@ async def connection_state(session, computer_id):
     computer = await session.get(Computer, computer_id)
     state = await session.get(ConnectionState, computer_id)
     if state is None:
-        # A retired Power Cell entry without a revision has a historical server ID.
+        # An existing Power Cell registration must have its own connection state.
         if computer is not None and (
             computer.deleted_at is None or computer.runtime in POWERCELL_GUESTS
         ):
@@ -239,7 +239,6 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         computer.deleted_at = None
         state.revision += 1
         state.cancellable = True
-        state.retain_retired_diagnostics = False
         session.add(state)
         computer.reset_capacity_report()
         computer.accepting_work = False
