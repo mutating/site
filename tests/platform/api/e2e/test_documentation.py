@@ -106,9 +106,7 @@ def test_benchmark_history_guide_limits_results_to_the_current_binding():
 
 
 def test_powercell_origin_guide_distinguishes_routing_and_credential_cleanup():
-    """The rollout updates installed release tooling and routing, then describes
-    enrollment settings left by the earlier published release.
-    """
+    """The rollout updates release tooling and routing before the cleanup command."""
     rollout = powercell_rollout()
     assert "[настройку платформы](#первичная-настройка-сервера)" in rollout
     assert "`/etc/nginx/sites-available/throng`" in rollout
@@ -116,8 +114,9 @@ def test_powercell_origin_guide_distinguishes_routing_and_credential_cleanup():
     assert (
         "[update-deployment-tools.yml](../infra/playbooks/update-deployment-tools.yml)" in rollout
     )
-    assert "`THRONG_ENROLLMENT_SECRET`" in rollout
-    assert "`.enrollment-secret`" in rollout
+    assert "--tags origin-credentials" in rollout
+    assert "THRONG_ENROLLMENT_SECRET" not in rollout
+    assert ".enrollment-secret" not in rollout
 
 
 async def test_capacity_documents_required_powercell_inventory_and_receipt(client):

@@ -148,11 +148,14 @@
       changed_when: origin_firewall_cleanup.stdout | trim | length > 0
       tags: [origin-artifacts]
 
-    - name: Remove retired origin environment entries
-      ansible.builtin.lineinfile:
-        path: /etc/throng/throng.env
-        regexp: '^THRONG_POWERCELL_'
-        state: absent
+    - name: Remove retired origin environment entries and enrollment fallbacks
+      ansible.builtin.script:
+        cmd: >-
+          {{ (project_source + '/deploy/cleanup_origin_credentials.py') | quote }}
+          /etc/throng/throng.env /var/lib/throng /opt/mutating/releases throng.service
+        executable: /usr/bin/python3
+      register: origin_credentials_cleanup
+      changed_when: origin_credentials_cleanup.stdout | trim == 'removed'
       no_log: true
       tags: [never, origin-credentials]
 
