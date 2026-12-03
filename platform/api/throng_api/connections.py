@@ -117,7 +117,7 @@ async def cancel_connection(computer_id: UUID4, data: ConnectionAttempt, request
         unpooled = credential is None and await has_unpooled_account_binding(session, identifier)
         if credential is None and not unpooled:
             if state.revision == expected:
-                state.revision += 1
+                state.advance()
                 session.add(state)
             return reply
         hashless = data.credential_hash is None
@@ -149,8 +149,7 @@ async def cancel_connection(computer_id: UUID4, data: ConnectionAttempt, request
         ):
             return {"unbound": False, "computer_id": identifier, "revision": state.revision}
         await retire_idle_computer(session, computer, request.app.state.clock(), user_id)
-        state.revision += 1
-        state.cancellable = False
+        state.advance()
         return reply
 
 
@@ -237,8 +236,7 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         if owner is None:
             computer.unassigned_pool_revision = pool_revision
         computer.deleted_at = None
-        state.revision += 1
-        state.cancellable = True
+        state.advance(cancellable=True)
         session.add(state)
         computer.reset_capacity_report()
         computer.accepting_work = False

@@ -253,7 +253,7 @@ async def recover_unbind(
             computer = await computer_for_user(session, principal, computer_id, admin=True)
             await detach_computer(session, computer, request.app.state.clock(), principal.actor_id)
             if state is not None:
-                state.revision += 1
+                state.advance()
         mutation_save(
             session,
             request,

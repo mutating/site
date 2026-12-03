@@ -60,24 +60,64 @@ def test_receipt_guide_limits_original_key_requirement_to_powercell():
 
 
 def test_powercell_guide_documents_replay_and_reconnection():
-    """Document replay, the published capability and reusing the installation UUID."""
+    """Explain valid replay and distinguish binding revision from inventory identity."""
     path = Path(__file__).resolve().parents[4] / "platform/api/docs/powercell.md"
     guide = path.read_text()
     rollout = " ".join(guide.rsplit("\n## ", 1)[1].split())
     assert "powercell.connection.v1" in rollout
     assert "using the same installation UUID" in rollout
-    assert "A retry with the same account, key and original revision" in " ".join(guide.split())
+    content = " ".join(guide.split())
+    assert "A retry with the same account, key and original revision" in content
+    assert "During initial setup, the app checks this capability before signing in" in content
+    assert "`DELETE /v1/computers/{computer_id}` removes the current inventory entry" in content
+    assert "Owner unbind targets a specific connection revision" in content
+
+
+def powercell_rollout():
+    """Read the rollout instructions shared by the migration documentation tests."""
+    runbook = (ROOT / "docs/deployment.md").read_text()
+    return " ".join(runbook.split("## Обновление Power Cell", 1)[1].split("## CI", 1)[0].split())
 
 
 def test_powercell_rollout_explains_which_computers_and_ci_routes_need_attention():
-    """Administrators can restore all pool members and any unswitched CI selections after the migration."""
-    path = Path(__file__).resolve().parents[4] / "docs/deployment.md"
-    rollout = " ".join(
-        path.read_text().split("## Обновление Power Cell", 1)[1].split("## CI", 1)[0].split()
-    )
-    assert "переподключите каждый Mac" in rollout
-    assert "прежний пул" in rollout
+    """Limit reconnection to a binding already using its installation UUID and revision.
+
+    An older Mac needs a clean profile before setup. Local removal retains
+    receipts, and unresolved CI selections need an administrator choice.
+    """
+    rollout = powercell_rollout()
+    assert "миграция `0033` следует за опубликованной ревизией `0029`" in rollout
+    assert "сохранённая привязка уже использует установочный UUID как ID компьютера" in rollout
+    assert "поддерживаемую ревизию подключения" in rollout
+    assert "переподключите к прежним пулам" in rollout
+    assert "Для остальных Mac требуется чистый профиль перед установкой" in rollout
+    assert "Локальное удаление сохраняет защищённые квитанции" in rollout
+    assert "инструкции `docs/install-ru.txt` из репозитория `mac_agent`" in rollout
     assert "заново выберите компьютер в ограниченном CI-маршруте" in rollout
+
+
+def test_benchmark_history_guide_limits_results_to_the_current_binding():
+    """Describe run identity and both list modes after a Power Cell reconnect."""
+    guide = " ".join((ROOT / "platform/api/README.md").read_text().split())
+    assert "в рамках текущей привязки Power Cell" in guide
+    assert "`latest_only=false` — все сохранённые запуски текущей привязки" in guide
+    assert "прогоны прежней привязки сохраняются в архиве" in guide
+    assert "`0033`" in guide
+
+
+def test_powercell_origin_guide_distinguishes_routing_and_credential_cleanup():
+    """The rollout updates installed release tooling and routing, then describes
+    enrollment settings left by the earlier published release.
+    """
+    rollout = powercell_rollout()
+    assert "[настройку платформы](#первичная-настройка-сервера)" in rollout
+    assert "`/etc/nginx/sites-available/throng`" in rollout
+    assert "обновите установленные инструменты деплоя" in rollout
+    assert (
+        "[update-deployment-tools.yml](../infra/playbooks/update-deployment-tools.yml)" in rollout
+    )
+    assert "`THRONG_ENROLLMENT_SECRET`" in rollout
+    assert "`.enrollment-secret`" in rollout
 
 
 async def test_capacity_documents_required_powercell_inventory_and_receipt(client):

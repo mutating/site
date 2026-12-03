@@ -158,8 +158,8 @@ async def test_account_recovery_revokes_credential_and_reuses_device(
 ):
     """The owner can clean up after losing the bearer and the Mac keeps its ID.
 
-    The next local account can connect the detached Mac to its own pool, while
-    the previous bearer stays revoked and its former pool loses the computer.
+    Recovery advances the UUID revision once across repeated requests. The next
+    local account can connect the detached Mac while the old bearer stays revoked.
     """
     computer_id = bound_device.binding["computer_id"]
     revision = (await api.get(bound_device.path)).json()["revision"]
@@ -179,6 +179,7 @@ async def test_account_recovery_revokes_credential_and_reuses_device(
 
     response = await other_api.get(bound_device.path)
     assert response.status_code == 200, response.text
+    assert response.json() == {"revision": revision + 1, "connected": False}
     replacement = await connect_device(
         other_api,
         computer_id,
