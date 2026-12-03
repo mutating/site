@@ -485,6 +485,11 @@ class ConnectionState(Base):
     revision: Mapped[int] = mapped_column(BigInteger)
     cancellable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
+    def advance(self, *, cancellable: bool = False) -> None:
+        """Start the next revision and retire requests addressed to this one."""
+        self.revision += 1
+        self.cancellable = cancellable
+
 
 class ComputerResourceChange(Identity, Base):
     """Immutable snapshots: historical identities deliberately survive computer deletion."""

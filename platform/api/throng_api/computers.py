@@ -438,15 +438,15 @@ async def advance_connection(session, computer_id, *, if_unbound=False):
     state = await session.get(ConnectionState, computer_id)
     if state is None:
         return
-    state.cancellable = False
     if if_unbound and (
         await session.scalar(
             select(AgentCredential.id).where(AgentCredential.computer_id == computer_id)
         )
         or await has_unpooled_account_binding(session, computer_id)
     ):
-        return
-    state.revision += 1
+        state.cancellable = False
+    else:
+        state.advance()
 
 
 async def mark_connection_used(session, computer_id):

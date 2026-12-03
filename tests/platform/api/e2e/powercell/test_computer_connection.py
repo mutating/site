@@ -615,7 +615,7 @@ async def test_connection_replay_and_reattachment(client, api):
     """A lost reply, a change of key and a delayed request share one computer ID.
 
     Replaying the first connection must match the persisted binding. Unbind must
-    retire that attempt even if its original PUT arrives after the transaction.
+    advance the UUID revision so every request prepared before it is obsolete.
     """
     computer_id = str(uuid4())
     path = f"/v1/computers/{computer_id}/connection"
@@ -651,6 +651,7 @@ async def test_connection_replay_and_reattachment(client, api):
     assert delayed.status_code == 409
     revision = await api.get(path)
     assert revision.status_code == 200, revision.text
+    assert revision.json() == {"revision": 2, "connected": False}
     reattached = await api.put(
         path, json=connection_payload(next_key, revision=revision.json()["revision"])
     )
@@ -665,8 +666,8 @@ async def test_connection_replay_and_reattachment(client, api):
 async def test_cancel_retires_an_uncertain_connection(client, api, other_user, committed):
     """Cancel a delayed PUT or a committed PUT whose reply the Mac never received.
 
-    In either order the next account can use the same UUID, and a repeated
-    cancellation leaves that newer binding in place.
+    In both request orders cancellation advances the revision. The next account
+    uses the same UUID, and a repeated cancellation leaves its binding in place.
     """
     computer_id = str(uuid4())
     path = f"/v1/computers/{computer_id}/connection"
@@ -688,6 +689,7 @@ async def test_cancel_retires_an_uncertain_connection(client, api, other_user, c
     delayed = await api.put(path, json=payload)
     assert delayed.status_code == 409, delayed.text
     revision = (await api.get(path)).json()["revision"]
+    assert revision == (2 if committed else 1)
 
     fresh_key = f"agt_{uuid4().hex}"
     fresh = await client.put(
@@ -1189,7 +1191,7 @@ async def test_computer_deletion_keeps_the_last_connection_revision(api, client)
     """Deleting a computer retires its old request and hides it from inventory.
 
     A deliberate reconnect can use the same UUID with a fresh revision. Repeat
-    deletion to verify that the revision stays monotonic across recreations
+    deletion to verify that both registration and deletion advance the revision
     and that the new registration has a new creation date.
     """
     computer_id = str(uuid4())
@@ -1216,7 +1218,7 @@ async def test_computer_deletion_keeps_the_last_connection_revision(api, client)
             await client.get("/agent/v1/session", headers={"Authorization": f"Bearer {key}"})
         ).status_code == 401
         revision = (await api.get(path)).json()["revision"]
-        assert revision > expected_revision
+        assert revision == expected_revision + 2
         expected_revision = revision
 
 

@@ -4,9 +4,13 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
+from powercell.conftest import connect_device
+
+from throng_api.workload_images import DEFAULT_POWERCELL_GUEST
 
 pytestmark = pytest.mark.anyio
 
@@ -97,8 +101,12 @@ class BenchmarkFaultProxy:
 
 
 @pytest.fixture
-async def mac_benchmark(api, user, server, tmp_path):
-    """Allocate one native-app state directory and one real Computer per test."""
+async def mac_benchmark(api, user, server, tmp_path, request):
+    """Allocate an isolated app profile and reserve a UUID for the Connect test.
+
+    Settings and retry scenarios start with the current UUID connection
+    and use the revision returned by its normal API.
+    """
     executable = os.environ.get("POWER_CELL_BENCHMARK_XCTEST")
     library = os.environ.get("POWER_CELL_TEST_RUST_LIBRARY")
     if not executable or not library:
@@ -109,29 +117,32 @@ async def mac_benchmark(api, user, server, tmp_path):
     assert await asyncio.to_thread(Path(library).is_file), (
         "Configured pc-agent-host dylib is missing"
     )
-    response = await api.post(
-        "/v1/computers",
-        json={
-            "name": "Mac application benchmark E2E",
-            "os": "macos",
-            "architecture": "arm64",
-            "runtime": "powercell-dev-benchmark",
-            "cpu_millis": 1000,
-            "memory_bytes": 1024,
-            "disk_bytes": 4096,
-        },
-    )
-    assert response.status_code == 201, response.text
-    computer = response.json()
-    response = await api.post(f"/v1/computers/{computer['id']}/credentials")
-    assert response.status_code == 201, response.text
+    parameters = getattr(request.node, "callspec", None)
+    scenario = parameters.params.get("scenario", "") if parameters else ""
+    computer_id = uuid4()
+    computer = {"id": str(computer_id)}
+    credential = revision = ""
+    if not scenario.startswith("onboarding"):
+        connected = await connect_device(api, computer_id, name="Mac application benchmark E2E")
+        response = await api.get(f"/v1/computers/{computer_id}")
+        assert response.status_code == 200, response.text
+        assert response.json()["runtime"] == DEFAULT_POWERCELL_GUEST.runtime
+        response = await api.get(connected.path)
+        assert response.status_code == 200, response.text
+        status = response.json()
+        assert status["connected"]
+        credential = connected.binding["credential"]
+        revision = str(status["revision"])
     environment = {
         **os.environ,
         "POWER_CELL_E2E_DIRECTORY": str(tmp_path / "mac-application"),
         "POWER_CELL_E2E_LOGIN": user["email"],
         "POWER_CELL_E2E_PASSWORD": user["password"],
-        "POWER_CELL_TEST_BENCHMARK_CREDENTIAL": response.json()["token"],
+        "POWER_CELL_TEST_BENCHMARK_CREDENTIAL": credential,
+        "POWER_CELL_TEST_BENCHMARK_REVISION": revision,
         "POWER_CELL_TEST_BENCHMARK_ACCOUNT_TOKEN": user["login"]["access_token"],
+        "POWER_CELL_TEST_BENCHMARK_ACCOUNT_ID": user["login"]["token"]["user_id"],
+        "POWER_CELL_TEST_BENCHMARK_SETUP_ID": user["login"]["token"]["id"],
         "POWER_CELL_TEST_BENCHMARK_COMPUTER_ID": computer["id"],
     }
 
@@ -201,12 +212,21 @@ async def mac_benchmark(api, user, server, tmp_path):
     ],
 )
 async def test_mac_application_native_benchmark_scenarios(mac_benchmark, api, scenario):
-    """Login/manual runs preserve each successful result through UI-model transitions, registration recovery, native cancellation/failure and SQL upserts; the full case measures 60 seconds per test."""
+    """An onboarding run registers its UUID after restart and sends only successful measurements.
+
+    Settings runs cover native cancellation, failure and SQL upserts. The full
+    case uses the normal 60-second measurement window.
+    """
     run, computer, server = mac_benchmark
+    listing = f"/v1/computers/{computer['id']}/benchmark-results"
+    if scenario.startswith("onboarding"):
+        assert (await api.get(listing)).status_code == 404
     async with BenchmarkFaultProxy(server) as proxy:
         archive = await run(scenario, proxy)
     assert archive["pending"] == []
-    rows = (await api.get(f"/v1/computers/{computer['id']}/benchmark-results")).json()
+    response = await api.get(listing)
+    assert response.status_code == 200, response.text
+    rows = response.json()
     scores = [score for report in archive["reports"] for score in report["results"]]
     assert {row["benchmark_name"]: row["number"] for row in rows} == {
         score["benchmark_name"]: score["number"] for score in scores

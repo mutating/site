@@ -5,7 +5,7 @@ The computer ID identifies the scheduler entry. The agent bearer authorizes
 the agent, and `X-Agent-Session` identifies the session used by an operation.
 
 The API advertises `powercell.connection.v1` in `GET /v1/agent-capabilities`.
-The app checks it before sending login credentials.
+During initial setup, the app checks this capability before signing in.
 
 ## Connection
 
@@ -75,9 +75,10 @@ session ID. Receipts and task diagnostics remain accessible to the credential
 that received the assignment, including after opening a new session. A new
 credential for the same computer starts its own task history.
 
-Deleting a computer removes it from the inventory and keeps its UUID, revision
-and execution history. Diagnostic records retain their original pool. The upload
-quota applies to each computer and pool.
+`DELETE /v1/computers/{computer_id}` removes the current inventory entry at that
+UUID. Owner unbind targets a specific connection revision. Inventory deletion
+keeps the UUID, revision and execution history. Diagnostic records retain their
+original pool. The upload quota applies to each computer and pool.
 Moving a connected Mac between pools keeps its Benchset history. A new
 connection for the same UUID starts with a fresh history and archives previous
 measurements.

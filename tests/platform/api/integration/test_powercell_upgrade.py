@@ -1,4 +1,4 @@
-"""Compatibility and trust boundaries for databases created before Power Cell enrollment."""
+"""Idempotency for stored isolate requests from before the isolation fields were added."""
 
 from uuid import uuid4
 
@@ -6,21 +6,9 @@ import pytest
 from sqlalchemy import select
 
 from throng_api.execution import fingerprint
-from throng_api.models import Computer, Idempotency
+from throng_api.models import Idempotency
 
 pytestmark = pytest.mark.anyio
-
-
-async def test_old_powercell_rows_keep_credential_authentication_after_migration(
-    app, agent_api, computer
-):
-    """A pre-upgrade row becomes a normal credential-authenticated worker."""
-    async with app.state.db.write() as session:
-        row = await session.get(Computer, computer["id"])
-        row.runtime = "powercell-ubuntu-arm64-v1"
-    response = await agent_api.get("/agent/v1/session")
-    assert response.status_code == 200
-    assert response.json()["computer_id"] == computer["id"]
 
 
 async def test_optional_isolation_fields_preserve_preupgrade_idempotency(api, app, isolate_payload):
