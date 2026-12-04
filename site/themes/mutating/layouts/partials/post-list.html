@@ -28,23 +28,10 @@
     </article>
     {{ end }}
   </div>
-  {{ if $hasPagination }}
-  <nav class="blog-pagination" aria-label="{{ .paginationLabel }}">
-    {{ if $paginator.HasPrev }}
-      <a class="blog-pagination__direction" href="{{ $paginator.Prev.URL }}">← {{ T "newer" }}</a>
-    {{ else }}
-      <span class="blog-pagination__direction is-disabled" aria-disabled="true">← {{ T "newer" }}</span>
-    {{ end }}
-    <div class="blog-pagination__pages">
-      {{ range $paginator.Pagers }}
-        <a class="blog-pagination__page{{ if eq .PageNumber $paginator.PageNumber }} is-current{{ end }}" href="{{ .URL }}"{{ if eq .PageNumber $paginator.PageNumber }} aria-current="page"{{ end }}>{{ .PageNumber }}</a>
-      {{ end }}
-    </div>
-    {{ if $paginator.HasNext }}
-      <a class="blog-pagination__direction" href="{{ $paginator.Next.URL }}">{{ T "older" }} →</a>
-    {{ else }}
-      <span class="blog-pagination__direction is-disabled" aria-disabled="true">{{ T "older" }} →</span>
-    {{ end }}
-  </nav>
-  {{ end }}
+  {{ partial "tmc-ui/pagination.html" (dict
+    "paginator" $paginator
+    "label" .paginationLabel
+    "previousLabel" (T "newer")
+    "nextLabel" (T "older")
+  ) }}
 </section>

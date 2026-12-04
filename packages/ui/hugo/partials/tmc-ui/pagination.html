@@ -1,0 +1,30 @@
+{{- /* Shared paginator for Hugo collections; the pager is supplied by the caller. */ -}}
+{{- $paginator := .paginator -}}
+{{- if not $paginator -}}
+  {{- errorf "tmc-ui/pagination: a paginator is required" -}}
+{{- end -}}
+{{- $previousLabel := partial "tmc-ui/internal/option.html" (slice . "previousLabel" "Previous") -}}
+{{- $nextLabel := partial "tmc-ui/internal/option.html" (slice . "nextLabel" "Next") -}}
+{{- if gt $paginator.TotalPages 1 -}}
+{{- $label := strings.TrimSpace (partial "tmc-ui/internal/option.html" (slice . "label" "")) -}}
+{{- if not $label -}}
+  {{- errorf "tmc-ui/pagination: label is required for an accessible navigation landmark" -}}
+{{- end -}}
+<nav class="tmc-pagination" aria-label="{{ $label }}">
+  {{- if $paginator.HasPrev }}
+  <a class="tmc-pagination__direction" href="{{ $paginator.Prev.URL }}">← {{ $previousLabel }}</a>
+  {{- else }}
+  <span class="tmc-pagination__direction is-disabled" aria-disabled="true">← {{ $previousLabel }}</span>
+  {{- end }}
+  <div class="tmc-pagination__pages">
+    {{- range $paginator.Pagers }}
+    <a class="tmc-pagination__page{{ if eq .PageNumber $paginator.PageNumber }} is-current{{ end }}" href="{{ .URL }}"{{ if eq .PageNumber $paginator.PageNumber }} aria-current="page"{{ end }}>{{ .PageNumber }}</a>
+    {{- end }}
+  </div>
+  {{- if $paginator.HasNext }}
+  <a class="tmc-pagination__direction" href="{{ $paginator.Next.URL }}">{{ $nextLabel }} →</a>
+  {{- else }}
+  <span class="tmc-pagination__direction is-disabled" aria-disabled="true">{{ $nextLabel }} →</span>
+  {{- end }}
+</nav>
+{{- end -}}

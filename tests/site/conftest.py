@@ -8,10 +8,8 @@ import signal
 import socket
 import subprocess
 import time
-import tomllib
 import fcntl
 from collections.abc import Callable, Iterator
-from datetime import date, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.error import URLError
@@ -20,139 +18,20 @@ from urllib.request import urlopen
 import pytest
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
+from controlled_content import (
+    copy_controlled_test_content,
+    write_author_archive as _write_author_archive,
+    write_paginated_author_posts as _write_paginated_author_posts,
+    write_paginated_news_posts as _write_paginated_news_posts,
+    write_paginated_tag_posts as _write_paginated_tag_posts,
+)
+
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = REPOSITORY_ROOT / "site"
 ColorScheme = Literal["dark", "light", "no-preference"]
 ReducedMotion = Literal["reduce", "no-preference"]
 DriverFactory = Callable[..., Page]
-
-
-def copy_controlled_test_content(target: Path) -> None:
-    """Create a test content tree that is independent of live editorial posts.
-
-    Browser and template-contract tests need stable documents to exercise, but
-    they must not acquire expectations about whichever articles happen to be
-    published in ``content/blog`` or ``content/news``. Keep the real section
-    pages and author profiles, remove both editorial inventories from the copy,
-    and replace them with versioned synthetic fixtures.
-    """
-
-    shutil.copytree(PROJECT_ROOT / "content", target)
-    blog_directory = target / "blog"
-    news_directory = target / "news"
-    for section_directory in (blog_directory, news_directory):
-        for content_entry in section_directory.iterdir():
-            if content_entry.name.startswith("_index."):
-                continue
-            if content_entry.is_dir():
-                shutil.rmtree(content_entry)
-            else:
-                content_entry.unlink()
-
-    fixture_directory = Path(__file__).resolve().parent / "fixtures"
-    for fixture_post in fixture_directory.glob("*-post.md"):
-        shutil.copy2(fixture_post, blog_directory / fixture_post.name)
-    for fixture_bundle in fixture_directory.glob("*-post"):
-        if fixture_bundle.is_dir():
-            shutil.copytree(
-                fixture_bundle,
-                blog_directory / fixture_bundle.name,
-            )
-    for fixture_news in fixture_directory.glob("*-news.md"):
-        shutil.copy2(fixture_news, news_directory / fixture_news.name)
-    for fixture_author in fixture_directory.glob("*-author.md"):
-        shutil.copy2(fixture_author, target / "authors" / fixture_author.name)
-    for fixture_bundle in fixture_directory.glob("*-author"):
-        if fixture_bundle.is_dir():
-            shutil.copytree(
-                fixture_bundle,
-                target / "authors" / fixture_bundle.name,
-            )
-
-
-def _write_paginated_tag_posts(temporary_content: Path) -> None:
-    """Create a controlled tag collection that always spans two pages."""
-
-    config = tomllib.loads((PROJECT_ROOT / "hugo.toml").read_text())
-    pager_size = int(config["pagination"]["pagerSize"])
-    blog_directory = temporary_content / "blog"
-
-    for index in range(pager_size + 2):
-        post_number = index + 1
-        fixture_date = date(1998, 1, 1) + timedelta(days=index)
-        title_period = "." if index == pager_size + 1 else ""
-        (blog_directory / f"tag-pagination-{post_number:02d}.md").write_text(
-            "\n".join(
-                (
-                    "---",
-                    f'title: "Controlled tag signal {post_number:02d}{title_period}"',
-                    f"date: {fixture_date.isoformat()}T00:00:00Z",
-                    f'slug: "tag-pagination-{post_number:02d}"',
-                    'description: "A controlled post for tag pagination tests."',
-                    "tags:",
-                    "  - controlled-pagination",
-                    "---",
-                    "",
-                    "This fixture exists only inside the temporary test site.",
-                    "",
-                )
-            ),
-            encoding="utf-8",
-        )
-
-
-def _write_paginated_author_posts(temporary_content: Path) -> None:
-    """Create an author archive with older posts spanning two pages."""
-
-    config = tomllib.loads((PROJECT_ROOT / "hugo.toml").read_text())
-    pager_size = int(config["pagination"]["pagerSize"])
-    blog_directory = temporary_content / "blog"
-    _write_author_archive(temporary_content, "test-author")
-
-    for index in range(pager_size + 2):
-        post_number = index + 1
-        fixture_date = date(1997, 1, 1) + timedelta(days=index)
-        (blog_directory / f"author-pagination-{post_number:02d}.md").write_text(
-            "\n".join(
-                (
-                    "---",
-                    f'title: "Controlled author signal {post_number:02d}"',
-                    f"date: {fixture_date.isoformat()}T00:00:00Z",
-                    f'slug: "author-pagination-{post_number:02d}"',
-                    'description: "A controlled post for author pagination tests."',
-                    'author: "test-author"',
-                    "tags: []",
-                    "---",
-                    "",
-                    "This fixture exists only inside the temporary test site.",
-                    "",
-                )
-            ),
-            encoding="utf-8",
-        )
-
-
-def _write_author_archive(temporary_content: Path, author_slug: str) -> None:
-    """Create the content node that renders one controlled author archive."""
-
-    archive_directory = temporary_content / "author-posts" / author_slug
-    archive_directory.mkdir(parents=True)
-    (archive_directory / "_index.md").write_text(
-        "\n".join(
-            (
-                "---",
-                'title: "Controlled author archive"',
-                f'author: "{author_slug}"',
-                'type: "author-posts"',
-                "---",
-                "",
-                "Controlled archive content.",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
 
 
 def _find_available_port() -> int:
@@ -336,6 +215,7 @@ def base_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     copy_controlled_test_content(temporary_content)
     _write_paginated_tag_posts(temporary_content)
     _write_paginated_author_posts(temporary_content)
+    _write_paginated_news_posts(temporary_content)
     _write_author_archive(temporary_content, "test-robot-author")
 
     _validate_hugo_build_once(temporary_content, tmp_path_factory)

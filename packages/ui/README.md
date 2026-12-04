@@ -1,8 +1,9 @@
 # @mutating/ui
 
 Общая визуальная библиотека The Mutating Company. Эталон — статический сайт
-`site/themes/mutating`. Хэдеры статического сайта и платформы подключены к библиотеке;
-остальные компоненты мигрируют отдельно. Графики в пакет не входят.
+`site/themes/mutating`. Хэдеры статического сайта и платформы и пагинация сайта
+подключены к библиотеке; остальные компоненты мигрируют отдельно. Графики в пакет
+не входят.
 
 ## Состав и стек
 
@@ -117,6 +118,63 @@ Hugo partial принимает `content` (текст экранируется, 
 до 480 px — 56×68 px. SVG имеет размер 36×36 px, до 580 px — 32×32 px;
 размеры другого содержимого задаёт потребитель. Форма на узком экране намеренно
 повторяет исходный сайт. Наведение и нажатие сохраняют его оформление.
+
+### Пагинация
+
+`tmc-pagination` — постраничная навигация коллекции: стрелки по краям, номера
+страниц по центру. Стили лежат в `styles/pagination.css` и входят в
+`@mutating/ui/styles.css`. Стили используют общие токены палитры и шрифтов:
+при отдельном подключении нужны `tokens.css` и `pagination.css` (или общий
+`styles.css`).
+
+```ts
+import "@mutating/ui/tokens.css";
+import "@mutating/ui/styles/pagination.css";
+```
+
+Hugo partial принимает уже созданный paginator, поэтому сам не привязан к типу
+коллекции. Обязательны `paginator` и непустой `label`: без доступного имени
+сборка завершается ошибкой. Подписи направлений необязательны. При одной
+странице partial ничего не выводит и `label` не требует.
+
+```go-html-template
+{{ $paginator := .Paginate .Pages }}
+{{ partial "tmc-ui/pagination.html" (dict
+  "paginator" $paginator
+  "label" (T "blog_pagination")
+  "previousLabel" (T "newer")
+  "nextLabel" (T "older")
+) }}
+```
+
+Разметка: `nav.tmc-pagination`, ссылки `tmc-pagination__direction`,
+`div.tmc-pagination__pages`, ссылки `tmc-pagination__page` с
+`aria-current="page"` у текущей страницы. Недоступное направление — `span` с
+`aria-disabled="true"` и классом `is-disabled`. Ширина номеров 42×42 px;
+до 620 px номера переходят в первую строку, стрелки — во вторую.
+
+Для React-приложений есть `Pagination` из `@mutating/ui/react`: окно из
+`windowSize` номеров (по умолчанию 5), необязательный диапазон, стрелки
+назад/вперёд, `aria-current` и отключение на границах. По умолчанию используется
+скин `tmc-pagination-bar`; приложение может передать свои `className` и
+`buttonClassName`, чтобы сохранить существующую кнопочную систему.
+
+```tsx
+import { Pagination } from "@mutating/ui/react";
+
+<Pagination
+  page={page}
+  pages={pages}
+  onPageChange={setPage}
+  range={`${start}–${end} ${t("of")} ${total}`}
+  labels={{ navigation: t("page"), previous: t("previous"), next: t("next"), page: t("page") }}
+  className="pagination connected-pagination"
+  buttonClassName="button secondary compact"
+/>
+```
+
+`navRef` и `currentRef` пробрасываются на `<nav>` и кнопку текущей страницы;
+`formatNumber` форматирует номера, `windowSize` задаёт ширину окна.
 
 ## React
 
@@ -449,8 +507,9 @@ target = "static/ui"
 библиотека, затем Hugo. Статический сайт дополнительно монтирует `dist` в
 `assets/ui`, чтобы Hugo мог включить JS в общий bundle, а CSS снабдить fingerprint.
 Его `partials/header.html` задаёт локализованные данные и ссылки с текущей страницы;
-разметка, стили и поведение берутся из пакета. В сайт подключаются только
-`brand.css` и `header.css`: фон, базовые стили и шрифты пока остаются в теме сайта.
+разметка, стили и поведение берутся из пакета. В сайт подключаются
+`brand.css`, `header.css` и `pagination.css`: фон, базовые стили и шрифты пока
+остаются в теме сайта.
 
 ```go-html-template
 {{ partial "tmc-ui/header.html" (dict

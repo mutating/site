@@ -1,0 +1,92 @@
+:root {
+  /* Floating menus share the header's translucent glass surface. */
+  --tmc-dropdown-surface: color-mix(in srgb, var(--bg) 82%, transparent);
+  --tmc-dropdown-backdrop: blur(20px) saturate(1.35);
+}
+
+/* The static site mobile menu and standalone dropdowns share these surfaces. */
+.tmc-mobile-menu nav,
+.tmc-dropdown-panel {
+  --tmc-dropdown-shift: initial;
+  --tmc-dropdown-max-width: initial;
+  --tmc-dropdown-available-height: initial;
+  position: absolute;
+  top: 50px;
+  right: 0;
+  width: 190px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--tmc-dropdown-surface);
+  backdrop-filter: var(--tmc-dropdown-backdrop);
+  box-shadow: var(--shadow);
+  display: grid;
+  max-width: var(--tmc-dropdown-max-width, calc(100vw - 24px));
+  /* Keep at least one complete 44px item, including panel padding and border. */
+  min-height: calc(max(44px, 1lh + 24px) + 18px);
+  max-height: max(62px, var(--tmc-dropdown-available-height, calc(100dvh - 110px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  translate: var(--tmc-dropdown-shift, none);
+}
+
+.tmc-mobile-menu > nav[data-tmc-above],
+.tmc-dropdown-panel[data-tmc-above] {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.tmc-mobile-menu nav a,
+.tmc-dropdown-panel :is(a, button):not(:where(.tmc-dropdown-header *)) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tmc-mobile-menu > nav {
+  width: max-content;
+  min-width: min(190px, var(--tmc-dropdown-max-width, calc(100vw - 24px)));
+}
+
+.tmc-dropdown {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.tmc-dropdown, .tmc-dropdown * { box-sizing: border-box; }
+
+.tmc-dropdown-panel {
+  top: calc(100% + 8px);
+  z-index: 3;
+}
+
+.tmc-dropdown-panel[hidden] { display: none; }
+
+/* The optional header is consumer-defined. Keep it out of the menu item styles. */
+.tmc-dropdown-panel .tmc-dropdown-header { min-width: 0; }
+
+.tmc-dropdown-panel :is(a, button):not(:where(.tmc-dropdown-header *)) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.tmc-dropdown-panel :is(a, button):is(:hover, :focus-visible):not(:where(.tmc-dropdown-header *)) {
+  background: var(--surface-raised);
+}
+
+.tmc-dropdown-panel button:disabled:not(:where(.tmc-dropdown-header *)) { cursor: wait; opacity: 0.5; }
+.tmc-dropdown-panel svg:not(:where(.tmc-dropdown-header *)) { flex: 0 0 auto; }

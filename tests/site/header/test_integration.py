@@ -173,11 +173,11 @@ def test_bootstrap_synchronized_sources_build_without_the_original_checkout(
 def test_all_fingerprinted_header_styles_match_both_immutable_nginx_locations(
     base_url: str,
 ) -> None:
-    """The extracted header CSS must retain the original site's cache policy."""
+    """The extracted shared UI CSS must retain the original site's cache policy."""
     with urlopen(base_url, timeout=10) as response:
         styles = _HeaderParser(response.read().decode()).stylesheets
     assert len(styles) >= 3
-    assert len([href for href in styles if "/ui/styles/" in href]) == 2
+    assert len([href for href in styles if "/ui/styles/" in href]) == 3
     playbook = (REPOSITORY_ROOT / "infra/playbooks/setup-site.yml").read_text()
     patterns = re.findall(
         r'location ~\* "([^"]+)" \{\s+try_files[^\n]+\s+'

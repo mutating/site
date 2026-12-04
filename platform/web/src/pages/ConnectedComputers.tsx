@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams, type Location } from "react-router-dom";
+import { Pagination } from "@mutating/ui/react";
 import { MoveComputerDialog } from "../components/MoveComputerDialog";
 import { usePoolPointerLayout } from "../components/OrganizationResources";
 import { Empty, ErrorBox, Heading, Icon, Loading } from "../components/UI";
@@ -319,8 +320,6 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [data, state.loading, state.error, location.key, location.hash, outside, currentMove, page, pages, params, navigate]);
-  const firstPage = Math.min(Math.max(1, page - 2), Math.max(1, pages - 4));
-  const pageNumbers = Array.from({ length: Math.min(pages, 5) }, (_, index) => firstPage + index);
   const organizationNames = new Map<string, string>();
   for (const { pool } of visiblePage?.items ?? []) {
     if (pool?.company_id && pool.name !== null) organizationNames.set(pool.company_id, pool.name);
@@ -416,25 +415,18 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                 </ul>
               </section>
             ))}
-            <nav ref={pagination} className="pagination connected-pagination" aria-label={t("page")}>
-              <span aria-live="polite">{number(offset + 1)}–{number(offset + visiblePage.items.length)} {t("of")} {number(visiblePage.total)}</span>
-              <div>
-                <button className="button secondary compact" aria-label={t("previous")} disabled={page <= 1} onClick={() => updatePage(page - 1)}>‹</button>
-                {pageNumbers.map((value) => (
-                  <button
-                    key={value}
-                    className="button secondary compact"
-                    aria-label={`${t("page")} ${number(value)}`}
-                    aria-current={page === value ? "page" : undefined}
-                    ref={page === value ? currentPageButton : undefined}
-                    onClick={() => updatePage(value)}
-                  >
-                    {number(value)}
-                  </button>
-                ))}
-                <button className="button secondary compact" aria-label={t("next")} disabled={page >= pages} onClick={() => updatePage(page + 1)}>›</button>
-              </div>
-            </nav>
+            <Pagination
+              page={page}
+              pages={pages}
+              onPageChange={updatePage}
+              range={<>{number(offset + 1)}–{number(offset + visiblePage.items.length)} {t("of")} {number(visiblePage.total)}</>}
+              labels={{ navigation: t("page"), previous: t("previous"), next: t("next"), page: t("page") }}
+              formatNumber={number}
+              className="pagination connected-pagination"
+              buttonClassName="button secondary compact"
+              navRef={pagination}
+              currentRef={currentPageButton}
+            />
           </div>
         )
       )}
