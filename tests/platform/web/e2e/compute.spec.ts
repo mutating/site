@@ -4604,7 +4604,7 @@ for (const action of ["tokens", "invitation", "member editor"] as const) {
   test(`the organization ${action} updates and clears protected data on an external access change`, async ({ page, request, account }) => {
     const owner = await makeAccount(request);
     const company = await createCompany(request, owner, "Команда с реестром");
-    const permissions = action === "tokens" ? ["resources.manage", "tokens.read"] : ["resources.manage", "members.read", "members.manage"];
+    const permissions = action === "tokens" ? ["company.manage", "resources.manage", "tokens.read"] : ["resources.manage", "members.read", "members.manage"];
     if (action === "member editor") permissions.push("resources.read");
     const membership = await addMember(request, owner, company.id, account, "user", permissions);
     const computer = await addComputer(request, account, "Рабочий Mac", company.id);
@@ -4693,7 +4693,7 @@ for (const readTokens of [false, true]) {
   test(`manually refreshing an organization token registry rechecks revoked management with reading ${readTokens ? "allowed" : "denied"}`, async ({ page, request, account }) => {
     const owner = await makeAccount(request);
     const company = await createCompany(request, owner, "Команда с правом выпуска токенов");
-    const permissions = ["resources.manage", ...(readTokens ? ["tokens.read"] : [])];
+    const permissions = ["company.manage", "resources.manage", ...(readTokens ? ["tokens.read"] : [])];
     const membership = await addMember(request, owner, company.id, account, "user", [...permissions, "tokens.manage"]);
     const computer = await addComputer(request, account, "Рабочий Mac", company.id);
     await markAccountComputer(request, computer.id);
@@ -4719,7 +4719,7 @@ for (const readTokens of [false, true]) {
 test("the organization token registry follows its own read access during a details outage", async ({ page, request, account }) => {
   const owner = await makeAccount(request);
   const company = await createCompany(request, owner, "Команда с токеном для чтения");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.manage", "members.read", "tokens.read"]);
+  const membership = await addMember(request, owner, company.id, account, "user", ["company.manage", "resources.manage", "members.read", "tokens.read"]);
   const computer = await addComputer(request, account, "Рабочий Mac", company.id);
   await markAccountComputer(request, computer.id);
   expect((await request.post(`${API}/api-tokens`, {
@@ -4743,7 +4743,7 @@ test("the organization token registry follows its own read access during a detai
   await temporaryReadFailure(page, `${API}/companies/${company.id}`);
   const setPermissions = async (permissions: string[]) => {
     expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: ["resources.manage", ...permissions] },
+      headers: headers(owner), data: { permissions: ["company.manage", "resources.manage", ...permissions] },
     })).status()).toBe(200);
   };
   try {

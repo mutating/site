@@ -698,12 +698,18 @@ for (const field of ["name", "background"] as const) {
       await background.setInputFiles({ name: "background.png", mimeType: "image/png", buffer: png });
     }
     await expect(settings.getByRole("alert")).toBeVisible();
+    await expect(settings.getByRole("tablist")).toHaveCount(0);
+    await expect(settings.getByRole("alert")).toBeVisible();
     await expect(name).toHaveCount(0);
     await expect(background).toHaveCount(0);
+    const leave = settings.getByRole("button", { name: "Выйти из организации", exact: true });
+    await expect(leave).toBeVisible();
     await settings.getByRole("button", { name: "Закрыть диалог" }).click();
     await openOrganizationSettings(page);
+    await expect(settings.getByRole("tablist")).toHaveCount(0);
     await expect(name).toHaveCount(0);
     await expect(background).toHaveCount(0);
+    await expect(leave).toBeVisible();
   });
 }
 
@@ -878,7 +884,7 @@ test("organization token registry refreshes permissions after denied creation", 
   const owner = await makeAccount(request);
   const company = await createCompany(request, owner);
   const granted = await request.post(`${API}/memberships`, { headers: headers(owner), data: {
-    company_id: company, user_id: account.id, role: "user", permissions: ["tokens.read", "tokens.manage"],
+    company_id: company, user_id: account.id, role: "user", permissions: ["company.manage", "tokens.read", "tokens.manage"],
   } });
   expect(granted.status()).toBe(201);
   const member = await granted.json();
@@ -895,7 +901,7 @@ test("organization token registry refreshes permissions after denied creation", 
   const create = page.getByRole("dialog", { name: "Создать токен" });
   await create.getByLabel("Название токена").fill("Не выданный ключ");
   const updated = await request.patch(`${API}/memberships/${member.id}`, {
-    headers: headers(owner), data: { permissions: ["tokens.read"] },
+    headers: headers(owner), data: { permissions: ["company.manage", "tokens.read"] },
   });
   expect(updated.status()).toBe(200);
   await create.getByRole("button", { name: /Создать токен организации/ }).click();

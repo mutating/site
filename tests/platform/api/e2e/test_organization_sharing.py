@@ -266,6 +266,34 @@ async def test_delegate_specific_management_rights_and_reset_role_defaults(
     ).status_code == 403
 
 
+@pytest.mark.parametrize(
+    "role,permissions,allowed",
+    [
+        ("admin", ["tokens.read", "tokens.manage"], False),
+        ("user", None, False),
+        ("admin", ["company.manage"], True),
+        ("user", ["company.manage"], True),
+    ],
+)
+async def test_company_settings_writes_follow_company_manage_not_role(
+    api, other_api, company, membership, role, permissions, allowed
+):
+    """Renaming and image writes require the explicit permission in every role."""
+    granted = await change(api, membership, role=role, permissions=permissions)
+    assert granted["role"] == role
+    assert ("company.manage" in granted["effective_permissions"]) is allowed
+    rename = await other_api.patch(
+        f"/v1/companies/{company['id']}", json={"name": "Permission checked"}
+    )
+    assert rename.status_code == (200 if allowed else 403)
+    image = io.BytesIO()
+    Image.new("RGB", (2, 2), "blue").save(image, format="PNG")
+    upload = await other_api.put(
+        f"/v1/companies/{company['id']}/images/avatar", content=image.getvalue()
+    )
+    assert upload.status_code == (200 if allowed else 403)
+
+
 async def test_grant_ceiling_creator_guards_and_permission_validation(
     api, other_api, company, membership
 ):
