@@ -37,27 +37,38 @@ async def directory(
         user_id = personal(principal)
         user = await profile_user(session, user_id)
         now = request.app.state.clock()
-        # Pick one valid addressed invitation per company, never open links.
-        invitation_id = (
-            select(CompanyInvitation.id)
+        # Rank the recipient's active invitations once. A correlated lookup
+        # would scan the invitation table for every normalized company key.
+        company_key = uuid_key_sql(CompanyInvitation.company_id)
+        pending_invitations = (
+            select(
+                CompanyInvitation.id,
+                company_key.label("company_key"),
+                func.row_number()
+                .over(partition_by=company_key, order_by=CompanyInvitation.id)
+                .label("position"),
+            )
             .where(
-                uuid_key_sql(CompanyInvitation.company_id) == owner_key_sql(Company),
                 recipient_condition(user),
                 CompanyInvitation.status == "pending",
                 CompanyInvitation.expires_at > now,
             )
-            .order_by(CompanyInvitation.id)
-            .limit(1)
-            .correlate(Company)
-            .scalar_subquery()
+            .subquery()
         )
-        visible = or_(Membership.id.is_not(None), invitation_id.is_not(None))
+        invitation_id = pending_invitations.c.id
         base = (
             select(Company, Membership)
             .outerjoin(
                 Membership, and_(Membership.company_id == Company.id, Membership.user_id == user_id)
             )
-            .where(visible)
+            .outerjoin(
+                pending_invitations,
+                and_(
+                    pending_invitations.c.company_key == owner_key_sql(Company),
+                    pending_invitations.c.position == 1,
+                ),
+            )
+            .where(or_(Membership.id.is_not(None), invitation_id.is_not(None)))
         )
         total_all = await session.scalar(select(func.count()).select_from(base.subquery()))
         normalized = normalize_name(q.strip())

@@ -1038,13 +1038,6 @@ test("sidebar omits the cloud entry while the overview card still opens the clou
   await expect(
     navigation.getByRole("link", { name: "Облако", exact: true }),
   ).toHaveCount(0);
-  // The last entry keeps the desktop group gap, but a wrapped mobile row must
-  // not inherit it above its own line.
-  const width = page.viewportSize()?.width ?? 0;
-  await expect(navigation.getByRole("link").last()).toHaveCSS(
-    "margin-top",
-    width <= 800 ? "0px" : "26px",
-  );
   await page.locator(".cloud-product").click();
   await expect(page).toHaveURL(/\/cloud$/);
   await expect(

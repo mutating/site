@@ -3727,7 +3727,8 @@ for (const [path, status, renewed] of [
       headers: headers(owner), data: { permissions: read ? permissions : ["resources.manage"] },
     })).status()).toBe(200);
   };
-  await addComputer(request, account, "Mac команды", company.id);
+  // Keep the baseline worker online through the viewer's membership changes.
+  await addComputer(request, owner, "Mac команды", company.id);
   await startSession(page, account);
   await page.goto("compute/pools");
   await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();

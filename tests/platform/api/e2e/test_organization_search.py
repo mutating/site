@@ -4,6 +4,8 @@ from datetime import timedelta
 
 import pytest
 
+from throng_api.models import CompanyInvitation
+
 pytestmark = pytest.mark.anyio
 PATH = "/v1/organization-directory"
 
@@ -208,6 +210,38 @@ async def test_membership_wins_over_pending_invitation_and_role_does_not_change_
     assert row[0]["group"] == 2
     assert row[0]["company"]["member_count"] == 2
     assert row[0]["company"]["computer_count"] == 2
+
+
+async def test_directory_counts_multiple_active_invitations_for_a_company_once(
+    api, other_api, other_user, user, app, clock
+):
+    """Keep one stable preview per organization when duplicate invitations exist."""
+    company = await space(other_api, "Inviting team")
+    invitation = await invite(other_api, user, company)
+    async with app.state.db.write() as session:
+        duplicate = CompanyInvitation(
+            company_id=company["id"],
+            company_name=company["name"],
+            created_by_user_id=other_user["id"],
+            email=user["email"],
+            role="admin",
+            status="pending",
+            expires_at=clock.now + timedelta(hours=1),
+            token_hash="0" * 64,
+        )
+        session.add(duplicate)
+        await session.flush()
+        expected_id = min(invitation["id"], duplicate.id)
+
+    response = await api.get(PATH, params={"q": "team", "limit": 1})
+    assert response.status_code == 200, response.text
+    assert response.headers["x-total-count"] == "1"
+    result = response.json()
+    assert result["total"] == result["total_all"] == 1
+    assert [item["invitation"]["id"] for item in result["items"]] == [expected_id]
+    next_page = await api.get(PATH, params={"q": "team", "limit": 1, "offset": 1})
+    assert next_page.status_code == 200, next_page.text
+    assert next_page.json()["items"] == []
 
 
 async def test_renaming_updates_search_and_pending_preview_without_stale_snapshot_names(

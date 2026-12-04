@@ -623,7 +623,14 @@ async def test_legacy_company_computers_and_resources_are_visible(api, app, cloc
     }
     pool = await api.get(f"/v1/companies/{company_id}/resources/pool-history")
     assert pool.status_code == 200, pool.text
-    assert pool.json()["points"][0]["cpu_total_millis"] == 1500
+    pool_points = pool.json()["points"]
+    assert [(point["cpu_millis"], point["memory_bytes"]) for point in pool_points] == [
+        (0, 0),
+        (1000, 1024),
+        (0, 0),
+    ]
+    assert pool_points[1]["cpu_total_millis"] == 1000
+    assert pool_points[1]["memory_total_bytes"] == 1024
 
 
 async def test_legacy_dashed_user_resources_and_expected_owner(client, app):
