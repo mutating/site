@@ -58,15 +58,11 @@ def environment_entries(contents: str, *, legacy_comments: bool = False):
         name = header["name"]
         if name is None:
             comment = CONTINUED_COMMENT if legacy_comments else COMMENT_LINE
-            position = LINE_END.match(
-                contents, comment.match(contents, position).end()
-            ).end()
+            position = LINE_END.match(contents, comment.match(contents, position).end()).end()
             if legacy_comments:
                 # A later service manager could interpret a continued line as an assignment.
                 start = header.start()
-                for key, value, first, last in environment_entries(
-                    contents[start:position]
-                ):
+                for key, value, first, last in environment_entries(contents[start:position]):
                     yield key, value, start + first, start + last
             continue
         value = []
@@ -95,24 +91,18 @@ def is_retired(name: str) -> bool:
     return name == "throng_enrollment_secret" or name.startswith("throng_powercell_")
 
 
-def clean_environment(
-    contents: str, *, legacy_comments: bool = False
-) -> tuple[str, set[Path]]:
+def clean_environment(contents: str, *, legacy_comments: bool = False) -> tuple[str, set[Path]]:
     """Keep the original spelling of unaffected EnvironmentFile entries."""
     retained = []
     start = 0
     storage = set()
-    for name, value, first, last in environment_entries(
-        contents, legacy_comments=legacy_comments
-    ):
+    for name, value, first, last in environment_entries(contents, legacy_comments=legacy_comments):
         if is_retired(name):
             retained.append(contents[start:first])
             # Older systemd versions continue comments across an escaped newline.
             if contents.endswith(("\\\n", "\\\r"), 0, first):
                 ending = (
-                    "\r\n"
-                    if contents.endswith("\r\n", first, last)
-                    else contents[last - 1 : last]
+                    "\r\n" if contents.endswith("\r\n", first, last) else contents[last - 1 : last]
                 )
                 if ending in ("\n", "\r", "\r\n"):
                     retained.append(ending)
@@ -187,9 +177,7 @@ def cleanup(
             original = path.read_bytes().decode("utf-8")
         except FileNotFoundError:
             continue
-        cleaned, configured_paths = clean_environment(
-            original, legacy_comments=legacy_comments
-        )
+        cleaned, configured_paths = clean_environment(original, legacy_comments=legacy_comments)
         if cleaned != original:
             replace_environment(path, cleaned)
             changed = True
@@ -221,15 +209,11 @@ def wait_for_platform() -> None:
         except (OSError, HTTPException):
             pass
         if time.monotonic() >= deadline:
-            raise RuntimeError(
-                "API and dashboard did not become ready after credential cleanup"
-            )
+            raise RuntimeError("API and dashboard did not become ready after credential cleanup")
         time.sleep(1)
 
 
-def refresh_service(
-    service: str, environment: Path, proc: Path = Path("/proc")
-) -> bool:
+def refresh_service(service: str, environment: Path, proc: Path = Path("/proc")) -> bool:
     """Refresh an active unit that still has a retired entry in its environment."""
     pid = subprocess.check_output(
         ["systemctl", "show", "--property=MainPID", "--value", service], text=True
@@ -245,14 +229,11 @@ def refresh_service(
             return b""
 
     # The launcher can load dotenv values only into its two service processes.
-    children = (
-        read_if_alive(proc / pid / "task" / pid / "children").decode("ascii").split()
-    )
+    children = read_if_alive(proc / pid / "task" / pid / "children").decode("ascii").split()
     for process in [pid, *children]:
         entries = read_if_alive(proc / process / "environ").split(b"\0")
         if any(
-            is_retired(entry.partition(b"=")[0].decode("ascii", "replace"))
-            for entry in entries
+            is_retired(entry.partition(b"=")[0].decode("ascii", "replace")) for entry in entries
         ):
             if not environment.is_file():
                 raise FileNotFoundError(environment)

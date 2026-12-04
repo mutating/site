@@ -62,10 +62,7 @@ def test_origin_credentials_are_retired_after_acceptance():
     """Remove the retired credentials only during the explicit post-cutover operation."""
     tasks = origin_cleanup("origin-credentials")
     assert len(tasks) == 2
-    assert all(
-        "never" in task["tags"] and "origin-artifacts" not in task["tags"]
-        for task in tasks
-    )
+    assert all("never" in task["tags"] and "origin-artifacts" not in task["tags"] for task in tasks)
     assert tasks[0]["no_log"] is True
     assert "become_user" not in tasks[0]
     assert tasks[0]["ansible.builtin.script"] == {
@@ -84,9 +81,7 @@ def test_origin_credentials_are_retired_after_acceptance():
         .split("## CI", 1)[0]
     )
     assert "setup-proxy.yml" in upgrade
-    assert upgrade.index("повторное подключение") < upgrade.index(
-        "--tags origin-credentials"
-    )
+    assert upgrade.index("повторное подключение") < upgrade.index("--tags origin-credentials")
 
 
 @pytest.mark.parametrize("storage_style", ["absolute", "relative", "continued"])
@@ -109,9 +104,7 @@ def test_origin_cleans_environment_and_enrollment_fallbacks(tmp_path, storage_st
     unrelated.mkdir(parents=True)
     unrelated_secret = unrelated / ".enrollment-secret"
     unrelated_secret.write_text("unrelated")
-    (releases / "linked-release").symlink_to(
-        tmp_path / "external", target_is_directory=True
-    )
+    (releases / "linked-release").symlink_to(tmp_path / "external", target_is_directory=True)
     shared = managed / "shared"
     shared.mkdir()
     shared_secret = shared / ".enrollment-secret"
@@ -160,6 +153,7 @@ def test_origin_cleans_environment_and_enrollment_fallbacks(tmp_path, storage_st
 
 
 def test_origin_removes_fallback_without_environment(tmp_path):
+    """Remove the fallback credential when the environment file is missing."""
     managed = tmp_path / "managed"
     managed.mkdir()
     secret = managed / ".enrollment-secret"
@@ -177,6 +171,7 @@ def test_origin_removes_fallback_without_environment(tmp_path):
 
 
 def test_origin_cleans_the_managed_environment_backup(tmp_path):
+    """Remove retired credentials from the managed backup and its storage."""
     environment = tmp_path / "throng.env"
     environment.write_text("KEEP=current\n")
     old_storage = tmp_path / "previous-storage"
@@ -210,6 +205,7 @@ def test_origin_cleans_the_managed_environment_backup(tmp_path):
 
 
 def test_origin_can_run_on_system_python_38(tmp_path):
+    """Remove a retired setting when the cleanup runs under Python 3.8."""
     python = shutil.which("python3.8")
     if python is None:
         pytest.skip("System Python 3.8 is unavailable")
@@ -260,6 +256,7 @@ def test_origin_single_quotes_treat_backslash_literally(tmp_path, contents, reta
 
 @pytest.mark.parametrize("first_retired", [True, False])
 def test_origin_preserves_crlf_boundaries_after_an_escape(tmp_path, first_retired):
+    """Preserve CRLF boundaries around a backslash at the end of an assignment."""
     environment = tmp_path / "throng.env"
     if first_retired:
         retained = b"KEEP=value\r\n"
@@ -284,6 +281,7 @@ def test_origin_preserves_crlf_boundaries_after_an_escape(tmp_path, first_retire
 
 
 def test_origin_environment_records_can_join_multiple_quoted_segments(tmp_path):
+    """Resolve a storage path split across adjacent quoted segments."""
     managed = tmp_path / "managed"
     storage = tmp_path / "custom" / "data directory"
     storage.mkdir(parents=True)
@@ -294,9 +292,7 @@ def test_origin_environment_records_can_join_multiple_quoted_segments(tmp_path):
         f"THRONG_STORAGE_PATH=\"{storage.parent}/\" '{storage.name}/artifacts'\n"
         "KEEP=\"first\" 'second\nTHRONG_ENROLLMENT_SECRET=literal\nthird'\n"
     )
-    environment.write_text(
-        "THRONG_ENROLLMENT_SECRET=\"first\" 'second\nthird'\n" + retained
-    )
+    environment.write_text("THRONG_ENROLLMENT_SECRET=\"first\" 'second\nthird'\n" + retained)
 
     result = subprocess.check_output(
         [
@@ -314,6 +310,7 @@ def test_origin_environment_records_can_join_multiple_quoted_segments(tmp_path):
 
 
 def test_origin_keeps_a_separator_after_a_continued_comment(tmp_path):
+    """Keep the following assignment visible to systemd after a continued comment."""
     environment = tmp_path / "throng.env"
     comment = "# Older systemd continues this comment\\\n"
     setting = "THRONG_ALLOW_REGISTRATION=false\n"
@@ -335,6 +332,7 @@ def test_origin_keeps_a_separator_after_a_continued_comment(tmp_path):
 
 
 def test_origin_cleans_configured_paths_for_both_systemd_comment_behaviors(tmp_path):
+    """Remove credentials from storage paths reachable under either comment rule."""
     first, second = tmp_path / "first", tmp_path / "second"
     for directory in (first, second):
         directory.mkdir()
@@ -360,17 +358,14 @@ def test_origin_cleans_configured_paths_for_both_systemd_comment_behaviors(tmp_p
         == b"removed\n"
     )
     assert environment.read_text() == configuration
-    assert not any(
-        (directory / ".enrollment-secret").exists() for directory in (first, second)
-    )
+    assert not any((directory / ".enrollment-secret").exists() for directory in (first, second))
 
 
-@pytest.mark.parametrize(
-    ("version", "legacy"), [("252.39-1~deb12u1", True), ("v254.1", False)]
-)
+@pytest.mark.parametrize(("version", "legacy"), [("252.39-1~deb12u1", True), ("v254.1", False)])
 def test_origin_uses_the_running_systemd_comment_rules(
     tmp_path, monkeypatch, capsys, version, legacy
 ):
+    """Apply the running systemd manager's comment rules to environment cleanup."""
     main = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["main"]
     manager = ["systemctl", "show", "--property=Version", "--value"]
     main_pid = ["systemctl", "show", "--property=MainPID", "--value", "throng.service"]
@@ -388,9 +383,7 @@ def test_origin_uses_the_running_systemd_comment_rules(
     original = first_line + "THRONG_ENROLLMENT_SECRET=fake\n" + last_line
     environment.write_text(original)
 
-    main(
-        [str(environment), str(tmp_path), str(tmp_path / "releases"), "throng.service"]
-    )
+    main([str(environment), str(tmp_path), str(tmp_path / "releases"), "throng.service"])
     result = capsys.readouterr().out
     if legacy:
         assert result == "removed\n"
@@ -405,6 +398,7 @@ def test_origin_uses_the_running_systemd_comment_rules(
 
 
 def test_origin_cleanup_uses_the_activation_lock(tmp_path, monkeypatch):
+    """Acquire the activation lock before changing the environment or credentials."""
     main = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["main"]
     monkeypatch.setattr(subprocess, "check_output", Mock(side_effect=["252\n", "0\n"]))
     environment = tmp_path / "throng.env"
@@ -443,6 +437,7 @@ def test_origin_cleanup_uses_the_activation_lock(tmp_path, monkeypatch):
 def test_cleanup_refreshes_only_the_active_service_with_retired_environment(
     tmp_path, monkeypatch, pid, entries, child_entries, expected
 ):
+    """Refresh an active unit when its main process or a child has a retired setting."""
     refresh = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["refresh_service"]
     process = tmp_path / pid
     process.mkdir()
@@ -455,9 +450,7 @@ def test_cleanup_refreshes_only_the_active_service_with_retired_environment(
     (child / "environ").write_bytes(child_entries)
     show = Mock(return_value=pid + "\n")
     restart = Mock()
-    probe = Mock(
-        side_effect=lambda *_args, **_kwargs: nullcontext(SimpleNamespace(status=200))
-    )
+    probe = Mock(side_effect=lambda *_args, **_kwargs: nullcontext(SimpleNamespace(status=200)))
     monkeypatch.setattr(subprocess, "check_output", show)
     monkeypatch.setattr(subprocess, "run", restart)
     monkeypatch.setattr(urllib.request, "urlopen", probe)
@@ -469,9 +462,7 @@ def test_cleanup_refreshes_only_the_active_service_with_retired_environment(
         text=True,
     )
     if expected:
-        restart.assert_called_once_with(
-            ["systemctl", "try-restart", "throng.service"], check=True
-        )
+        restart.assert_called_once_with(["systemctl", "try-restart", "throng.service"], check=True)
         assert [request.args[0] for request in probe.call_args_list] == [
             "http://127.0.0.1:8000/health/ready",
             "http://127.0.0.1:8001/login",
@@ -482,9 +473,8 @@ def test_cleanup_refreshes_only_the_active_service_with_retired_environment(
 
 
 @pytest.mark.parametrize("dashboard_recovers", [True, False])
-def test_cleanup_checks_readiness_after_refresh(
-    tmp_path, monkeypatch, dashboard_recovers
-):
+def test_cleanup_checks_readiness_after_refresh(tmp_path, monkeypatch, dashboard_recovers):
+    """Wait for both the API and dashboard to recover after a refresh."""
     refresh = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["refresh_service"]
     environment = tmp_path / "throng.env"
     environment.touch()
@@ -517,6 +507,7 @@ def test_cleanup_checks_readiness_after_refresh(
 
 
 def test_cleanup_ignores_a_child_exiting_during_inspection(tmp_path, monkeypatch):
+    """Handle a child that exits while its environment is being read."""
     refresh = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["refresh_service"]
     process = tmp_path / "42"
     process.mkdir()
@@ -536,9 +527,8 @@ def test_cleanup_ignores_a_child_exiting_during_inspection(tmp_path, monkeypatch
     assert not refresh("throng.service", tmp_path / "throng.env", tmp_path)
 
 
-def test_cleanup_does_not_stop_the_running_service_without_its_environment(
-    tmp_path, monkeypatch
-):
+def test_cleanup_does_not_stop_the_running_service_without_its_environment(tmp_path, monkeypatch):
+    """Require the EnvironmentFile before restarting an active unit."""
     refresh = runpy.run_path(str(ORIGIN_CREDENTIALS_SCRIPT))["refresh_service"]
     process = tmp_path / "42"
     process.mkdir()
