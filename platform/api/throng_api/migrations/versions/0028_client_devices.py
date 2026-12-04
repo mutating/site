@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from alembic import op
 
+from throng_api.migrations.device_links import legacy_device_link
+
 revision = "0028"
 down_revision = "0027"
 branch_labels = None
@@ -89,7 +91,10 @@ def upgrade():
 
     def link_account(device, user):
         key = (device, user)
-        if key in seen_accounts:
+        if (
+            key in seen_accounts
+            or connection.scalar(sa.select(users.c.id).where(users.c.id == user)) is None
+        ):
             return
         seen_accounts.add(key)
         connection.execute(
@@ -107,7 +112,10 @@ def upgrade():
     ).all():
         if not row.installation_id:
             continue
-        installation = str(UUID(str(row.installation_id)))
+        try:
+            installation = str(UUID(str(row.installation_id)))
+        except ValueError:
+            installation = str(row.installation_id).lower()
         device = known_devices.get(installation)
         if device is None:
             device = connection.execute(
@@ -127,21 +135,12 @@ def upgrade():
         )
         link_account(device, row.actor_id)
 
-    match = devices.c.id == computers.c.device_id
-    if sqlite:
-
-        def uuid_key(column):
-            return sa.func.lower(
-                sa.func.replace(sa.func.replace(sa.func.replace(column, "-", ""), "{", ""), "}", "")
-            )
-
-        match = uuid_key(devices.c.id) == uuid_key(computers.c.device_id)
     for row in connection.execute(
         sa.select(
             devices.c.id.label("device_id"),
             computers.c.registered_by_user_id,
             computers.c.connected_user_id,
-        ).select_from(computers.join(devices, match))
+        ).select_from(computers.join(devices, legacy_device_link(connection, computers, devices)))
     ):
         for user_id in {row.registered_by_user_id, row.connected_user_id} - {None}:
             link_account(row.device_id, user_id)

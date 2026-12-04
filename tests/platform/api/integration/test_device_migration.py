@@ -560,6 +560,55 @@ async def test_artifact_foreign_keys_have_indexes(migration_database):
         assert specs <= indexes[table_name]
 
 
+@pytest.mark.parametrize("second_spelling", [False, True])
+async def test_device_backfill_keeps_the_unique_legacy_sqlite_link(
+    migration_database, alembic_config, second_spelling
+):
+    """Resolve a compact reference to its stored key only when the match is unique."""
+    if migration_database.engine.dialect.name != "sqlite":
+        pytest.skip("PostgreSQL stores normalized UUID values")
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0027")
+    user, device, computer = str(uuid4()), uuid4(), str(uuid4())
+    async with migration_database.engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'device@example.com', 'hash', '', '', '')"
+            ),
+            {"id": user},
+        )
+        spellings = [str(device)]
+        if second_spelling:
+            spellings.append("{" + str(device).upper() + "}")
+        await connection.execute(
+            text(
+                "INSERT INTO physical_devices (id, identity_hash, created_at) "
+                "VALUES (:id, :hash, CURRENT_TIMESTAMP)"
+            ),
+            [{"id": spelling, "hash": uuid4().hex} for spelling in spellings],
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO computers "
+                "(id, created_at, registered_by_user_id, os, architecture, runtime, "
+                "disk_bytes, reserved_disk, enabled, online, accepting_work, "
+                "capacity_revision, default_isolation, network_enabled, internet_only, device_id) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :user, 'linux', 'amd64', 'oci', "
+                "4096, 0, TRUE, FALSE, TRUE, -1, 'vm', FALSE, TRUE, :device)"
+            ),
+            {"id": computer, "user": user, "device": device.hex},
+        )
+
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "0028")
+    async with migration_database.engine.connect() as connection:
+        linked = (
+            await connection.execute(text("SELECT device_id, user_id FROM device_accounts"))
+        ).all()
+    assert linked == ([] if second_spelling else [(str(device), user)])
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+
+
 async def test_agent_credential_issuer_is_backfilled_from_computer_registrant(
     migration_database, alembic_config
 ):
