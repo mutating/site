@@ -1,4 +1,4 @@
-import type { Company, Invitation } from "./types";
+import type { Company, Invitation, Role } from "./types";
 
 export type OrganizationEntry =
   | {
@@ -86,6 +86,34 @@ export function organizationEntries(
         b.kind === "company" ? b.id : b.invitation.company_id,
       ),
   );
+}
+
+export type OrganizationRowLabels = {
+  invitationSubtitle: string;
+  roles: Record<Role, string>;
+};
+
+export function organizationRoleLabel(
+  role: string | null | undefined,
+  labels: Record<Role, string>,
+): string {
+  if (role && Object.hasOwn(labels, role)) return labels[role as Role];
+  return role ?? "";
+}
+
+/**
+ * Membership rows need no subtitle: the role badge already describes the
+ * relationship. A pending invitation instead names the role it offers.
+ */
+export function organizationRowSubtitle(
+  entry: OrganizationEntry,
+  labels: OrganizationRowLabels,
+): string | undefined {
+  if (entry.kind === "company") return undefined;
+  const role = organizationRoleLabel(entry.invitation.role, labels.roles);
+  return role
+    ? labels.invitationSubtitle.replace("{role}", role)
+    : undefined;
 }
 
 export const ORGANIZATIONS_PAGE_SIZE = 20;

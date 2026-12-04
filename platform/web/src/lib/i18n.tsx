@@ -317,6 +317,10 @@ const messages = {
     "Create an organization or accept an invitation. All your teams will appear in one list.",
   ],
   sharedWorkspace: ["Общее рабочее пространство", "Shared workspace"],
+  invitationRoleSubtitle: [
+    "Приглашение на роль: {role}",
+    "Invitation to the {role} role",
+  ],
   invitedOrganization: ["Приглашение", "Invited"],
   createOrganizationLead: [
     "Дайте название общему пространству команды.",
@@ -784,7 +788,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         language,
         setLanguage,
         locale: language === "ru" ? "ru-RU" : "en-US",
-        t: (key) => messages[key][language === "ru" ? 0 : 1],
+        t: (key) =>
+          messages[key]?.[language === "ru" ? 0 : 1] ?? String(key),
       }}
     >
       {children}

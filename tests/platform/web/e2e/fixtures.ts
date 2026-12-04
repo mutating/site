@@ -2,6 +2,7 @@ import {
   test as base,
   expect,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -146,3 +147,36 @@ export const test = base.extend<{ account: Account }>({
   },
 });
 export { expect };
+
+/** Effective visibility includes ancestor opacity and filter-based hiding. */
+export async function effectivelyVisible(locator: Locator) {
+  return locator.evaluate((element) => {
+    const transparent = (value: string) => {
+      if (value === "transparent") return true;
+      const match = /rgba?\(([^)]+)\)/.exec(value);
+      if (!match) return false;
+      const parts = match[1].split(",").map(Number);
+      return parts.length === 4 && parts[3] === 0;
+    };
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        Number(style.opacity) === 0
+      )
+        return false;
+      const match = /opacity\(\s*([0-9.]+)(%?)\s*\)/.exec(style.filter);
+      if (match && Number(match[1]) / (match[2] ? 100 : 1) === 0)
+        return false;
+      if (
+        transparent(style.color) ||
+        transparent(style.getPropertyValue("-webkit-text-fill-color"))
+      )
+        return false;
+      if (style.clipPath !== "none") return false;
+    }
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+}

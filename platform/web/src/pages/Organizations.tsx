@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import { api, json } from "../lib/api";
+import { api, ApiError, json } from "../lib/api";
 import { useReloadOnComputerPoolChange } from "../lib/compute";
+import { useRefreshWhileVisible } from "../lib/useData";
 import { notifyOrganizationChange, useOrganizationDirectory } from "../lib/useOrganizationDirectory";
 import { useSession } from "../lib/session";
 import { useI18n, type MessageKey } from "../lib/i18n";
@@ -9,6 +10,8 @@ import { organizationImagePath } from "../lib/organizationImages";
 import {
   ORGANIZATIONS_PAGE_SIZE,
   organizationPage,
+  organizationRoleLabel,
+  organizationRowSubtitle,
   organizationSearchParams,
 } from "../lib/organizations";
 import type { Company, Invitation } from "../lib/types";
@@ -27,6 +30,7 @@ export function Organizations() {
   const page = organizationPage(params);
   const state = useOrganizationDirectory(userId, query, page);
   useReloadOnComputerPoolChange(userId, state.reload);
+  useRefreshWhileVisible(state.reload);
   const activeView = useRef<{ userId: string; locationKey: string } | null>(null);
   useLayoutEffect(() => {
     activeView.current = { userId, locationKey };
@@ -38,6 +42,14 @@ export function Organizations() {
   const [message, setMessage] = useState<MessageKey | null>(null);
   const [busyInvitation, setBusyInvitation] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState<unknown>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const focusedInvitation = useRef<string | null>(null);
+  const pendingFocus = useRef<
+    | { kind: "invitation"; id: string }
+    | { kind: "action"; id: string; action: "accept" | "decline" }
+    | { kind: "directory" }
+    | null
+  >(null);
   const entries = state.data?.entries ?? [];
   const totalPages = Math.max(
     1,
@@ -55,27 +67,120 @@ export function Organizations() {
       updatePage(totalPages, true);
   }, [state.loading, state.error, outsidePages, totalPages, params, setParams, connectedPoolOrigin]);
   const number = (value: number) => value.toLocaleString(locale);
+  const rowLabels = {
+    invitationSubtitle: t("invitationRoleSubtitle"),
+    roles: { creator: t("creator"), admin: t("admin"), user: t("user") },
+  };
+  const nextFocusTarget = (invitation: Invitation) => {
+    const invitations = entries.filter((entry) => entry.kind === "invitation");
+    const index = invitations.findIndex((entry) => entry.id === invitation.id);
+    const next = invitations[index + 1] ?? invitations[index - 1];
+    return next
+      ? ({ kind: "invitation" as const, id: next.id })
+      : ({ kind: "directory" as const });
+  };
+  useLayoutEffect(() => {
+    if (busyInvitation) return;
+    const focusAction = (id: string, action: "accept" | "decline") => {
+      const row = document.querySelector<HTMLElement>(
+        `[data-invitation-id="${CSS.escape(id)}"]`,
+      );
+      const button = row?.querySelector<HTMLButtonElement>(
+        `[data-action="${action}"]`,
+      );
+      if (!button) return false;
+      button.focus();
+      return true;
+    };
+    const target = pendingFocus.current;
+    if (target) {
+      pendingFocus.current = null;
+      if (target.kind === "invitation") {
+        const row = document.querySelector<HTMLElement>(
+          `[data-invitation-id="${CSS.escape(target.id)}"]`,
+        );
+        const button = row?.querySelector<HTMLButtonElement>(
+          '[data-action="accept"]',
+        );
+        if (button) {
+          button.focus();
+          return;
+        }
+      } else if (target.kind === "action") {
+        if (focusAction(target.id, target.action)) return;
+      }
+      searchRef.current?.focus();
+      return;
+    }
+    const focused = focusedInvitation.current;
+    if (!focused) return;
+    if (
+      entries.some(
+        (entry) => entry.kind === "invitation" && entry.id === focused,
+      )
+    )
+      return;
+    focusedInvitation.current = null;
+    if (document.activeElement !== document.body) return;
+    searchRef.current?.focus();
+  }, [entries, busyInvitation]);
 
   async function invitationAction(
     invitation: Invitation,
     kind: "accept" | "decline",
+    keyboard: boolean,
   ) {
     if (busyInvitation) return;
+    const initiatingRow = document.querySelector<HTMLElement>(
+      `[data-invitation-id="${CSS.escape(invitation.id)}"]`,
+    );
+    const focusWasInRow =
+      initiatingRow?.contains(document.activeElement) ?? false;
+    if (!keyboard) focusedInvitation.current = null;
     setBusyInvitation(invitation.id);
     setInvitationError(null);
     setMessage(null);
     try {
       await api(`invitations/${invitation.id}/${kind}`, json("POST"));
+      const focusLost =
+        (initiatingRow?.contains(document.activeElement) ?? false) ||
+        document.activeElement === document.body;
+      pendingFocus.current =
+        keyboard && focusWasInRow && focusLost
+          ? nextFocusTarget(invitation)
+          : null;
       state.remove(invitation.company_id);
       setMessage(
         kind === "accept" ? "invitationAccepted" : "invitationDeclined",
       );
-      if (kind === "accept") {
-        notifyOrganizationChange({ type: "membersChanged", userId, companyId: invitation.company_id, source: Symbol() });
-      } else {
-        state.reload();
-      }
+      notifyOrganizationChange(
+        kind === "accept"
+          ? { type: "membersChanged", userId, companyId: invitation.company_id, source: Symbol() }
+          : { type: "invitationsChanged", userId, companyId: invitation.company_id, source: Symbol() },
+      );
     } catch (error) {
+      const stale =
+        error instanceof ApiError &&
+        (error.status === 404 ||
+          error.status === 410 ||
+          (kind === "accept" && error.status === 409));
+      const focusLost =
+        (initiatingRow?.contains(document.activeElement) ?? false) ||
+        document.activeElement === document.body;
+      if (stale) {
+        pendingFocus.current =
+          keyboard && focusWasInRow && focusLost
+            ? { kind: "directory" }
+            : null;
+        state.remove(invitation.company_id);
+        state.reload();
+      } else if (keyboard && focusWasInRow && focusLost) {
+        pendingFocus.current = {
+          kind: "action",
+          id: invitation.id,
+          action: kind,
+        };
+      }
       setInvitationError(error);
     } finally {
       setBusyInvitation(null);
@@ -83,7 +188,15 @@ export function Organizations() {
   }
 
   return (
-    <div className="organizations-page">
+    <div
+      className="organizations-page"
+      onFocus={(event) => {
+        const row = (event.target as Element).closest<HTMLElement>(
+          "[data-invitation-id]",
+        );
+        focusedInvitation.current = row?.dataset.invitationId ?? null;
+      }}
+    >
       <Heading
         index={`04 / ${t("organizations")}`}
         title={t("organizations")}
@@ -123,6 +236,7 @@ export function Organizations() {
         <div className="organization-search">
           <Icon name="search" size={19} />
           <input
+            ref={searchRef}
             type="search"
             aria-label={t("searchOrganizations")}
             placeholder={t("searchOrganizations")}
@@ -146,7 +260,11 @@ export function Organizations() {
             {t(message)}
           </p>
         )}
-        <ErrorBox error={invitationError} conflict="invitationConflict" />
+        <ErrorBox
+          error={invitationError}
+          conflict="invitationConflict"
+          notFound="invitationUnavailable"
+        />
         <ErrorBox error={state.error} retry={state.reload} />
         {!state.data || outsidePages ? (
           state.loading ? (
@@ -161,8 +279,15 @@ export function Organizations() {
               const content = (
                 <OrganizationRowContent
                   name={name}
-                  subtitle={pending ? t(entry.invitation.role) : t("sharedWorkspace")}
-                  role={pending ? t("invitedOrganization") : t(entry.company.my_role)}
+                  subtitle={organizationRowSubtitle(entry, rowLabels)}
+                  role={
+                    pending
+                      ? t("invitedOrganization")
+                      : organizationRoleLabel(
+                          entry.company.my_role,
+                          rowLabels.roles,
+                        )
+                  }
                   avatarPath={pending ? null : organizationImagePath(entry.company, "avatar")}
                   memberCount={row.member_count}
                   computerCount={entry.computerCount}
@@ -176,6 +301,7 @@ export function Organizations() {
                   aria-label={name}
                   data-kind={entry.kind}
                   data-group={entry.group}
+                  data-invitation-id={pending ? entry.id : undefined}
                 >
                   {pending ? (
                     <>
@@ -183,9 +309,14 @@ export function Organizations() {
                       <div className="invitation-actions">
                         <button
                           className="button primary compact"
+                          data-action="accept"
                           disabled={!!busyInvitation}
-                          onClick={() =>
-                            invitationAction(entry.invitation, "accept")
+                          onClick={(event) =>
+                            invitationAction(
+                              entry.invitation,
+                              "accept",
+                              event.detail === 0,
+                            )
                           }
                         >
                           {t(
@@ -196,9 +327,14 @@ export function Organizations() {
                         </button>
                         <button
                           className="text-button"
+                          data-action="decline"
                           disabled={!!busyInvitation}
-                          onClick={() =>
-                            invitationAction(entry.invitation, "decline")
+                          onClick={(event) =>
+                            invitationAction(
+                              entry.invitation,
+                              "decline",
+                              event.detail === 0,
+                            )
                           }
                         >
                           {t("declineInvitation")}

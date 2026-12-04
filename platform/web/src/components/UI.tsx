@@ -186,12 +186,14 @@ export function ErrorBox({
   retryRef,
   retryLabel = "retry",
   conflict = "conflict",
+  notFound = "notFound",
 }: {
   error: unknown;
   retry?: () => void;
   retryRef?: RefObject<HTMLButtonElement | null>;
   retryLabel?: MessageKey;
   conflict?: MessageKey;
+  notFound?: MessageKey;
 }) {
   const { t } = useI18n();
   if (!error) return null;
@@ -210,7 +212,7 @@ export function ErrorBox({
               : "unavailable";
   if (error instanceof ApiError && error.detail === "Registration is disabled")
     key = "registrationDisabled";
-  if (status === 404) key = "notFound";
+  if (status === 404) key = notFound;
   if (status === 410) key = "invitationUnavailable";
   if (
     error instanceof ApiError &&
