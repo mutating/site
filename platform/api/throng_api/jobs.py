@@ -14,6 +14,7 @@ from throng_api.execution import (
     replay,
     request_cancel,
 )
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.models import (
     AgentTask,
     Artifact,
@@ -83,7 +84,10 @@ async def create_isolate(data: IsolateCreate, request: Request, idempotency_key:
         artifact = await owned(session, Artifact, data.state_artifact_id, principal)
         if (artifact.user_id, artifact.company_id) != (owner["user_id"], owner["company_id"]):
             raise HTTPException(422, "Initial state must have the same owner as the isolate")
-        if artifact.size_bytes > data.disk_bytes:
+        file = await SqliteFileStorage(session).read_metadata(artifact.file_id)
+        if file is None or not file.has_content:
+            raise HTTPException(503, "Artifact storage is unavailable")
+        if file.size_bytes > data.disk_bytes:
             raise HTTPException(422, "Requested disk is smaller than the uploaded initial state")
         now = request.app.state.clock()
         values = data.model_dump(exclude={"company_id", "state_artifact_id"})

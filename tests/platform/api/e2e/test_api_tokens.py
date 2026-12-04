@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from tests.platform.api.token_helpers import move_to_legacy
 from throng_api.models import AccessToken, TokenOwnership
@@ -323,12 +323,57 @@ async def test_personal_api_token_cannot_issue_or_move_organization_credentials(
         json={"company_id": company["id"]},
     )
     assert response.status_code == 403, response.text
+    company_owner = await api.post("/v1/token-ownerships", json={"company_id": company["id"]})
+    assert company_owner.status_code == 201, company_owner.text
+    company_token = await api.post(
+        "/v1/access-tokens",
+        json={
+            "ownership_id": company_owner.json()["id"],
+            "name": "Company credential",
+            "scopes": ["read"],
+        },
+    )
+    assert company_token.status_code == 201, company_token.text
+    token_path = f"/v1/access-tokens/{company_token.json()['id']}"
+    owner_path = f"/v1/token-ownerships/{company_owner.json()['id']}"
+    assert (
+        await client.patch(token_path, headers=headers, json={"revoke": True})
+    ).status_code == 403
+    assert (await client.delete(token_path, headers=headers)).status_code == 403
+    assert (await client.delete(owner_path, headers=headers)).status_code == 403
+    assert (await api.get(token_path)).status_code == 200
+    assert (await api.get(owner_path)).status_code == 200
     response = await client.post(
         "/v1/api-tokens",
         headers=headers,
         json={"user_id": user["id"], "name": "Personal credential", "scopes": ["read"]},
     )
     assert response.status_code == 201, response.text
+
+
+async def test_legacy_spelled_token_ownership_can_be_deleted(api, app):
+    """A legacy token-ownership PK can be deleted through the API.
+
+    Why: normalized lookup must not leave an orphaned organization ownership.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    owner = await api.post("/v1/token-ownerships", json={"user_id": None, "company_id": None})
+    if owner.status_code == 422:
+        me = (await api.get("/v1/users/me")).json()
+        owner = await api.post("/v1/token-ownerships", json={"user_id": me["id"]})
+    assert owner.status_code == 201, owner.text
+    ownership_id = owner.json()["id"]
+    async with app.state.db.write() as session:
+        await session.execute(
+            text("UPDATE token_ownerships SET id = :legacy WHERE id = :stored"),
+            {
+                "legacy": "{" + ownership_id.upper() + "}",
+                "stored": ownership_id.replace("-", "").lower(),
+            },
+        )
+    assert (await api.delete(f"/v1/token-ownerships/{ownership_id}")).status_code == 204
+    assert (await api.get(f"/v1/token-ownerships/{ownership_id}")).status_code == 404
 
 
 async def test_legacy_personal_credentials_keep_company_token_authority(

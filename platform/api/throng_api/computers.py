@@ -16,7 +16,6 @@ from throng_api.availability import (
 )
 from throng_api.database import (
     COMPUTER_POOL_CHECK_REVISION_HEADER,
-    company_query_id,
     current_revision,
 )
 from throng_api.execution import invalidate_computer, remember, replay
@@ -29,6 +28,7 @@ from throng_api.models import (
     ComputerOwnership,
     ConnectionState,
     Membership,
+    visible_uuid,
 )
 from throng_api.permissions import effective_permissions
 from throng_api.resource_history import report_owner
@@ -60,6 +60,7 @@ from throng_api.security import (
     owner_values,
     personal,
     secret,
+    uuid_key_sql,
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError, platform_redirect
@@ -82,15 +83,16 @@ def computer_view(computer, now):
 
 def connected_to_account(user_id):
     """Computers connected to an account, including installations not yet pooled."""
+    user_key = visible_uuid(user_id).replace("-", "").replace("{", "").replace("}", "").lower()
     return (
         select(Computer, ComputerOwnership)
         .outerjoin(ComputerOwnership, ComputerOwnership.computer_id == Computer.id)
         .where(
-            Computer.connected_user_id == user_id,
+            uuid_key_sql(Computer.connected_user_id) == user_key,
             or_(
                 ComputerOwnership.id.is_(None),
                 ComputerOwnership.user_id.is_(None),
-                ComputerOwnership.user_id == user_id,
+                uuid_key_sql(ComputerOwnership.user_id) == user_key,
             ),
         )
     )
@@ -223,7 +225,7 @@ def pool_change_payload(computer_id, data):
 
 def check_expected_account(principal, expected_user_id):
     user_id = personal(principal)
-    if expected_user_id is not None and str(expected_user_id) != user_id:
+    if expected_user_id is not None and visible_uuid(expected_user_id) != visible_uuid(user_id):
         raise HTTPException(403, "The operation belongs to another account")
     return user_id
 
@@ -520,9 +522,7 @@ async def list_computers(
                 session, principal, company_id, include_membership_id=True
             )
             response.headers.update(organization_membership_headers(principal, membership))
-            ownership = owned_filter(
-                ComputerOwnership, principal, company_id=company_query_id(session, company_id)
-            )
+            ownership = owned_filter(ComputerOwnership, principal, company_id=membership.company_id)
         elif user_id is not None:
             owner_user, _ = await report_owner(session, principal, user_id=user_id)
             ownership = ComputerOwnership.user_id == owner_user
@@ -633,7 +633,13 @@ async def rotate_credential(
             delete(AgentCredential).where(AgentCredential.computer_id == computer.id)
         )
         raw = secret("agt_")
-        session.add(AgentCredential(computer_id=computer.id, token_hash=digest(raw)))
+        session.add(
+            AgentCredential(
+                computer_id=computer.id,
+                token_hash=digest(raw),
+                created_by_user_id=principal.actor_id,
+            )
+        )
         return {"computer_id": computer.id, "token": raw}
 
 
@@ -708,21 +714,25 @@ async def update_owner(
         values = await validate_owner(session, principal, data)
         computer = await session.get(Computer, row.computer_id)
         now = request.app.state.clock()
-        await disconnect_idle(session, computer, now)
-        await advance_connection(session, computer.id)
         before = (row.user_id, row.company_id)
+        after = (values["user_id"], values["company_id"])
+        changed = before != after
+        if changed:
+            await disconnect_idle(session, computer, now)
+            await advance_connection(session, computer.id)
         for key, value in values.items():
             setattr(row, key, value)
         row.revision = await current_revision(session)
         await session.flush()
-        await transfer_resources(
-            session,
-            computer,
-            before,
-            (row.user_id, row.company_id),
-            now,
-            principal.actor_id,
-        )
+        if changed:
+            await transfer_resources(
+                session,
+                computer,
+                before,
+                after,
+                now,
+                principal.actor_id,
+            )
         return public(row)
 
 
@@ -734,8 +744,8 @@ def check_expected_owner(owner, company_id, user_id, revision):
             raise ProtocolError("computer_pool_changed", "Computer pool changed")
         return
     if (
-        (company_id is not None and owner.company_id != str(company_id))
-        or (user_id is not None and owner.user_id != str(user_id))
+        (company_id is not None and visible_uuid(owner.company_id) != visible_uuid(company_id))
+        or (user_id is not None and visible_uuid(owner.user_id) != visible_uuid(user_id))
         or (revision is not None and owner.revision != revision)
     ):
         raise ProtocolError("computer_pool_changed", "Computer pool changed")

@@ -45,6 +45,7 @@ async def grant_allowed(session, principal, company_id, role, permissions):
     issuer = await company_access(session, principal, company_id, permission="members.manage")
     personal(principal)
     check_grant(issuer, role, permissions)
+    return issuer
 
 
 def check_grant(issuer, role, permissions):

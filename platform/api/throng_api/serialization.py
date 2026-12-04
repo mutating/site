@@ -1,6 +1,43 @@
+from pydantic import BaseModel, model_serializer
 from sqlalchemy import inspect
 
-from throng_api.models import Computer
+from throng_api.models import Computer, visible_uuid
+
+OWNER_FIELDS = {
+    "id",
+    "user_id",
+    "company_id",
+    "created_by",
+    "created_by_user_id",
+    "registered_by_user_id",
+    "connected_user_id",
+    "device_id",
+    "computer_id",
+    "pool_membership_id",
+    "isolate_id",
+    "ownership_id",
+    "authorized_by",
+    "actor_id",
+    "my_membership_id",
+    "invitee_user_id",
+    "accepted_by_user_id",
+}
+
+
+def _visible_field(value):
+    return visible_uuid(value) if isinstance(value, str) else value
+
+
+class VisibleUUIDs(BaseModel):
+    """Serialize internal SQLite stored-owner sentinels as canonical UUIDs."""
+
+    @model_serializer(mode="wrap")
+    def _serialize_visible(self, handler):
+        return {
+            key: _visible_field(item) if key in OWNER_FIELDS else item
+            for key, item in handler(self).items()
+        }
+
 
 HIDDEN = {
     "password_hash",
@@ -10,6 +47,9 @@ HIDDEN = {
     "storage_key",
     "avatar_data",
     "background_data",
+    "avatar_file_id",
+    "background_file_id",
+    "file_id",
     "name_search",
     "credentials",
     "tokens",
@@ -21,11 +61,12 @@ HIDDEN = {
 
 
 def public(row):
-    values = {
-        column.key: getattr(row, column.key)
-        for column in inspect(type(row)).columns
-        if column.key not in HIDDEN
-    }
+    values = {}
+    for column in inspect(type(row)).columns:
+        if column.key in HIDDEN:
+            continue
+        value = getattr(row, column.key)
+        values[column.key] = visible_uuid(value) if column.key in OWNER_FIELDS else value
     if isinstance(row, Computer):
         for name in (
             "cpu_millis",

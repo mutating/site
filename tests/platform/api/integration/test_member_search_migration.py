@@ -168,7 +168,7 @@ async def test_organization_ddl_follows_the_alembic_version_schema(
         db = inspect(connection)
         return (
             "name_search" in {field["name"] for field in db.get_columns("users", schema)},
-            "background_data" in {field["name"] for field in db.get_columns("companies", schema)},
+            "avatar_file_id" in {field["name"] for field in db.get_columns("companies", schema)},
             "ix_memberships_company_order"
             in {index["name"] for index in db.get_indexes("memberships", schema)},
         )

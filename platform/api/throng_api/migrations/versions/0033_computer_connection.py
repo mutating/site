@@ -52,9 +52,18 @@ def database_id(connection):
 
 def move_ci_selections(connection, computers, devices):
     mapping = {}
+    match = devices.c.id == computers.c.device_id
+    if connection.dialect.name == "sqlite":
+
+        def uuid_key(column):
+            return sa.func.lower(
+                sa.func.replace(sa.func.replace(sa.func.replace(column, "-", ""), "{", ""), "}", "")
+            )
+
+        match = uuid_key(devices.c.id) == uuid_key(computers.c.device_id)
     rows = connection.execute(
         sa.select(computers.c.id, devices.c.client_key)
-        .join(devices, devices.c.id == computers.c.device_id)
+        .join(devices, match)
         .where(computers.c.runtime == RUNTIME)
     )
     for old_id, key in rows:

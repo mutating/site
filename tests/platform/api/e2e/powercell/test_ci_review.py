@@ -12,7 +12,15 @@ from sqlalchemy import func, select
 
 from tests.platform.api.e2e.test_github import begin, connect
 from throng_api import ci, ci_controller
-from throng_api.models import Artifact, CIReservation, CIRoute, Command, GitHubAccount, Isolate
+from throng_api.models import (
+    Artifact,
+    CIReservation,
+    CIRoute,
+    Command,
+    FileRecord,
+    GitHubAccount,
+    Isolate,
+)
 
 from .test_ci import ci_peer as ci_peer
 from .test_ci import deliver, provision_only, ready_runner
@@ -406,7 +414,7 @@ async def test_disconnect_invalidates_pending_route_creation(api, ci_peer, app, 
     ci_peer.barrier = Barrier()
     async with app.state.db.read() as session:
         artifacts_before = await session.scalar(select(func.count()).select_from(Artifact))
-    files_before = set(app.state.settings.storage_path.iterdir())
+        files_before = await session.scalar(select(func.count()).select_from(FileRecord))
     creating = asyncio.create_task(api.post("/v1/github/routes", json=policy()))
     try:
         await asyncio.wait_for(entered.wait(), 3)
@@ -421,7 +429,7 @@ async def test_disconnect_invalidates_pending_route_creation(api, ci_peer, app, 
     async with app.state.db.read() as session:
         assert await session.scalar(select(func.count()).select_from(CIRoute)) == 0
         assert await session.scalar(select(func.count()).select_from(Artifact)) == artifacts_before
-    assert set(app.state.settings.storage_path.iterdir()) == files_before
+        assert await session.scalar(select(func.count()).select_from(FileRecord)) == files_before
 
 
 # Assertions: disconnect or a newer OAuth flow wins over an in-flight older

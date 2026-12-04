@@ -18,6 +18,13 @@ def migration_config(settings):
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
     config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+    # Migration 0034 imports legacy artifacts from this directory. Keep the
+    # value from Settings so a .env-only deployment migrates the right files.
+    config.set_main_option("throng_storage_path", str(settings.storage_path).replace("%", "%%"))
+    config.set_main_option(
+        "throng_allow_missing_legacy_files",
+        "true" if settings.allow_missing_legacy_files else "false",
+    )
     return config
 
 

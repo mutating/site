@@ -13,6 +13,7 @@ from throng_api.benchmark_schemas import (
 )
 from throng_api.permissions import Permission
 from throng_api.schemas import Role, Scope
+from throng_api.serialization import VisibleUUIDs
 
 CommandStatus = Literal[
     "queued",
@@ -27,7 +28,7 @@ CommandStatus = Literal[
 ]
 
 
-class Identity(BaseModel):
+class Identity(VisibleUUIDs):
     id: str
     created_at: datetime
 
@@ -50,7 +51,7 @@ class BenchmarkResult(Identity):
     aggregated_scores: BenchmarkAggregatedScores | None = None
 
 
-class Owner(BaseModel):
+class Owner(VisibleUUIDs):
     user_id: str | None
     company_id: str | None
 
@@ -71,7 +72,7 @@ class Company(Identity, CompanyAppearance):
     member_count: int = 0
 
 
-class MemberProfile(BaseModel):
+class MemberProfile(VisibleUUIDs):
     id: str
     first_name: str
     last_name: str
@@ -221,12 +222,12 @@ class RegisteredComputer(Computer):
     ownership: ComputerOwnership
 
 
-class ConnectedPool(BaseModel):
+class ConnectedPool(VisibleUUIDs):
     company_id: str | None
     name: str | None
 
 
-class ConnectedComputer(BaseModel):
+class ConnectedComputer(VisibleUUIDs):
     id: str
     name: str | None
     os: str
@@ -350,7 +351,7 @@ class AgentSession(BaseModel):
     lease_expires_at: datetime
 
 
-class AgentPoolOwner(BaseModel):
+class AgentPoolOwner(VisibleUUIDs):
     user_id: str | None
     company_id: str | None
 

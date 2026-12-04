@@ -269,6 +269,7 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
             AgentCredential(
                 computer_id=identifier,
                 token_hash=data.credential_hash,
+                created_by_user_id=principal.actor_id,
             )
         )
         return {"computer_id": identifier}

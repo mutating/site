@@ -6,7 +6,14 @@ from datetime import UTC, timedelta
 from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 
-from throng_api.models import AvailabilityBaseline, CapacityInterval, Computer, ComputerOwnership
+from throng_api.models import (
+    AvailabilityBaseline,
+    CapacityInterval,
+    Computer,
+    ComputerOwnership,
+    visible_uuid,
+)
+from throng_api.security import uuid_key_sql
 
 
 def active_computer_session(computer, now):
@@ -54,8 +61,8 @@ async def sync_capacity(session, computer, now):
     )
     value = (
         (
-            owner.user_id,
-            owner.company_id,
+            visible_uuid(owner.user_id),
+            visible_uuid(owner.company_id),
             min(computer.cpu_millis, computer.target_cpu)
             if computer.target_cpu is not None
             else computer.cpu_millis,
@@ -130,11 +137,20 @@ async def capacity_history(session, owner, start, end, now, *, include_free=Fals
     }
     if beginning >= ending:
         return response
-    condition = (
-        CapacityInterval.user_id == owner[0]
-        if owner[0]
-        else CapacityInterval.company_id == owner[1]
-    )
+    if session.bind.dialect.name == "sqlite":
+        key = visible_uuid(owner[0] if owner[0] else owner[1])
+        key = key.replace("-", "").replace("{", "").replace("}", "").lower()
+        condition = (
+            uuid_key_sql(CapacityInterval.user_id) == key
+            if owner[0]
+            else uuid_key_sql(CapacityInterval.company_id) == key
+        )
+    else:
+        condition = (
+            CapacityInterval.user_id == owner[0]
+            if owner[0]
+            else CapacityInterval.company_id == owner[1]
+        )
     stored_fields = ("cpu_millis", "memory_bytes", "cpu_occupied_millis", "memory_occupied_bytes")
     rows = await session.execute(
         select(

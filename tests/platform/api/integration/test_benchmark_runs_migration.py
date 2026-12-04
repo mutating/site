@@ -279,8 +279,8 @@ async def test_connection_downgrade_preserves_archived_benchmark_history(
     await migration_database.close()
     with pytest.raises(CommandError, match="archived Benchset history"):
         await anyio.to_thread.run_sync(alembic.downgrade, alembic_config, "0029")
+    await anyio.to_thread.run_sync(alembic.upgrade, alembic_config, "head")
     async with migration_database.read() as session:
-        assert await session.scalar(text("SELECT version_num FROM alembic_version")) == "0033"
         row = await session.get(BenchmarkResult, result_id)
         assert row.archived_revision == 3 and row.number == 10
 

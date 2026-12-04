@@ -9,10 +9,10 @@ from uuid import uuid4
 import httpx
 import pytest
 import yaml
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from tests.platform.api.e2e.test_github import connect
-from throng_api.models import Artifact, CIReservation, GitHubAccount
+from throng_api.models import Artifact, CIReservation, FileRecord, GitHubAccount
 
 from .test_ci import ci_peer as ci_peer_fixture
 from .test_ci import github as github_fixture
@@ -343,7 +343,9 @@ async def test_repository_wide_duplicates_are_rejected_atomically(api, catalog_p
             len(
                 list(
                     await session.scalars(
-                        select(Artifact).where(Artifact.filename == "ci-empty-state.tar")
+                        select(Artifact)
+                        .join(FileRecord, FileRecord.id == Artifact.file_id)
+                        .where(FileRecord.filename == "ci-empty-state.tar")
                     )
                 )
             )
@@ -806,6 +808,61 @@ async def test_deleted_actor_and_older_revision_pages_preserve_the_audit_diff(
     assert response.json()["revisions"][0]["action"] == "created"
 
 
+async def test_legacy_configuration_and_actor_serialize_canonically(api, catalog_peer, app):
+    """Audit history normalizes legacy owner spellings in the current value and the diff.
+
+    Why: internal SQLite sentinels must never leak through configuration, changes or actor.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    from throng_api.models import CIRouteRevision, SQLiteStoredOwnerKey
+
+    binding = await create(api)
+    endpoint = f"/v1/github/routes/{binding['id']}"
+    assert (
+        await api.patch(endpoint, json={"revision": 1, "configuration": policy(memory_bytes=GIB)})
+    ).status_code == 200
+    actor_value = str(uuid4())
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'legacy-actor@example.com', 'hash', '', '', '')"
+            ),
+            {"id": actor_value},
+        )
+        revisions = (
+            await session.scalars(
+                select(CIRouteRevision)
+                .where(CIRouteRevision.route_id == binding["id"])
+                .order_by(CIRouteRevision.revision)
+            )
+        ).all()
+        previous, current = revisions[0], revisions[-1]
+        company_value = str(uuid4())
+        previous.configuration = {
+            **previous.configuration,
+            "company_id": SQLiteStoredOwnerKey(company_value),
+            "user_id": SQLiteStoredOwnerKey(actor_value),
+        }
+        current.configuration = {
+            **current.configuration,
+            "company_id": company_value,
+            "user_id": actor_value,
+        }
+        current.actor_id = SQLiteStoredOwnerKey(actor_value)
+    response = await api.get(endpoint + "/revisions")
+    assert response.status_code == 200, response.text
+    row = response.json()["revisions"][0]
+    assert row["configuration"]["company_id"] == company_value
+    assert row["configuration"]["user_id"] == actor_value
+    assert row["actor"]["id"] == actor_value
+    changes = {item["field"]: item for item in row["changes"]}
+    assert "company_id" not in changes and "user_id" not in changes
+    assert "urn:uuid:" not in response.text
+
+
 async def test_archived_binding_metadata_uses_its_own_branch(api, catalog_peer):
     """Selecting an archived connection must not silently replace its branch with the active binding's branch."""
     archived = await create(api, ref="refs/heads/develop")
@@ -916,6 +973,60 @@ async def test_catalog_disconnect_at_token_boundary_cannot_return_cached_reposit
     assert (await api.get("/v1/github/repositories")).status_code == 409
 
 
+async def test_pool_change_reports_unavailable_when_state_content_is_missing(
+    api, catalog_peer, company, app
+):
+    """A binding cannot move ownership when its state row has no bytes.
+
+    Why: the route would keep pointing at an unusable artifact after a
+    partially successful ownership transfer.
+    """
+    from sqlalchemy import update
+
+    from throng_api.models import Artifact, FileRecord
+
+    binding = await create(api)
+    endpoint = f"/v1/github/routes/{binding['id']}"
+    async with app.state.db.read() as session:
+        artifact = await session.get(Artifact, binding["state_artifact_id"])
+        file_id = artifact.file_id
+    async with app.state.db.write() as session:
+        await session.execute(
+            update(FileRecord).where(FileRecord.id == file_id).values(content=None)
+        )
+    response = await api.patch(
+        endpoint,
+        json={"revision": 1, "configuration": policy(company_id=company["id"])},
+    )
+    assert response.status_code == 503
+    assert (await api.get(endpoint)).json() == binding
+
+
+async def test_pool_change_reports_unavailable_when_state_metadata_is_missing(
+    api, catalog_peer, company, monkeypatch
+):
+    """Moving a binding cannot continue when its state-file metadata is unavailable.
+
+    Why: quota transfer and route mutation must be atomic; a missing file row
+    must stop before the artifact or route ownership changes.
+    """
+    from throng_api.file_storage import SqliteFileStorage
+
+    binding = await create(api)
+    endpoint = f"/v1/github/routes/{binding['id']}"
+
+    async def missing(_storage, _file_id):
+        return None
+
+    monkeypatch.setattr(SqliteFileStorage, "read_metadata", missing)
+    response = await api.patch(
+        endpoint,
+        json={"revision": 1, "configuration": policy(company_id=company["id"])},
+    )
+    assert response.status_code == 503
+    assert (await api.get(endpoint)).json() == binding
+
+
 async def test_moving_to_a_full_owner_pool_preserves_route_and_state_ownership(
     api, catalog_peer, company, app
 ):
@@ -943,6 +1054,52 @@ async def test_moving_to_a_full_owner_pool_preserves_route_and_state_ownership(
         route = await session.get(CIRoute, source["id"])
         artifact = await session.get(Artifact, source["state_artifact_id"])
         assert route.company_id is None and route.enabled is True and route.revision == 1
+        assert artifact.company_id is None and artifact.user_id == source["user_id"]
+
+
+async def test_pool_change_checks_destination_not_source_artifact_limit(
+    api, catalog_peer, company, app
+):
+    """Transfer succeeds while only the source owner is at its artifact cap.
+
+    Why: the quota that matters is the destination owner's; checking the source
+    would block a valid move into an empty pool.
+    """
+    app.state.settings.max_owner_artifacts = 1
+    source = await create(api)
+    response = await api.patch(
+        f"/v1/github/routes/{source['id']}",
+        json={"revision": 1, "configuration": policy(company_id=company["id"])},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["company_id"] == company["id"]
+
+
+async def test_pool_change_respects_destination_artifact_count_limit(
+    api, catalog_peer, company, app
+):
+    """Moving a binding cannot exceed the destination owner's artifact cap.
+
+    Why: transfer moves the state artifact to a new owner, so the same count
+    limit that bounds owner deletion must apply before ownership changes.
+    """
+    from throng_api.models import Artifact, CIRoute
+
+    app.state.settings.max_owner_artifacts = 1
+    source = await create(api)
+    assert (
+        await api.post("/v1/artifacts", params={"company_id": company["id"]}, content=b"")
+    ).status_code == 201
+    response = await api.patch(
+        f"/v1/github/routes/{source['id']}",
+        json={"revision": 1, "configuration": policy(company_id=company["id"])},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Owner artifact count limit exceeded"
+    async with app.state.db.read() as session:
+        route = await session.get(CIRoute, source["id"])
+        artifact = await session.get(Artifact, source["state_artifact_id"])
+        assert route.company_id is None and route.user_id == source["user_id"]
         assert artifact.company_id is None and artifact.user_id == source["user_id"]
 
 

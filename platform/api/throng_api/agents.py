@@ -1,19 +1,21 @@
 import asyncio
+import hashlib
 import time
 from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import and_, case, or_, select
 
 from throng_api import outputs as out
 from throng_api.artifacts import (
     BINARY_DOWNLOAD_RESPONSES,
     BINARY_UPLOAD_DOCS,
-    artifact_file,
+    artifact_download_response,
+    artifact_view,
     check_storage_quota,
+    create_artifact,
     receive_file,
 )
 from throng_api.availability import sync_capacity
@@ -28,6 +30,7 @@ from throng_api.execution import (
     task_for_agent,
     task_for_evidence,
 )
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.models import (
     AgentTask,
     Artifact,
@@ -393,48 +396,41 @@ async def upload_target(session, request, task_id, purpose):
 async def upload(task_id: UUID, purpose: Literal["stdout", "stderr", "snapshot"], request: Request):
     async with request.app.state.db.read() as session:
         await upload_target(session, request, task_id, purpose)
-    path, size, checksum = await receive_file(request)
-    keep = False
-    try:
-        async with request.app.state.db.write() as session:
-            task = await upload_target(session, request, task_id, purpose)
-            attachment = await session.get(TaskArtifact, (task.id, purpose))
-            if attachment:
-                previous = await session.get(Artifact, attachment.artifact_id)
-                if previous.sha256 != checksum or previous.size_bytes != size:
-                    raise HTTPException(409, "A different artifact already exists for this purpose")
-                return public(previous)
-            isolate = await session.get(Isolate, task.isolate_id)
-            owner = {"user_id": isolate.user_id, "company_id": isolate.company_id}
-            await check_storage_quota(session, owner, size, request.app.state.settings)
-            artifact = Artifact(
-                **owner,
-                filename=f"{purpose}.{'tar' if purpose == 'snapshot' else 'log'}",
-                storage_key=path.name,
-                size_bytes=size,
-                sha256=checksum,
-            )
-            session.add(artifact)
-            await session.flush()
-            session.add(TaskArtifact(task_id=task.id, purpose=purpose, artifact_id=artifact.id))
-            await session.flush()
-            response = public(artifact)
-            # COMMIT/connection cleanup may fail after the metadata is durable.
-            keep = True
-        return response
-    finally:
-        if not keep:
-            path.unlink(missing_ok=True)
+    content = await receive_file(request)
+    checksum = hashlib.sha256(content).hexdigest()
+    async with request.app.state.db.write() as session:
+        task = await upload_target(session, request, task_id, purpose)
+        attachment = await session.get(TaskArtifact, (task.id, purpose))
+        if attachment:
+            previous = await session.get(Artifact, attachment.artifact_id)
+            file = await SqliteFileStorage(session).read_metadata(previous.file_id)
+            if file is None or not file.has_content:
+                raise HTTPException(503, "Artifact storage is unavailable")
+            if file.sha256 != checksum or file.size_bytes != len(content):
+                raise HTTPException(409, "A different artifact already exists for this purpose")
+            return artifact_view(previous, file)
+        isolate = await session.get(Isolate, task.isolate_id)
+        owner = {"user_id": isolate.user_id, "company_id": isolate.company_id}
+        await check_storage_quota(session, owner, len(content), request.app.state.settings)
+        artifact, file = await create_artifact(
+            session,
+            owner,
+            f"{purpose}.{'tar' if purpose == 'snapshot' else 'log'}",
+            content,
+        )
+        session.add(TaskArtifact(task_id=task.id, purpose=purpose, artifact_id=artifact.id))
+        await session.flush()
+        return artifact_view(artifact, file)
 
 
 @router.get(
     "/artifacts/{artifact_id}/content",
-    response_class=FileResponse,
+    response_class=Response,
     responses=BINARY_DOWNLOAD_RESPONSES,
     openapi_extra=AGENT_SESSION_DOCS,
 )
 async def download(artifact_id: UUID, request: Request):
-    async with request.app.state.db.read() as session:
+    async with request.app.state.db.read(snapshot=True) as session:
         computer = await agent_auth(session, request)
         assigned = await session.scalar(
             select(Isolate.id)
@@ -449,4 +445,9 @@ async def download(artifact_id: UUID, request: Request):
         if not assigned:
             raise HTTPException(404, "Artifact not assigned to this agent")
         artifact = await session.get(Artifact, str(artifact_id))
-        return artifact_file(artifact, request.app.state.settings)
+        file = await SqliteFileStorage(session).read(artifact.file_id)
+        if file is None:
+            raise HTTPException(503, "Artifact storage is unavailable")
+        return artifact_download_response(
+            file, request.headers.get("range"), request.headers.get("if-range")
+        )

@@ -127,9 +127,8 @@ async def test_connection_retirement_requires_a_backup_for_downgrade(
     with pytest.raises(CommandError, match="pre-0033 backup"):
         await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
 
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
     async with app.state.db.read() as session:
-        revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
-        assert revision == "0033"
         retired = await session.scalar(select(Computer.deleted_at).where(Computer.id == identifier))
         assert retired is not None
 
@@ -158,6 +157,7 @@ async def test_connected_installation_requires_a_backup_for_downgrade(alembic_co
     with pytest.raises(CommandError, match="pre-0033 backup"):
         await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0029")
 
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
     connection = await api.get(path)
     assert connection.status_code == 200, connection.text
     assert connection.json() == {"revision": 1, "connected": True}
@@ -528,3 +528,204 @@ async def test_intermediate_upgrade_can_read_back_migrated_installation_ids(
             is None
         )
     await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+
+
+async def test_artifact_foreign_keys_have_indexes(migration_database):
+    """Artifact references used by deletion and execution have indexes.
+
+    Why: without indexes every owner cleanup scans all command/task/isolate
+    history while holding the global write lock.
+    """
+    expected = {
+        "artifacts": {("ix_artifacts_file_id", ("file_id",), True)},
+        "isolates": {("ix_isolates_state_artifact_id", ("state_artifact_id",), False)},
+        "ci_routes": {("ix_ci_routes_state_artifact_id", ("state_artifact_id",), False)},
+        "command_results": {
+            ("ix_command_results_stdout_artifact_id", ("stdout_artifact_id",), False),
+            ("ix_command_results_stderr_artifact_id", ("stderr_artifact_id",), False),
+        },
+        "agent_tasks": {("ix_agent_tasks_artifact_id", ("artifact_id",), False)},
+    }
+    async with migration_database.engine.connect() as connection:
+        indexes = await connection.run_sync(
+            lambda sync: {
+                table_name: {
+                    (index["name"], tuple(index["column_names"]), bool(index["unique"]))
+                    for index in inspect(sync).get_indexes(table_name)
+                }
+                for table_name in expected
+            }
+        )
+    for table_name, specs in expected.items():
+        assert specs <= indexes[table_name]
+
+
+async def test_agent_credential_issuer_is_backfilled_from_computer_registrant(
+    migration_database, alembic_config
+):
+    """Credentials created before the issuer column inherit the computer registrant.
+
+    Why: offboarding must revoke pre-existing credentials without manual cleanup.
+    """
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0035")
+    user_id, computer_id, credential_id = uuid4(), uuid4(), uuid4()
+    company_id, company_computer_id, company_credential_id = uuid4(), uuid4(), uuid4()
+    personal_computer_id, personal_credential_id = uuid4(), uuid4()
+    transferred_computer_id, transferred_credential_id = uuid4(), uuid4()
+    other_user_id = uuid4()
+    async with migration_database.engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'issuer@example.com', 'hash', '', '', '')"
+            ),
+            {"id": str(user_id)},
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO computers "
+                "(id, created_at, name, registered_by_user_id, os, architecture, runtime, "
+                " disk_bytes, reserved_disk, enabled, online, accepting_work, "
+                " capacity_revision, default_isolation, network_enabled, internet_only) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'legacy-worker', :user, 'linux', 'amd64', "
+                " 'oci', 4096, 0, TRUE, FALSE, TRUE, -1, 'vm', FALSE, TRUE)"
+            ),
+            {"id": str(computer_id), "user": str(user_id)},
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO agent_credentials "
+                "(id, created_at, computer_id, token_hash) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :computer, :token)"
+            ),
+            {
+                "id": str(credential_id),
+                "computer": str(computer_id),
+                "token": "legacy-token-hash",
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO companies "
+                "(id, created_at, name, name_search, name_key, created_by_user_id) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'Legacy', '', '', :user)"
+            ),
+            {"id": str(company_id), "user": str(user_id)},
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO computers "
+                "(id, created_at, name, registered_by_user_id, os, architecture, runtime, "
+                " disk_bytes, reserved_disk, enabled, online, accepting_work, "
+                " capacity_revision, default_isolation, network_enabled, internet_only) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'company-worker', :user, 'linux', 'amd64', "
+                " 'oci', 4096, 0, TRUE, FALSE, TRUE, -1, 'vm', FALSE, TRUE)"
+            ),
+            {"id": str(company_computer_id), "user": str(user_id)},
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO computer_ownerships "
+                "(id, created_at, computer_id, company_id, user_id) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :computer, :company, NULL)"
+            ),
+            {
+                "id": str(uuid4()),
+                "computer": str(company_computer_id),
+                "company": str(company_id),
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO agent_credentials "
+                "(id, created_at, computer_id, token_hash) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :computer, :token)"
+            ),
+            {
+                "id": str(company_credential_id),
+                "computer": str(company_computer_id),
+                "token": "company-token-hash",
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'other-issuer@example.com', 'hash', '', '', '')"
+            ),
+            {"id": str(other_user_id)},
+        )
+        for computer_key, credential_key, owner_key, token, suffix in (
+            (
+                personal_computer_id,
+                personal_credential_id,
+                user_id,
+                "personal-token-hash",
+                "personal",
+            ),
+            (
+                transferred_computer_id,
+                transferred_credential_id,
+                other_user_id,
+                "transferred-token-hash",
+                "transferred",
+            ),
+        ):
+            await connection.execute(
+                text(
+                    "INSERT INTO computers "
+                    "(id, created_at, name, registered_by_user_id, os, architecture, runtime, "
+                    " disk_bytes, reserved_disk, enabled, online, accepting_work, "
+                    " capacity_revision, default_isolation, network_enabled, internet_only) "
+                    "VALUES (:id, CURRENT_TIMESTAMP, :name, :user, 'linux', 'amd64', "
+                    " 'oci', 4096, 0, TRUE, FALSE, TRUE, -1, 'vm', FALSE, TRUE)"
+                ),
+                {"id": str(computer_key), "user": str(user_id), "name": suffix},
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO computer_ownerships "
+                    "(id, created_at, computer_id, user_id, company_id) "
+                    "VALUES (:id, CURRENT_TIMESTAMP, :computer, :owner, NULL)"
+                ),
+                {
+                    "id": str(uuid4()),
+                    "computer": str(computer_key),
+                    "owner": str(owner_key),
+                },
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO agent_credentials "
+                    "(id, created_at, computer_id, token_hash) "
+                    "VALUES (:id, CURRENT_TIMESTAMP, :computer, :token)"
+                ),
+                {
+                    "id": str(credential_key),
+                    "computer": str(computer_key),
+                    "token": token,
+                },
+            )
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+    async with migration_database.engine.connect() as connection:
+        issuer = await connection.scalar(
+            text("SELECT created_by_user_id FROM agent_credentials WHERE id = :id"),
+            {"id": str(credential_id)},
+        )
+        company_issuer = await connection.scalar(
+            text("SELECT created_by_user_id FROM agent_credentials WHERE id = :id"),
+            {"id": str(company_credential_id)},
+        )
+        personal_issuer = await connection.scalar(
+            text("SELECT created_by_user_id FROM agent_credentials WHERE id = :id"),
+            {"id": str(personal_credential_id)},
+        )
+        transferred_issuer = await connection.scalar(
+            text("SELECT created_by_user_id FROM agent_credentials WHERE id = :id"),
+            {"id": str(transferred_credential_id)},
+        )
+    assert str(issuer) == str(user_id)
+    assert company_issuer is None
+    assert str(personal_issuer) == str(user_id)
+    assert transferred_issuer is None

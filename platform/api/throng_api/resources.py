@@ -11,7 +11,6 @@ from throng_api.availability import capacity_history
 from throng_api.computers import advance_connection, computer_for_user, computer_page
 from throng_api.database import (
     COMPUTER_POOL_CHECK_REVISION_HEADER,
-    company_query_id,
     current_revision,
 )
 from throng_api.models import (
@@ -19,6 +18,7 @@ from throng_api.models import (
     ComputerOwnership,
     ComputerResource,
     ResourceType,
+    visible_uuid,
 )
 from throng_api.resource_history import history, pool_history, pool_summary, report_owner, summary
 from throng_api.resource_ledger import add_resource, change_resource, computer_owner
@@ -35,6 +35,7 @@ from throng_api.security import (
     authenticated_snapshot,
     owned_filter,
     system_administrator,
+    uuid_key_sql,
 )
 from throng_api.serialization import public
 
@@ -305,10 +306,12 @@ async def company_pool_summary(company_id: UUID, request: Request):
 
 async def pool_overview(session, owner, now):
     user_id, company_id = owner
+    key = visible_uuid(user_id if user_id is not None else company_id)
+    key = key.replace("-", "").replace("{", "").replace("}", "").lower()
     condition = (
-        ComputerOwnership.user_id == user_id
+        uuid_key_sql(ComputerOwnership.user_id) == key
         if user_id is not None
-        else ComputerOwnership.company_id == company_query_id(session, company_id)
+        else uuid_key_sql(ComputerOwnership.company_id) == key
     )
     snapshot = await pool_summary(session, owner, now)
     eligible = select(ComputerOwnership.computer_id).where(condition)

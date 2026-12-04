@@ -133,7 +133,14 @@ class Identity:
 
 
 class SQLiteStoredOwnerKey(str):
-    """A UUID whose hyphens are part of an existing SQLite primary key."""
+    """A UUID whose hyphenated legacy spelling must stay distinct from compact keys."""
+
+    stored: str
+
+    def __new__(cls, value):
+        instance = super().__new__(cls, f"urn:uuid:{value}")
+        instance.stored = value
+        return instance
 
 
 class SQLiteOwnerUUID(Uuid):
@@ -144,7 +151,7 @@ class SQLiteOwnerUUID(Uuid):
 
         def bind_key(value):
             if isinstance(value, SQLiteStoredOwnerKey):
-                return value.removeprefix("urn:uuid:")
+                return value.stored
             return bind(value)
 
         return bind_key
@@ -156,14 +163,32 @@ class SQLiteOwnerUUID(Uuid):
             normalized = normalize(value)
             if value is None or value == normalized.replace("-", ""):
                 return normalized
-            if "-" in value:
-                # Distinguish a raw dashed key from the dashed display of a compact key.
-                return SQLiteStoredOwnerKey(f"urn:uuid:{value}")
+            if "-" in value or "{" in value:
+                # Distinguish a raw legacy spelling from the dashed display of a
+                # compact key; serialization strips this internal sentinel.
+                return SQLiteStoredOwnerKey(value)
             if len(value) != 32:
                 return value
             return "-".join((value[:8], value[8:12], value[12:16], value[16:20], value[20:]))
 
         return read_key
+
+
+def visible_uuid(value):
+    """Return a canonical external UUID for any legacy stored spelling."""
+    if isinstance(value, SQLiteStoredOwnerKey):
+        try:
+            return str(UUID(value.stored))
+        except (AttributeError, TypeError, ValueError):
+            return value.stored
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, str):
+        try:
+            return str(UUID(value))
+        except (AttributeError, TypeError, ValueError):
+            return value
+    return value
 
 
 class OwnerIdentity(Identity):
@@ -203,7 +228,9 @@ class User(OwnerIdentity, Base):
     last_name: Mapped[str] = mapped_column(String(100))
     name_search: Mapped[str] = mapped_column(Text, server_default="", deferred=True)
     nickname: Mapped[str | None] = mapped_column(String(64), unique=True)
-    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_file_id: Mapped[str | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), index=True
+    )
     avatar_version: Mapped[str | None] = mapped_column(String(64))
     is_system_admin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
@@ -221,8 +248,12 @@ class Company(OwnerIdentity, Base):
     name_search: Mapped[str] = mapped_column(Text, server_default="")
     name_key: Mapped[str] = mapped_column(Text, server_default="")
     created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
-    background_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_file_id: Mapped[str | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), index=True
+    )
+    background_file_id: Mapped[str | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL"), index=True
+    )
     avatar_version: Mapped[str | None] = mapped_column(String(64))
     background_version: Mapped[str | None] = mapped_column(String(64))
 
@@ -233,7 +264,7 @@ class Company(OwnerIdentity, Base):
         return value
 
 
-class Membership(Identity, Base):
+class Membership(OwnerIdentity, Base):
     __tablename__ = "memberships"
     __table_args__ = (
         UniqueConstraint("user_id", "company_id"),
@@ -277,7 +308,7 @@ Index(
 )
 
 
-class TokenOwnership(Identity, Ownership, Base):
+class TokenOwnership(OwnerIdentity, Ownership, Base):
     __tablename__ = "token_ownerships"
     __table_args__ = (owner_check(),)
 
@@ -561,7 +592,7 @@ for side, owner, changed in (
     )
 
 
-class ComputerOwnership(Identity, Ownership, Base):
+class ComputerOwnership(OwnerIdentity, Ownership, Base):
     __tablename__ = "computer_ownerships"
     __table_args__ = (
         owner_check(),
@@ -605,15 +636,26 @@ class AgentCredential(Identity, Base):
     __tablename__ = "agent_credentials"
     computer_id: Mapped[str] = mapped_column(ForeignKey("computers.id"), unique=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+
+class FileRecord(Identity, Base):
+    """Binary file content stored in the application's primary database."""
+
+    __tablename__ = "files"
+    filename: Mapped[str] = mapped_column(String(200))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    # NULL is reserved for legacy artifacts whose old file was already missing.
+    content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
 
 
 class Artifact(Identity, Ownership, Base):
     __tablename__ = "artifacts"
     __table_args__ = (owner_check(),)
-    filename: Mapped[str] = mapped_column(String(200))
-    storage_key: Mapped[str] = mapped_column(String(36), unique=True)
-    size_bytes: Mapped[int] = mapped_column(BigInteger)
-    sha256: Mapped[str] = mapped_column(String(64))
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"), unique=True, index=True)
 
 
 class Isolate(Identity, Ownership, Base):
@@ -622,7 +664,7 @@ class Isolate(Identity, Ownership, Base):
     status: Mapped[str] = mapped_column(String(24), default="provisioning", index=True)
     computer_id: Mapped[str | None] = mapped_column(ForeignKey("computers.id"), index=True)
     session_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
-    state_artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"))
+    state_artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), index=True)
     image: Mapped[str] = mapped_column(String(300))
     os: Mapped[str] = mapped_column(String(40))
     architecture: Mapped[str] = mapped_column(String(40))
@@ -700,8 +742,8 @@ class CommandResult(Base):
     stdout: Mapped[str | None] = mapped_column(Text)
     stderr: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
-    stdout_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"))
-    stderr_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"))
+    stdout_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    stderr_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
@@ -722,7 +764,7 @@ class AgentTask(Identity, Base):
     accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completion_hash: Mapped[str | None] = mapped_column(String(64))
-    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"))
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
     error: Mapped[str | None] = mapped_column(Text)
 
 
@@ -787,7 +829,7 @@ class CIRoute(Identity, Ownership, Base):
     preparation_seconds: Mapped[int] = mapped_column(Integer)
     timeout_seconds: Mapped[int] = mapped_column(Integer)
     max_parallel: Mapped[int] = mapped_column(Integer)
-    state_artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"))
+    state_artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), index=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     workflow_paths: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     workflow_profiles: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")

@@ -6,8 +6,17 @@ import json
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import func, select
+
+from throng_api.models import FileRecord
 
 pytestmark = pytest.mark.anyio
+
+
+async def stored_file_count(app):
+    """Count database file rows without assuming anything about the filesystem."""
+    async with app.state.db.read() as session:
+        return await session.scalar(select(func.count()).select_from(FileRecord))
 
 
 @pytest.mark.parametrize(
@@ -141,14 +150,14 @@ async def test_binary_output_artifact_preserves_nul_and_arbitrary_non_utf8_bytes
     assert response.content == content
 
 
-async def test_artifact_filename_rejects_nul_before_creating_storage(api, settings):
-    """The filename query parameter obeys the same portable text rules and rejects NUL without leaving file bytes."""
+async def test_artifact_filename_rejects_nul_before_creating_storage(api, app):
+    """The filename query parameter rejects NUL without leaving a database file row."""
     response = await api.post(
         "/v1/artifacts", params={"filename": "bad\x00name.tar"}, content=b"unused bytes"
     )
     assert response.status_code == 422, response.text
     assert isinstance(response.json()["detail"], list)
-    assert list(settings.storage_path.iterdir()) == []
+    assert await stored_file_count(app) == 0
     assert (await api.get("/v1/artifacts")).json() == []
 
 
@@ -169,12 +178,12 @@ async def test_all_collection_offsets_respect_the_database_integer_boundary(
 
 @pytest.mark.parametrize("settings", [{"task_ack_timeout_seconds": 5}], indirect=True)
 async def test_expired_task_rejects_upload_before_waiting_for_request_body(
-    api, agent, run_task, artifact, clock, paused_controller, upload_connection, settings
+    api, app, agent, run_task, artifact, clock, paused_controller, upload_connection
 ):
     """A task whose completion deadline has passed rejects an upload before receiving bytes, even before the controller observes expiry."""
     clock.now += timedelta(seconds=6)
     reader, writer = upload_connection
-    initial_files = set(settings.storage_path.iterdir())
+    initial_files = await stored_file_count(app)
     request = (
         f"PUT /agent/v1/tasks/{run_task['id']}/artifacts/stdout HTTP/1.1\r\n"
         "Host: localhost\r\n"
@@ -186,17 +195,17 @@ async def test_expired_task_rejects_upload_before_waiting_for_request_body(
     await writer.drain()
     headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=2)
     assert headers.startswith(b"HTTP/1.1 409"), headers
-    assert set(settings.storage_path.iterdir()) == initial_files
+    assert await stored_file_count(app) == initial_files
     assert (await api.get("/v1/artifacts")).json() == [artifact]
 
 
 @pytest.mark.parametrize("settings", [{"task_ack_timeout_seconds": 5}], indirect=True)
 async def test_upload_rechecks_deadline_after_streaming_and_removes_uncommitted_bytes(
-    api, agent, run_task, artifact, clock, paused_controller, upload_connection, settings
+    api, app, agent, run_task, artifact, clock, paused_controller, upload_connection
 ):
-    """An upload that starts in time but crosses the task deadline returns 409 and leaves neither artifact metadata nor orphaned bytes."""
+    """An upload crossing the task deadline returns 409 and leaves neither metadata nor a file row."""
     reader, writer = upload_connection
-    initial_files = set(settings.storage_path.iterdir())
+    initial_files = await stored_file_count(app)
     request = (
         f"PUT /agent/v1/tasks/{run_task['id']}/artifacts/stdout HTTP/1.1\r\n"
         "Host: localhost\r\n"
@@ -206,15 +215,12 @@ async def test_upload_rechecks_deadline_after_streaming_and_removes_uncommitted_
     )
     writer.write(request.encode())
     await writer.drain()
-    for _ in range(200):
-        if set(settings.storage_path.iterdir()) != initial_files:
-            break
-        await asyncio.sleep(0.01)
-    assert set(settings.storage_path.iterdir()) != initial_files
+    # The body is now buffered in memory, but no file row may exist before completion.
+    assert await stored_file_count(app) == initial_files
     clock.now += timedelta(seconds=6)
     writer.write(b"payload")
     await writer.drain()
     headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=2)
     assert headers.startswith(b"HTTP/1.1 409"), headers
-    assert set(settings.storage_path.iterdir()) == initial_files
+    assert await stored_file_count(app) == initial_files
     assert (await api.get("/v1/artifacts")).json() == [artifact]

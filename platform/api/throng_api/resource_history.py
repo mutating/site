@@ -5,10 +5,9 @@ from datetime import UTC, timedelta
 from itertools import chain, groupby
 
 from fastapi import HTTPException
-from sqlalchemy import and_, case, func, literal, or_, select, tuple_, union_all
+from sqlalchemy import and_, case, func, literal, or_, select, union_all
 
 from throng_api.availability import available_computer_filter, capacity_history
-from throng_api.database import company_query_id
 from throng_api.models import (
     COMPANY_OWNERSHIP_CHANGED,
     CPU_RESOURCE_ID,
@@ -19,11 +18,17 @@ from throng_api.models import (
     ComputerResource,
     Coordination,
     ResourceType,
+    visible_uuid,
 )
 from throng_api.models import (
     ComputerResourceChange as Change,
 )
-from throng_api.security import company_access, organization_membership_headers, personal
+from throng_api.security import (
+    company_access,
+    organization_membership_headers,
+    personal,
+    uuid_key_sql,
+)
 
 
 async def report_owner(session, principal, *, user_id=None, company_id=None, response=None):
@@ -37,8 +42,8 @@ async def report_owner(session, principal, *, user_id=None, company_id=None, res
         )
         if response is not None:
             response.headers.update(organization_membership_headers(principal, member))
-        return (None, str(company_id))
-    if principal.user_id != str(user_id):
+        return (None, member.company_id)
+    if visible_uuid(principal.user_id) != visible_uuid(user_id):
         raise HTTPException(404, "Resource not found")
     return (personal(principal), None)
 
@@ -61,11 +66,22 @@ def amounts(types, totals):
     ]
 
 
+def normalized_uuid(value):
+    return visible_uuid(value).replace("-", "").replace("{", "").replace("}", "").lower()
+
+
+def belongs_to_owner(user_id, company_id, owner):
+    return (visible_uuid(user_id), visible_uuid(company_id)) == (
+        visible_uuid(owner[0]),
+        visible_uuid(owner[1]),
+    )
+
+
 def ownership_condition(owner):
     return (
-        ComputerOwnership.user_id == owner[0]
+        uuid_key_sql(ComputerOwnership.user_id) == normalized_uuid(owner[0])
         if owner[0]
-        else ComputerOwnership.company_id == owner[1]
+        else uuid_key_sql(ComputerOwnership.company_id) == normalized_uuid(owner[1])
     )
 
 
@@ -197,8 +213,6 @@ async def pool_resource_totals(session, condition, available, *, include_types=T
 
 
 async def pool_summary(session, owner, now):
-    if owner[1] is not None:
-        owner = (None, company_query_id(session, owner[1]))
     condition = ownership_condition(owner)
     available = available_computer_filter(now)
     types, inventory, schedulable = await pool_resource_totals(session, condition, available)
@@ -225,11 +239,22 @@ async def pool_summary(session, owner, now):
     }
 
 
-def history_owner_filters(owner):
+def owner_key_condition(session, column, value):
+    """Use spelling-insensitive keys only where legacy SQLite storage exists."""
+    if session.bind.dialect.name == "sqlite":
+        return uuid_key_sql(column) == normalized_uuid(value)
+    return column == value
+
+
+def history_owner_filters(session, owner):
+    if owner[0]:
+        return (
+            owner_key_condition(session, Change.before_user_id, owner[0]),
+            owner_key_condition(session, Change.after_user_id, owner[0]),
+        )
     return (
-        (Change.before_user_id == owner[0], Change.after_user_id == owner[0])
-        if owner[0]
-        else (Change.before_company_id == owner[1], Change.after_company_id == owner[1])
+        owner_key_condition(session, Change.before_company_id, owner[1]),
+        owner_key_condition(session, Change.after_company_id, owner[1]),
     )
 
 
@@ -263,7 +288,7 @@ async def history(
         or (after_revision and snapshot_revision is None)
     ):
         raise HTTPException(422, "Pagination requires a valid snapshot_revision and after_revision")
-    before_match, after_match = history_owner_filters(owner)
+    before_match, after_match = history_owner_filters(session, owner)
     filters = [or_(before_match, after_match), Change.revision <= snapshot, Change.created_at < end]
     if resource_type_id:
         filters.append(Change.resource_type_id == str(resource_type_id))
@@ -309,7 +334,7 @@ async def history(
     initial_rows = await session.scalars(initial_statement)
     for change in initial_rows:
         total = totals[change.resource_type_id]
-        if (change.after_user_id, change.after_company_id) == owner:
+        if belongs_to_owner(change.after_user_id, change.after_company_id, owner):
             total[0] += change.after_total
             total[1] += change.after_occupied
         if after_revision:
@@ -351,10 +376,11 @@ async def history(
     for revision, entries in grouped.items():
         for change in entries:
             for side, sign in (("before", -1), ("after", 1)):
-                if (
+                if belongs_to_owner(
                     getattr(change, f"{side}_user_id"),
                     getattr(change, f"{side}_company_id"),
-                ) == owner:
+                    owner,
+                ):
                     totals[change.resource_type_id][0] += sign * getattr(change, f"{side}_total")
                     totals[change.resource_type_id][1] += sign * getattr(change, f"{side}_occupied")
         response["points"].append(
@@ -424,14 +450,10 @@ async def pool_inventory(session, company_id, start, end):
     if beginning >= end:
         return {}
     before_owner, after_owner = Change.before_company_id, Change.after_company_id
-    owner_key = literal(company_id, type_=before_owner.type)
-    before_match, after_match = before_owner == owner_key, after_owner == owner_key
-    composite_range = session.bind.dialect.name == "postgresql"
+    before_match = owner_key_condition(session, before_owner, company_id)
+    after_match = owner_key_condition(session, after_owner, company_id)
     lower = literal(beginning, type_=Change.created_at.type)
     upper = literal(end, type_=Change.created_at.type)
-    if composite_range:
-        lower = tuple_(owner_key, lower)
-        upper = tuple_(owner_key, upper)
 
     def scoped_changes(columns, *, baseline):
         changes = select(*columns).where(
@@ -439,12 +461,16 @@ async def pool_inventory(session, company_id, start, end):
         )
 
         def edge(owner_column, change_filter):
-            # PostgreSQL's generic plans can choose a global date index for a
-            # skewed owner distribution. Compare the composite key there.
-            # SQLite can use both indexed columns with a plain date range.
-            key = tuple_(owner_column, Change.created_at) if composite_range else Change.created_at
-            period = key <= lower if baseline else and_(key > lower, key < upper)
-            return changes.where(owner_column == owner_key, change_filter, period)
+            period = (
+                Change.created_at <= lower
+                if baseline
+                else and_(Change.created_at > lower, Change.created_at < upper)
+            )
+            return changes.where(
+                owner_key_condition(session, owner_column, company_id),
+                change_filter,
+                period,
+            )
 
         # Each branch can use its owner/time index. An in-place change belongs
         # to the first branch only, while a transfer is visible to both owners.
@@ -524,7 +550,7 @@ async def pool_history(session, company_id, now):
     # The source reports end on a left-hand limit. The final marker represents
     # current inventory and leases, including changes at exactly this instant.
     chart_resources = and_(
-        ComputerOwnership.company_id == company_query_id(session, company_id),
+        uuid_key_sql(ComputerOwnership.company_id) == normalized_uuid(company_id),
         ComputerResource.resource_type_id.in_((CPU_RESOURCE_ID, MEMORY_RESOURCE_ID)),
     )
     _, current, available_now = await pool_resource_totals(

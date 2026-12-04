@@ -1,7 +1,6 @@
 """Repository CI bindings and OIDC-authenticated, idempotent runner reservations."""
 
 import asyncio
-import hashlib
 import io
 import re
 import tarfile
@@ -15,7 +14,7 @@ from fastapi.security import HTTPBearer
 from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import func, or_, select
 
-from throng_api.artifacts import check_storage_quota
+from throng_api.artifacts import check_storage_quota, create_artifact
 from throng_api.ci_policy import WORKFLOW, authorizer, record_revision, workflow_allowed
 from throng_api.ci_profiles import (
     ProfileOverride,
@@ -24,6 +23,7 @@ from throng_api.ci_profiles import (
     selected_computers,
 )
 from throng_api.execution import allocate_isolate, destroy_isolate
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.github import external_error, service, user_get, user_token
 from throng_api.github_client import GitHubError
 from throng_api.models import (
@@ -241,72 +241,53 @@ async def create_route(data: RouteCreate, request: Request):
     with tarfile.open(fileobj=content, mode="w"):
         pass
     content = content.getvalue()
-    key = new_id()
-    path = request.app.state.settings.storage_path / key
-    keep = False
-    try:
-        path.write_bytes(content)
-        async with request.app.state.db.write() as session:
-            principal = await authenticate(session, request, "manage")
-            await authenticate(session, request, "execute")
-            await pool_permission(session, principal, data.company_id)
-            account = await session.get(GitHubAccount, user_id)
-            if not account or account.tokens != grant:
-                raise HTTPException(409, "GitHub connection changed; retry creating the binding")
-            owner = await owner_values(session, principal, data.company_id)
-            await validate_computers(session, data, owner)
-            condition = (
-                CIRoute.user_id == owner["user_id"]
-                if owner["user_id"]
-                else CIRoute.company_id == owner["company_id"]
+    async with request.app.state.db.write() as session:
+        principal = await authenticate(session, request, "manage")
+        await authenticate(session, request, "execute")
+        await pool_permission(session, principal, data.company_id)
+        account = await session.get(GitHubAccount, user_id)
+        if not account or account.tokens != grant:
+            raise HTTPException(409, "GitHub connection changed; retry creating the binding")
+        owner = await owner_values(session, principal, data.company_id)
+        await validate_computers(session, data, owner)
+        condition = (
+            CIRoute.user_id == owner["user_id"]
+            if owner["user_id"]
+            else CIRoute.company_id == owner["company_id"]
+        )
+        count = await session.scalar(select(func.count()).select_from(CIRoute).where(condition))
+        if count >= 100:
+            raise HTTPException(409, "CI route quota exceeded")
+        if data.workflow_paths is not None and await session.scalar(
+            select(CIRoute.id).where(
+                condition,
+                CIRoute.repository_id == data.repository_id,
+                CIRoute.enabled.is_(True),
             )
-            count = await session.scalar(select(func.count()).select_from(CIRoute).where(condition))
-            if count >= 100:
-                raise HTTPException(409, "CI route quota exceeded")
-            if data.workflow_paths is not None and await session.scalar(
-                select(CIRoute.id).where(
-                    condition,
-                    CIRoute.repository_id == data.repository_id,
-                    CIRoute.enabled.is_(True),
-                )
-            ):
-                raise HTTPException(
-                    409, "An active binding already exists for this repository and pool owner"
-                )
-            await check_storage_quota(session, owner, len(content), request.app.state.settings)
-            artifact = Artifact(
-                **owner,
-                id=key,
-                storage_key=key,
-                filename="ci-empty-state.tar",
-                size_bytes=len(content),
-                sha256=hashlib.sha256(content).hexdigest(),
+        ):
+            raise HTTPException(
+                409, "An active binding already exists for this repository and pool owner"
             )
-            session.add(artifact)
-            await session.flush()
-            route = CIRoute(
-                **data.model_dump(exclude={"company_id", "computer_ids", "workflow_profiles"}),
-                workflow_profiles=profile_values(data),
-                **owner,
-                created_by=user_id,
-                authorized_by=user_id,
-                repository_binding=data.workflow_paths is not None,
-                repository=repository["full_name"],
-                repository_owner_id=repository["owner"]["id"],
-                computer_ids=sorted(set(map(str, data.computer_ids))),
-                state_artifact_id=artifact.id,
-            )
-            session.add(route)
-            await session.flush()
-            record_revision(
-                session, route, user_id, "created", request.app.state.clock(), advance=False
-            )
-            result = public(route)
-            keep = True  # Preserve the file if metadata committed but connection cleanup fails.
-        return result
-    finally:
-        if not keep:
-            path.unlink(missing_ok=True)
+        await check_storage_quota(session, owner, len(content), request.app.state.settings)
+        artifact, _ = await create_artifact(session, owner, "ci-empty-state.tar", content)
+        route = CIRoute(
+            **data.model_dump(exclude={"company_id", "computer_ids", "workflow_profiles"}),
+            workflow_profiles=profile_values(data),
+            **owner,
+            created_by=user_id,
+            authorized_by=user_id,
+            repository_binding=data.workflow_paths is not None,
+            repository=repository["full_name"],
+            repository_owner_id=repository["owner"]["id"],
+            computer_ids=sorted(set(map(str, data.computer_ids))),
+            state_artifact_id=artifact.id,
+        )
+        session.add(route)
+        await session.flush()
+        record_revision(
+            session, route, user_id, "created", request.app.state.clock(), advance=False
+        )
+        return public(route)
 
 
 async def readable_routes(session, principal, *, limit=None, offset=0):
@@ -567,6 +548,11 @@ async def reserve_once(route_id, data, request):
         if previous:
             return decision(previous)
         authorized = await creator_authorized(session, route)
+        # CIRoute.state_artifact_id is a required foreign key, so the artifact
+        # row exists; only its binary payload can be missing for legacy rows.
+        state_artifact = await session.get(Artifact, route.state_artifact_id)
+        state_file = await SqliteFileStorage(session).read_metadata(state_artifact.file_id)
+        state_available = state_file is not None and state_file.has_content
         active = await session.scalar(
             select(func.count())
             .select_from(CIReservation)
@@ -619,6 +605,7 @@ async def reserve_once(route_id, data, request):
             or row.deadline <= now
             or active >= route.max_parallel
             or isolates >= request.app.state.settings.max_owner_isolates
+            or not state_available
         ):
             row.status = "failed"
             row.reason = (
@@ -631,6 +618,8 @@ async def reserve_once(route_id, data, request):
                 else "concurrency_limit"
                 if active >= route.max_parallel
                 else "isolate_quota"
+                if isolates >= request.app.state.settings.max_owner_isolates
+                else "state_unavailable"
             )
             row.finished_at = row.cleaned_at = now
         else:

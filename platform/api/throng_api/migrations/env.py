@@ -14,8 +14,16 @@ from throng_api.migrations.billing import (
 from throng_api.models import Base
 
 config = context.config
+settings = Settings()
 if not config.get_main_option("sqlalchemy.url"):
-    config.set_main_option("sqlalchemy.url", Settings().database_url.replace("%", "%%"))
+    config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+if not config.get_main_option("throng_storage_path"):
+    config.set_main_option("throng_storage_path", str(settings.storage_path).replace("%", "%%"))
+if not config.get_main_option("throng_allow_missing_legacy_files"):
+    config.set_main_option(
+        "throng_allow_missing_legacy_files",
+        "true" if settings.allow_missing_legacy_files else "false",
+    )
 
 
 def run(connection):

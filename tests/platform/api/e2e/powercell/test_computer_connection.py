@@ -10,10 +10,12 @@ from sqlalchemy import select
 
 from throng_api import connections, powercell_schemas, workload_images
 from throng_api.models import (
+    AgentCredential,
     AgentTask,
     BenchmarkResult,
     Computer,
     ComputerResourceChange,
+    ConnectionState,
     Coordination,
 )
 from throng_api.workload_images import (
@@ -25,6 +27,29 @@ from throng_api.workload_images import (
 from .conftest import connect_device, connection_payload, report_capacity
 
 pytestmark = pytest.mark.anyio
+
+
+async def test_password_change_revokes_the_issued_connection(api, app, client, user, bound_device):
+    """Retire the old key and fence requests addressed to its connection revision."""
+    computer_id = bound_device.binding["computer_id"]
+    async with app.state.db.read() as session:
+        credential = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer_id)
+        )
+        assert credential.created_by_user_id == user["id"]
+        revision = (await session.get(ConnectionState, computer_id)).revision
+
+    response = await api.patch(
+        f"/v1/users/{user['id']}", json={"password": "a new sufficiently long password"}
+    )
+    assert response.status_code == 200, response.text
+    response = await client.get(
+        "/agent/v1/session",
+        headers={"Authorization": "Bearer " + bound_device.binding["credential"]},
+    )
+    assert response.status_code == 401, response.text
+    async with app.state.db.read() as session:
+        assert (await session.get(ConnectionState, computer_id)).revision == revision + 1
 
 
 @pytest.mark.parametrize(

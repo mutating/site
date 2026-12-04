@@ -5,10 +5,16 @@ import asyncio
 import anyio
 import pytest
 from alembic import command as alembic
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from throng_api.models import ComputerOwnership, LoginSession, TokenOwnership, User
+from throng_api.models import (
+    ComputerOwnership,
+    FileRecord,
+    LoginSession,
+    TokenOwnership,
+    User,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -16,7 +22,7 @@ pytestmark = pytest.mark.anyio
 @pytest.mark.parametrize("uncertain_commit", [RuntimeError, asyncio.CancelledError], indirect=True)
 @pytest.mark.parametrize("agent_upload", [False, True])
 async def test_committed_artifact_survives_lost_commit_acknowledgement(
-    api, agent_api, run_task, uncertain_commit, agent_upload, settings
+    api, agent_api, run_task, uncertain_commit, agent_upload, app
 ):
     """A post-COMMIT exception cannot delete persisted content, including after an agent upload retry."""
     path = f"/agent/v1/tasks/{run_task['id']}/artifacts/stdout" if agent_upload else "/v1/artifacts"
@@ -34,7 +40,9 @@ async def test_committed_artifact_survives_lost_commit_acknowledgement(
         assert response.status_code == 200 and response.json()["id"] == artifact["id"]
     response = await api.get(f"/v1/artifacts/{artifact['id']}/content")
     assert response.status_code == 200 and response.content == b"durable output"
-    assert len(list(settings.storage_path.iterdir())) == 2
+    async with app.state.db.read() as session:
+        # One initial-state file from the fixtures plus the durable output.
+        assert await session.scalar(select(func.count()).select_from(FileRecord)) == 2
 
 
 @pytest.mark.parametrize("both", [False, True])

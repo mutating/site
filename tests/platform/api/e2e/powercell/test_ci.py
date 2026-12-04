@@ -13,7 +13,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from tests.platform.api.e2e.test_github import (
     connect,
@@ -25,10 +25,12 @@ from tests.platform.api.token_helpers import move_to_legacy
 from throng_api import ci_controller
 from throng_api.execution import tick
 from throng_api.models import (
+    Artifact,
     CIReservation,
     CIRoute,
     Command,
     ComputerOwnership,
+    FileRecord,
     Isolate,
 )
 
@@ -39,6 +41,15 @@ pytestmark = [
     pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True),
 ]
 GiB = 1024**3
+
+
+async def stored_artifact_counts(app):
+    """Return artifact and file row counts without consulting the filesystem."""
+    async with app.state.db.read() as session:
+        return (
+            await session.scalar(select(func.count()).select_from(Artifact)),
+            await session.scalar(select(func.count()).select_from(FileRecord)),
+        )
 
 
 def encode(value):
@@ -234,6 +245,27 @@ async def route(api, ci_peer):
     return response.json()
 
 
+async def test_route_creation_enforces_owner_artifact_limit(api, artifact, ci_peer, app):
+    """Creating a CI route cannot bypass the owner artifact cap.
+
+    Why: every route creates a state artifact, so the cap must be checked
+    before the empty state is persisted and the owner cleanup stays bounded.
+    """
+    app.state.settings.max_owner_artifacts = 1
+    response = await api.post(
+        "/v1/github/routes",
+        json={
+            "installation_id": 456,
+            "repository_id": 42,
+            "workflow_path": ".github/workflows/ci.yml",
+            "job_key": "test",
+            "preparation_seconds": 10,
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Owner artifact count limit exceeded"
+
+
 async def reserve(client, route, peer, instance="default", **claims):
     """Call the public CI endpoint with a real signed OIDC identity."""
     return await client.post(
@@ -241,6 +273,44 @@ async def reserve(client, route, peer, instance="default", **claims):
         headers={"Authorization": "Bearer " + peer.token(**claims)},
         json={"instance": instance},
     )
+
+
+async def test_ci_reserve_rejects_missing_state_metadata(client, route, ci_peer, monkeypatch):
+    """A missing state-file metadata row also fails the reservation explicitly.
+
+    Why: the CI path must close both the NULL-content and missing-row corruption
+    cases before allocating a runner.
+    """
+    from throng_api.file_storage import SqliteFileStorage
+
+    async def missing(_storage, _file_id):
+        return None
+
+    monkeypatch.setattr(SqliteFileStorage, "read_metadata", missing)
+    response = await reserve(client, route, ci_peer)
+    assert response.status_code == 200
+    assert response.json()["reason"] == "state_unavailable"
+
+
+async def test_ci_reserve_rejects_missing_state_content(client, route, ci_peer, app):
+    """A CI reservation cannot start from an artifact whose bytes are unavailable.
+
+    Why: the runner would be provisioned and then fail when downloading its
+    initial state, consuming a computer and reservation quota.
+    """
+    from sqlalchemy import update
+
+    async with app.state.db.read() as session:
+        artifact = await session.get(Artifact, route["state_artifact_id"])
+        file_id = artifact.file_id
+    async with app.state.db.write() as session:
+        await session.execute(
+            update(FileRecord).where(FileRecord.id == file_id).values(content=None)
+        )
+    response = await reserve(client, route, ci_peer)
+    assert response.status_code == 200
+    assert response.json()["status"] == "failed"
+    assert response.json()["reason"] == "state_unavailable"
 
 
 async def schedule(app, clock):
@@ -1203,11 +1273,9 @@ async def test_binding_verifies_installation_and_repository_boundaries(
     assert response.status_code == expected, response.text
 
 
-async def test_non_powercell_computer_rejected_without_orphan_artifact(
-    api, ci_peer, computer, settings
-):
+async def test_non_powercell_computer_rejected_without_orphan_artifact(api, ci_peer, computer, app):
     """Invalid selected runtimes do not leave an unused initial-state artifact behind."""
-    before = set(settings.storage_path.iterdir())
+    before = await stored_artifact_counts(app)
     response = await api.post(
         "/v1/github/routes",
         json={
@@ -1219,7 +1287,7 @@ async def test_non_powercell_computer_rejected_without_orphan_artifact(
         },
     )
     assert response.status_code == 422
-    assert set(settings.storage_path.iterdir()) == before
+    assert await stored_artifact_counts(app) == before
 
 
 async def test_company_route_visibility_respects_execution_permissions(
@@ -1429,7 +1497,7 @@ async def test_background_controller_retries_without_exposing_exception_details(
     assert "private-db-credential" not in caplog.text
 
 
-async def test_route_quota_preserves_storage_on_rejection(api, route, ci_peer, app, settings):
+async def test_route_quota_preserves_storage_on_rejection(api, route, ci_peer, app):
     """The per-pool binding limit rejects new configuration without creating an orphan file."""
     async with app.state.db.write() as session:
         original = await session.get(CIRoute, route["id"])
@@ -1439,7 +1507,7 @@ async def test_route_quota_preserves_storage_on_rejection(api, route, ci_peer, a
             if column.key not in {"id", "created_at"}
         }
         session.add_all([CIRoute(**values) for _ in range(99)])
-    before = set(settings.storage_path.iterdir())
+    before = await stored_artifact_counts(app)
     response = await api.post(
         "/v1/github/routes",
         json={
@@ -1450,7 +1518,7 @@ async def test_route_quota_preserves_storage_on_rejection(api, route, ci_peer, a
         },
     )
     assert response.status_code == 409
-    assert set(settings.storage_path.iterdir()) == before
+    assert await stored_artifact_counts(app) == before
 
 
 async def test_workflow_quota_and_cleanup_of_an_unassigned_record(

@@ -1,12 +1,13 @@
 """Login sessions and API credentials have independent storage and lifecycles."""
 
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 
 from tests.platform.api.token_helpers import move_to_legacy
-from throng_api.security import SESSION_COOKIE, digest
+from throng_api.security import SESSION_COOKIE, digest, hash_password
 
 pytestmark = [
     pytest.mark.anyio,
@@ -57,6 +58,59 @@ async def peer_auth_headers(other_api, other_user, client, app):
     for credential in headers:
         assert (await client.get("/v1/auth/check", headers=credential)).status_code == 200
     return headers
+
+
+async def test_legacy_dashed_user_id_is_canonical_in_responses_and_deletable(client, app):
+    """A legacy dashed user id is exposed canonically and can delete its account.
+
+    Why: the internal stored-owner sentinel must not leak into API UUIDs or make
+    the canonical DELETE path return 404.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("legacy stored UUID sentinels are a SQLite case")
+    user_id = uuid4()
+    dashed = str(user_id)
+    password = "legacy account password"
+    password_hash = await hash_password(password)
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'legacy-account@example.com', :hash, "
+                "'Legacy', 'Owner', '')"
+            ),
+            {"id": dashed, "hash": password_hash},
+        )
+    login = await client.post(
+        "/v1/auth/login",
+        json={
+            "login": "legacy-account@example.com",
+            "password": password,
+        },
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+    profile = await client.get("/v1/users/me", headers={**headers, "X-Expected-User-Id": dashed})
+    assert profile.status_code == 200
+    assert profile.json()["id"] == dashed
+    ownership = await client.post("/v1/token-ownerships", headers=headers, json={"user_id": dashed})
+    assert ownership.status_code == 201, ownership.text
+    issued = await client.post(
+        "/v1/access-tokens",
+        headers=headers,
+        json={
+            "ownership_id": ownership.json()["id"],
+            "name": "Legacy",
+            "scopes": ["read"],
+        },
+    )
+    assert issued.status_code == 201, issued.text
+    registry = await client.get("/v1/api-tokens", headers=headers, params={"user_id": dashed})
+    assert registry.status_code == 200, registry.text
+    assert any(row["id"] == issued.json()["id"] for row in registry.json())
+    assert (await client.delete(f"/v1/users/{dashed}", headers=headers)).status_code == 204
+    assert (await client.get("/v1/users/me", headers=headers)).status_code == 401
 
 
 async def test_logins_create_no_api_tokens_or_token_ownerships(client, user, app):

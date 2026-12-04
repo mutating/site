@@ -206,6 +206,7 @@ const messages = {
   ciFailed: ["Ошибка", "Failed"],
   ciTimedOut: ["Истёк срок выполнения", "Execution timed out"],
   ciNoCapacity: ["Нет подходящих свободных компьютеров", "No suitable computers available"],
+  ciStateUnavailable: ["Состояние маршрута недоступно", "Route state is unavailable"],
   ciConcurrencyLimit: ["Достигнут лимит одновременных jobs", "Concurrent job limit reached"],
   ciIsolateQuota: ["Достигнут лимит изолятов", "Isolate quota reached"],
   ciRouteDisabled: ["Привязка отключена", "Binding disabled"],

@@ -6,7 +6,13 @@ import pytest
 from sqlalchemy import select
 
 from tests.platform.api.e2e.test_github import connect
-from throng_api.models import Artifact, CIReservation, CIRoute, ComputerOwnership
+from throng_api.models import (
+    Artifact,
+    CIReservation,
+    CIRoute,
+    ComputerOwnership,
+    FileRecord,
+)
 from throng_api.serialization import public
 
 from .test_ci import reserve
@@ -148,7 +154,7 @@ async def test_computer_validation_is_identical_for_create_edit_defaults_and_pro
     history = (await api.get(endpoint + "/revisions")).json() if binding else None
     async with app.state.db.read() as session:
         artifacts = set(await session.scalars(select(Artifact.id)))
-    files = set(app.state.settings.storage_path.iterdir())
+        files = set(await session.scalars(select(FileRecord.id)))
     response = (
         await api.patch(endpoint, json={"revision": 1, "configuration": configuration})
         if binding
@@ -169,7 +175,7 @@ async def test_computer_validation_is_identical_for_create_edit_defaults_and_pro
             assert (await api.get(endpoint)).json() == []
         async with app.state.db.read() as session:
             assert set(await session.scalars(select(Artifact.id))) == artifacts
-        assert set(app.state.settings.storage_path.iterdir()) == files
+            assert set(await session.scalars(select(FileRecord.id))) == files
 
 
 @pytest.mark.parametrize("operation", ["reserve", "cancel"])

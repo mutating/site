@@ -2,7 +2,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from sqlalchemy import Uuid, event, literal, select, text, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -14,17 +14,6 @@ COMPUTER_POOL_CHECK_REVISION_HEADER = "X-Computer-Pool-Check-Revision"
 
 async def current_revision(session):
     return await session.scalar(select(Coordination.revision).where(Coordination.id == 1))
-
-
-def company_query_id(session, company_id):
-    """Let PostgreSQL plan a collection query for this company's actual cardinality."""
-    # A generic plan can otherwise reuse a global scan warmed by a large company.
-    # SQLAlchemy renders the UUID safely and keeps a cached compilation template.
-    return literal(
-        str(company_id),
-        type_=Uuid(as_uuid=False),
-        literal_execute=session.bind.dialect.name == "postgresql",
-    )
 
 
 class Database:

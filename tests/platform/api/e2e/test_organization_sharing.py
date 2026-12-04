@@ -7,9 +7,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from PIL import Image
+from sqlalchemy import text
 
 from throng_api import invitations
 from throng_api.models import CompanyInvitation, Membership, User
+from throng_api.security import hash_password
 
 pytestmark = pytest.mark.anyio
 
@@ -236,9 +238,15 @@ async def test_delegate_specific_management_rights_and_reset_role_defaults(
             json={"name": "Delegated"},
         )
     ).status_code == 200
-    assert (
-        await other_api.patch(f"/v1/companies/{company['id']}", json={"name": "Renamed"})
-    ).status_code == 200
+    renamed = await other_api.patch(f"/v1/companies/{company['id']}", json={"name": "Renamed"})
+    assert renamed.status_code == 200
+    assert renamed.json()["my_role"] == "user"
+    assert renamed.json()["my_permissions"] == [
+        "company.manage",
+        "resources.manage",
+        "resources.read",
+    ]
+    assert renamed.json()["my_membership_id"] == membership["id"]
     assert (
         await other_api.post(
             "/v1/memberships", json={"company_id": company["id"], "identifier": "alice"}
@@ -397,6 +405,43 @@ async def test_addressed_invitations_accept_by_inbox_and_hide_tokens(
         assert saved.token_hash != row["token"] and len(saved.token_hash) == 64
 
 
+async def test_legacy_dashed_recipient_lists_and_accepts_addressed_invitation(
+    client, api, company, app
+):
+    """A recipient stored with a dashed SQLite UUID is matched canonically.
+
+    Why: raw UUID equality would hide the invitation from the inbox and reject it.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    key = uuid4()
+    email = "legacy-recipient@example.com"
+    password = "legacy recipient password"
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :email, :hash, 'Legacy', 'Recipient', '')"
+            ),
+            {
+                "id": str(key),
+                "email": email,
+                "hash": await hash_password(password),
+            },
+        )
+    login = await client.post("/v1/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+    invitation = await invite(api, company, identifier=email)
+    inbox = await client.get("/v1/invitations", headers=headers)
+    assert inbox.status_code == 200, inbox.text
+    assert any(row["id"] == invitation["id"] for row in inbox.json())
+    accepted = await client.post(f"/v1/invitations/{invitation['id']}/accept", headers=headers)
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["user_id"] == str(key)
+
+
 async def test_invitation_badge_and_rows_can_be_fetched_independently(
     api, other_api, company, membership
 ):
@@ -527,6 +572,28 @@ async def test_future_email_invitation_survives_registration(api, client, compan
     assert (await client.get("/v1/invitations", headers=headers)).json()[0]["id"] == row["id"]
     joined = await client.post(f"/v1/invitations/{row['id']}/accept", headers=headers)
     assert joined.status_code == 200 and joined.json()["effective_permissions"] == ["members.read"]
+
+
+async def test_email_only_invitations_deduplicate_by_normalized_email(api, company):
+    """A second pending email-only invitation to the same mailbox is rejected.
+
+    Why: duplicate links split the manager's view and can carry different roles.
+    """
+    first = await api.post(
+        "/v1/invitations",
+        json={"company_id": company["id"], "identifier": "Future@Example.com"},
+    )
+    assert first.status_code == 201, first.text
+    duplicate = await api.post(
+        "/v1/invitations",
+        json={"company_id": company["id"], "identifier": "future@example.com"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    other = await api.post(
+        "/v1/invitations",
+        json={"company_id": company["id"], "identifier": "other@example.com"},
+    )
+    assert other.status_code == 201, other.text
 
 
 async def test_share_links_are_single_use_and_rotation_invalidates_previous_secret(
@@ -660,6 +727,184 @@ async def test_pending_invitation_cannot_overwrite_an_existing_membership(
     assert member.status_code == 201
     assert (await other_api.post(f"/v1/invitations/{row['id']}/accept")).status_code == 409
     assert (await other_api.get(f"/v1/memberships/{member.json()['id']}")).json()["role"] == "user"
+    assert (await api.delete(f"/v1/memberships/{member.json()['id']}")).status_code == 204
+    assert (await other_api.post(f"/v1/invitations/{row['id']}/accept")).status_code == 410
+
+
+async def test_open_invitation_is_burned_when_accepting_as_existing_member(
+    api, other_api, company, other_user
+):
+    """An open link is revoked by the failed accept, not only by membership removal.
+
+    Why: otherwise an admin link survives until the member leaves and restores
+    their old role when used again.
+    """
+    row = await invite(api, company, role="admin")
+    member = await api.post(
+        "/v1/memberships",
+        json={"company_id": company["id"], "user_id": other_user["id"]},
+    )
+    assert member.status_code == 201
+    assert (await other_api.post(f"/v1/invitations/link/{row['token']}/accept")).status_code == 409
+    assert (await other_api.get(f"/v1/invitations/link/{row['token']}")).status_code == 410
+    assert (await api.delete(f"/v1/memberships/{member.json()['id']}")).status_code == 204
+    assert (await other_api.post(f"/v1/invitations/link/{row['token']}/accept")).status_code == 410
+
+
+@pytest.mark.parametrize("role", ["admin", "creator"])
+async def test_open_privileged_link_is_revoked_when_member_leaves(api, other_api, company, role):
+    """An unused privileged share link cannot restore a removed member's rights.
+
+    Why: otherwise a link seen before removal becomes a persistent re-entry path.
+    """
+    privileged_link = await invite(api, company, role=role)
+    user_link = await invite(api, company, role="user")
+    joined = await other_api.post(f"/v1/invitations/link/{user_link['token']}/accept")
+    assert joined.status_code == 200, joined.text
+    assert (
+        await other_api.get(f"/v1/invitations/link/{privileged_link['token']}")
+    ).status_code == 200
+    membership = joined.json()
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (
+        await other_api.post(f"/v1/invitations/link/{privileged_link['token']}/accept")
+    ).status_code == 410
+
+
+async def test_open_link_with_custom_permissions_is_revoked_when_member_leaves(
+    api, other_api, company
+):
+    """A custom-permission link cannot restore rights after membership removal.
+
+    Why: effective rights come from role and custom permissions, not role alone.
+    """
+    elevated = await invite(
+        api,
+        company,
+        role="user",
+        permissions=["company.manage", "members.manage"],
+    )
+    ordinary = await invite(api, company, role="user")
+    joined = await other_api.post(f"/v1/invitations/link/{ordinary['token']}/accept")
+    assert joined.status_code == 200, joined.text
+    assert (await other_api.get(f"/v1/invitations/link/{elevated['token']}")).status_code == 200
+    assert (await api.delete(f"/v1/memberships/{joined.json()['id']}")).status_code == 204
+    assert (
+        await other_api.post(f"/v1/invitations/link/{elevated['token']}/accept")
+    ).status_code == 410
+
+
+async def test_demotion_revokes_open_links(api, other_api, company, membership):
+    """Demoting a member burns pending open links before they can be reused.
+
+    Why: registration is open, so a demoted member could accept as a new account.
+    """
+    await change(api, membership, role="admin")
+    privileged = await invite(api, company, role="creator")
+    custom = await invite(api, company, role="user", permissions=["company.manage"])
+    assert (await other_api.get(f"/v1/invitations/link/{privileged['token']}")).status_code == 200
+    assert (await other_api.get(f"/v1/invitations/link/{custom['token']}")).status_code == 200
+    assert (await change(api, membership, role="user"))["role"] == "user"
+    assert (await other_api.get(f"/v1/invitations/link/{privileged['token']}")).status_code == 410
+    assert (await other_api.get(f"/v1/invitations/link/{custom['token']}")).status_code == 410
+
+
+async def test_creator_demotion_revokes_open_links(api, other_api, company, membership):
+    """Demoting a creator to admin still burns pending open links.
+
+    Why: the link would restore creator rights through a second account.
+    """
+    await change(api, membership, role="creator")
+    privileged = await invite(api, company, role="creator")
+    assert (await other_api.get(f"/v1/invitations/link/{privileged['token']}")).status_code == 200
+    assert (await change(api, membership, role="admin"))["role"] == "admin"
+    assert (await other_api.get(f"/v1/invitations/link/{privileged['token']}")).status_code == 410
+
+
+async def test_membership_removal_only_revokes_open_links(
+    api, client, other_api, other_user, company, app
+):
+    """Removing a member keeps addressed, email-only and accepted invitations.
+
+    Why: only bearer links the departing member could reuse should be burned.
+    """
+    addressed = await invite(api, company, identifier=other_user["email"], role="admin")
+    accepted = await other_api.post(f"/v1/invitations/{addressed['id']}/accept")
+    assert accepted.status_code == 200, accepted.text
+    email_only = await invite(api, company, identifier="dave@example.com")
+    assert (
+        await client.post(
+            "/v1/users",
+            json={
+                "email": "carol-guard@example.com",
+                "password": "carol guard password",
+                "first_name": "Carol",
+                "last_name": "Guard",
+                "nickname": "carol-guard",
+            },
+        )
+    ).status_code == 201
+    carol_invite = await invite(api, company, identifier="carol-guard@example.com")
+    open_link = await invite(api, company, role="user")
+    accepted_open = await invite(api, company, role="user")
+    carol_login = await client.post(
+        "/v1/auth/login",
+        json={"email": "carol-guard@example.com", "password": "carol guard password"},
+    )
+    assert carol_login.status_code == 200, carol_login.text
+    carol_headers = {"Authorization": "Bearer " + carol_login.json()["access_token"]}
+    assert (
+        await client.post(
+            f"/v1/invitations/link/{accepted_open['token']}/accept",
+            headers=carol_headers,
+        )
+    ).status_code == 200
+    other_company = (await api.post("/v1/companies", json={"name": "Other"})).json()
+    other_open = await invite(api, other_company, role="admin")
+    assert (await api.delete(f"/v1/memberships/{accepted.json()['id']}")).status_code == 204
+    async with app.state.db.read() as session:
+        for row, expected in (
+            (email_only, "pending"),
+            (carol_invite, "pending"),
+            (addressed, "accepted"),
+            (open_link, "revoked"),
+            (accepted_open, "accepted"),
+            (other_open, "pending"),
+        ):
+            saved = await session.get(CompanyInvitation, row["id"])
+            assert saved is not None and saved.status == expected
+    assert (await other_api.get(f"/v1/invitations/link/{other_open['token']}")).status_code == 200
+
+
+async def test_company_rename_updates_pending_invitation_views(api, other_api, other_user, company):
+    """Renaming a company updates every pending invitation view at once.
+
+    Why: an old name in the inbox or share page enables confusion and phishing.
+    """
+    row = await invite(api, company)
+    addressed = await invite(api, company, identifier=other_user["email"], role="admin")
+    await invite(api, company, identifier="future@example.com")
+    other_company = (await api.post("/v1/companies", json={"name": "Other"})).json()
+    other_invitation = await invite(api, other_company)
+    renamed = await api.patch(f"/v1/companies/{company['id']}", json={"name": "Renamed"})
+    assert renamed.status_code == 200, renamed.text
+    listed = await api.get("/v1/invitations", params={"company_id": company["id"]})
+    assert listed.status_code == 200, listed.text
+    assert {item["company_name"] for item in listed.json()} == {"Renamed"}
+    opened = await api.get(f"/v1/invitations/link/{row['token']}")
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["company_name"] == "Renamed"
+    inbox = await other_api.get("/v1/invitations")
+    assert inbox.status_code == 200, inbox.text
+    assert any(
+        item["id"] == addressed["id"] and item["company_name"] == "Renamed" for item in inbox.json()
+    )
+    addressed_view = await other_api.get(f"/v1/invitations/link/{addressed['token']}")
+    assert addressed_view.status_code == 200, addressed_view.text
+    assert addressed_view.json()["company_name"] == "Renamed"
+    other_view = await api.get(f"/v1/invitations/link/{other_invitation['token']}")
+    assert other_view.status_code == 200, other_view.text
+    assert other_view.json()["company_name"] == "Other"
 
 
 async def test_scoped_company_token_cannot_bypass_custom_resource_permissions(

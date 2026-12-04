@@ -346,7 +346,10 @@ async def test_org_pool_history_starts_when_both_reports_can_be_trusted(
     dashboard_clock.now = now + timedelta(seconds=3)
     available = await api.get(path)
     assert available.status_code == 200, available.text
-    assert datetime.fromisoformat(available.json()["points"][0]["at"]) == now + timedelta(seconds=2)
+    first = available.json()["points"][0]
+    assert datetime.fromisoformat(first["at"]) == now + timedelta(seconds=2)
+    assert first["cpu_total_millis"] == 2000
+    assert first["memory_total_bytes"] == 2048
 
 
 async def test_org_history_reads_all_inventory_revisions(
