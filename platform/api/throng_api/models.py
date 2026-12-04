@@ -639,6 +639,7 @@ class AgentCredential(Identity, Base):
     created_by_user_id: Mapped[str | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class FileRecord(Identity, Base):

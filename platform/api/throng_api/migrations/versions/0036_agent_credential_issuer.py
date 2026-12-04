@@ -26,6 +26,7 @@ def upgrade():
     ):
         with op.batch_alter_table("agent_credentials", schema=schema) as batch:
             batch.add_column(sa.Column("created_by_user_id", sa.Uuid(as_uuid=False), nullable=True))
+            batch.add_column(sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True))
         # Historical issuers were not stored. Backfill only when the computer
         # is unpooled or personally owned by its registrant; a company-owned or
         # transferred computer stays NULL and uses the runtime legacy fallback.
@@ -67,7 +68,11 @@ def downgrade():
         schema,
         _,
     ):
+        # An older server must never accept a bearer retired by the new server.
+        credentials = sa.table("agent_credentials", sa.column("revoked_at"), schema=schema)
+        connection.execute(credentials.delete().where(credentials.c.revoked_at.is_not(None)))
         with op.batch_alter_table("agent_credentials", schema=schema) as batch:
             batch.drop_index(op.f(INDEX))
             batch.drop_constraint(FOREIGN_KEY, type_="foreignkey")
             batch.drop_column("created_by_user_id")
+            batch.drop_column("revoked_at")

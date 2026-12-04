@@ -86,24 +86,30 @@ export async function addComputer(
   });
   expect(created.status()).toBe(201);
   const computer = await created.json();
-  if (online) {
-    const credential = await request.post(
-      `${API}/computers/${computer.id}/credentials`,
-      { headers: headers(account) },
-    );
-    const response = await request.post(
-      "http://127.0.0.1:18100/agent/v1/session",
-      {
-        headers: {
-          Authorization: `Bearer ${(await credential.json()).token}`,
-          "Idempotency-Key": randomUUID(),
-        },
-        data: { clean_start: true },
-      },
-    );
-    expect(response.status()).toBe(200);
-  }
+  if (online) await startComputerSession(request, account, computer.id);
   return computer;
+}
+export async function startComputerSession(
+  request: APIRequestContext,
+  account: Account,
+  computerId: string,
+) {
+  const credential = await request.post(
+    `${API}/computers/${computerId}/credentials`,
+    { headers: headers(account) },
+  );
+  expect(credential.status()).toBe(201);
+  const response = await request.post(
+    "http://127.0.0.1:18100/agent/v1/session",
+    {
+      headers: {
+        Authorization: `Bearer ${(await credential.json()).token}`,
+        "Idempotency-Key": randomUUID(),
+      },
+      data: { clean_start: true },
+    },
+  );
+  expect(response.status()).toBe(200);
 }
 export async function markAccountComputer(request: APIRequestContext, id: string) {
   const response = await request.post(`http://127.0.0.1:18100/__test__/connected-computer/${id}`);

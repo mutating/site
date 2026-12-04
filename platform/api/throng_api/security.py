@@ -418,6 +418,7 @@ async def authenticated_agent(session, request, require_session=True):
         .join(AgentCredential, AgentCredential.computer_id == Computer.id)
         .where(
             AgentCredential.token_hash == digest(bearer(request)),
+            AgentCredential.revoked_at.is_(None),
             Computer.deleted_at.is_(None),
         )
     )

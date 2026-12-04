@@ -1,6 +1,6 @@
 import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startSession, test, type Account } from "./fixtures";
+import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startComputerSession, startSession, test, type Account } from "./fixtures";
 import { openUserMenu } from "./header-controls";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
 import { GiB, reserve } from "./resources";
@@ -2574,7 +2574,10 @@ for (const view of ["team list", "catalog chart"] as const) {
       await temporaryReadFailure(page, metadata);
       const colleague = roster ? await makeAccount(request, "Новый сотрудник") : null;
       if (colleague) await addMember(request, owner, company.id, colleague, "user", ["members.read"]);
-      else await addComputer(request, account, "Второй Mac команды", company.id);
+      else {
+        await startComputerSession(request, account, computer.id);
+        await addComputer(request, account, "Второй Mac команды", company.id);
+      }
       const verified = page.waitForResponse((response) =>
         response.url().startsWith(data) && response.status() === 200 &&
         response.headers()["x-organization-membership-id"] === current);
@@ -5137,7 +5140,7 @@ for (const access of ["removed", "read only"] as const) {
     await startSession(page, account);
     await page.clock.install();
     await page.goto("compute/computers");
-    const row = page.getByRole("region", { name: "Онлайн", exact: true }).getByRole("listitem").filter({ hasText: computer.name });
+    const row = page.locator(`[data-computer-id="${computer.id}"]`);
     const link = row.getByRole("link", { name: pool.name });
     const move = row.getByRole("button", { name: /Сменить пул/ });
     await expect(link).toBeVisible();
@@ -5149,6 +5152,7 @@ for (const access of ["removed", "read only"] as const) {
       expect((await request.patch(endpoint, { headers: headers(owner), data: { permissions: ["resources.read"] } })).status()).toBe(200);
     }
     await page.clock.fastForward(61_000);
+    await expect(page.getByRole("region", { name: "Не в сети", exact: true }).getByRole("listitem").filter({ hasText: computer.name })).toBeVisible();
     await expect(move).toBeDisabled();
     await expect(row).toBeFocused();
     if (access === "removed") await expect(link).toHaveCount(0);

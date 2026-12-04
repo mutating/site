@@ -163,6 +163,7 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         reject_future_revision(data.expected_revision, state.revision)
         if (
             credential is not None
+            and credential.revoked_at is None
             and computer.registered_by_user_id == user_id
             and credential.token_hash == data.credential_hash
             and state.revision == data.expected_revision + 1

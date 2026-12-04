@@ -84,6 +84,7 @@ from throng_api.sharing import (
     resolve_user,
 )
 from throng_api.transport import ProtocolError, platform_redirect
+from throng_api.workload_images import POWERCELL_GUESTS
 
 public_router = APIRouter(prefix="/v1", tags=["accounts"])
 router = APIRouter(prefix="/v1", tags=["accounts"], dependencies=[Depends(access_token_scheme)])
@@ -825,19 +826,29 @@ async def revoke_membership_tokens(session, membership, now):
         )
         .values(status="revoked")
     )
-    await revoke_membership_agent_credentials(session, membership, now)
 
 
 async def revoke_agent_credentials(session, condition, now):
-    computers = await session.scalars(select(Computer).join(AgentCredential).where(condition))
-    for computer in computers:
+    credentials = await session.execute(
+        select(Computer, AgentCredential)
+        .join(AgentCredential, AgentCredential.computer_id == Computer.id)
+        .where(condition, AgentCredential.revoked_at.is_(None))
+    )
+    for computer, credential in credentials:
+        had_session = computer.session_id is not None
         await invalidate_computer(session, computer, now, "credential_rotated")
         computer.session_id = None
         computer.lease_expires_at = None
         state = await session.get(ConnectionState, computer.id)
-        if state is not None:
-            state.advance()
-    await session.execute(delete(AgentCredential).where(condition))
+        if state is not None and computer.runtime in POWERCELL_GUESTS:
+            # Keep the binding and attempt hash for explicit recovery or cancellation.
+            credential.revoked_at = now
+            if not state.cancellable or had_session:
+                state.advance()
+        else:
+            await session.delete(credential)
+            if state is not None:
+                state.advance()
 
 
 async def revoke_membership_agent_credentials(session, membership, now):
@@ -976,13 +987,16 @@ async def update_membership(membership_id: UUID, data: MembershipUpdate, request
         check_grant(issuer, role, permissions)
         before = effective_permissions(row.role, row.permissions)
         after = effective_permissions(role, permissions)
+        now = request.app.state.clock()
         if (
             not before <= after
             or (row.role in {"creator", "admin"} and role == "user")
             or (row.role == "creator" and role != "creator")
         ):
-            await revoke_membership_tokens(session, row, request.app.state.clock())
+            await revoke_membership_tokens(session, row, now)
             await revoke_open_invitations(session, row.company_id)
+        if "resources.manage" in before and "resources.manage" not in after:
+            await revoke_membership_agent_credentials(session, row, now)
         row.role = role
         row.permissions = sorted(set(permissions)) if permissions is not None else None
         return await member_view(session, row)
@@ -999,7 +1013,9 @@ async def delete_membership(membership_id: UUID, request: Request):
             personal(principal)
         else:
             await membership_change_allowed(session, principal, row.company_id, row.role, None)
-        await revoke_membership_tokens(session, row, request.app.state.clock())
+        now = request.app.state.clock()
+        await revoke_membership_tokens(session, row, now)
+        await revoke_membership_agent_credentials(session, row, now)
         await revoke_open_invitations(session, row.company_id)
         await session.delete(row)
 
