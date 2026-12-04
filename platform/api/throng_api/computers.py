@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import and_, delete, func, literal, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import joinedload, raiseload
 
 from throng_api import outputs as out
@@ -41,6 +41,7 @@ from throng_api.schemas import (
     ComputerCreate,
     ComputerOwnerCreate,
     ComputerPoolUpdate,
+    ComputerSort,
     ComputerUpdate,
     OwnerInput,
     PaginationOffset,
@@ -485,9 +486,36 @@ async def create_computer(data: ComputerCreate, request: Request):
         return {**computer_view(computer, now), "ownership": public(ownership)}
 
 
-async def computer_page(session, eligible, now, *, limit, offset=0):
+def online_rank(now):
+    """Rank the status the dashboard shows as online above every other status."""
+    return case(
+        (and_(Computer.enabled.is_(True), active_computer_session_filter(now)), 0),
+        else_=1,
+    )
+
+
+async def computer_page(
+    session,
+    eligible,
+    now,
+    *,
+    limit,
+    offset=0,
+    sort: ComputerSort = "id",
+    only_available=False,
+):
+    if only_available or sort == "online":
+        eligible = eligible.join(Computer, Computer.id == ComputerOwnership.computer_id)
+    if only_available:
+        eligible = eligible.where(available_computer_filter(now))
+    rank = online_rank(now).label("online_rank") if sort == "online" else None
+    if rank is not None:
+        eligible = eligible.add_columns(rank)
     page = (
-        eligible.order_by(ComputerOwnership.computer_id)
+        eligible.order_by(
+            *([rank] if rank is not None else []),
+            ComputerOwnership.computer_id,
+        )
         .limit(literal(limit, literal_execute=True))
         .offset(offset)
         .subquery()
@@ -496,7 +524,10 @@ async def computer_page(session, eligible, now, *, limit, offset=0):
         select(Computer)
         .join(page, page.c.computer_id == Computer.id)
         .options(joinedload(Computer.resources))
-        .order_by(page.c.computer_id)
+        .order_by(
+            *([page.c.online_rank] if rank is not None else []),
+            page.c.computer_id,
+        )
     )
     rows = await session.scalars(statement)
     return [computer_view(row, now) for row in rows.unique()]
@@ -511,6 +542,7 @@ async def list_computers(
     user_id: UUID | None = None,
     company_id: UUID | None = None,
     only_available: bool = False,
+    sort: ComputerSort = "id",
     computer_id: UUID | None = None,
 ):
     async with authenticated_snapshot(request) as (session, principal):
@@ -531,15 +563,24 @@ async def list_computers(
         eligible = select(ComputerOwnership.computer_id).where(ownership)
         if computer_id is not None:
             eligible = eligible.where(ComputerOwnership.computer_id == str(computer_id))
-        if only_available:
-            eligible = eligible.join(Computer, Computer.id == ComputerOwnership.computer_id).where(
-                available_computer_filter(now)
-            )
 
-        rows = await computer_page(session, eligible, now, limit=limit, offset=offset)
+        rows = await computer_page(
+            session,
+            eligible,
+            now,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            only_available=only_available,
+        )
         # A foreign key and a unique computer_id make ownership rows sufficient
         # for exact counts unless availability has to inspect the computer.
-        count = select(func.count()).select_from(eligible.subquery())
+        count = eligible
+        if only_available:
+            count = count.join(Computer, Computer.id == ComputerOwnership.computer_id).where(
+                available_computer_filter(now)
+            )
+        count = select(func.count()).select_from(count.subquery())
         response.headers["X-Total-Count"] = str(await session.scalar(count))
         response.headers.update(await computer_read_headers(session, allowed=True))
         return rows

@@ -25,6 +25,7 @@ from throng_api.resource_ledger import add_resource, change_resource, computer_o
 from throng_api.schemas import (
     ComputerResourceCreate,
     ComputerResourceUpdate,
+    ComputerSort,
     PaginationOffset,
     ResourceTypeCreate,
     ResourceTypeUpdate,
@@ -304,7 +305,7 @@ async def company_pool_summary(company_id: UUID, request: Request):
         return await pool_summary(session, owner, request.app.state.clock())
 
 
-async def pool_overview(session, owner, now):
+async def pool_overview(session, owner, now, sort: ComputerSort = "id"):
     user_id, company_id = owner
     key = visible_uuid(user_id if user_id is not None else company_id)
     key = key.replace("-", "").replace("{", "").replace("}", "").lower()
@@ -317,26 +318,26 @@ async def pool_overview(session, owner, now):
     eligible = select(ComputerOwnership.computer_id).where(condition)
     return {
         **snapshot,
-        "computers": await computer_page(session, eligible, now, limit=3),
+        "computers": await computer_page(session, eligible, now, limit=3, sort=sort),
         "check_revision": await current_revision(session),
     }
 
 
 @router.get("/users/{user_id}/resources/pool-overview", response_model=out.PoolOverview)
-async def user_pool_overview(user_id: UUID, request: Request):
+async def user_pool_overview(user_id: UUID, request: Request, sort: ComputerSort = "id"):
     """Полные и доступные ресурсы и первые три компьютера личного пула из одного снимка."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, user_id=user_id)
-        return await pool_overview(session, owner, request.app.state.clock())
+        return await pool_overview(session, owner, request.app.state.clock(), sort=sort)
 
 
 @router.get("/users/{user_id}/resources/pool-snapshot", response_model=out.PersonalPoolSnapshot)
-async def user_pool_snapshot(user_id: UUID, request: Request):
+async def user_pool_snapshot(user_id: UUID, request: Request, sort: ComputerSort = "id"):
     """Report personal inventory and seven days of capacity from one current snapshot."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, user_id=user_id)
         now = request.app.state.clock()
-        overview = await pool_overview(session, owner, now)
+        overview = await pool_overview(session, owner, now, sort=sort)
         history = await capacity_history(session, owner, now - timedelta(days=7), now, now)
         if history["points"]:
             resources = {
@@ -357,11 +358,13 @@ async def user_pool_snapshot(user_id: UUID, request: Request):
 
 
 @router.get("/companies/{company_id}/resources/pool-overview", response_model=out.PoolOverview)
-async def company_pool_overview(company_id: UUID, request: Request, response: Response):
+async def company_pool_overview(
+    company_id: UUID, request: Request, response: Response, sort: ComputerSort = "id"
+):
     """Полные и доступные ресурсы и первые три компьютера организации из одного снимка."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, company_id=company_id, response=response)
-        return await pool_overview(session, owner, request.app.state.clock())
+        return await pool_overview(session, owner, request.app.state.clock(), sort=sort)
 
 
 @router.get("/companies/{company_id}/resources/pool-history", response_model=out.PoolHistory)
@@ -376,13 +379,15 @@ async def company_pool_history(company_id: UUID, request: Request, response: Res
 
 
 @router.get("/companies/{company_id}/resources/pool-snapshot", response_model=out.PoolSnapshot)
-async def company_pool_snapshot(company_id: UUID, request: Request, response: Response):
+async def company_pool_snapshot(
+    company_id: UUID, request: Request, response: Response, sort: ComputerSort = "id"
+):
     """Сводка, компьютеры и история ресурсов организации из одного снимка."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, company_id=company_id, response=response)
         now = request.app.state.clock()
         return {
-            "overview": await pool_overview(session, owner, now),
+            "overview": await pool_overview(session, owner, now, sort=sort),
             "history": await pool_history(session, owner[1], now),
         }
 

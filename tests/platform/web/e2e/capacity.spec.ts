@@ -270,6 +270,31 @@ test("tabbing reveals the plot below the sticky header on a narrow phone", async
   await expect.poll(chartGap).toBeGreaterThanOrEqual(0);
 });
 
+test("the personal pool keeps the default inventory order and does not request online sorting", async ({
+  page,
+  request,
+  account,
+}) => {
+  await addComputer(request, account, "Офлайн-станция", undefined, false);
+  await addComputer(request, account, "Онлайн-станция", undefined, true);
+  await login(page, account);
+  const overview = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === `/v1/users/${account.id}/resources/pool-overview`;
+  });
+  await page.goto("compute/pools/personal");
+  expect(new URL((await overview).url()).searchParams.has("sort")).toBe(false);
+  const inventory = page.getByRole("region", { name: "Компьютеры", exact: true });
+  const inventoryLink = inventory.getByRole("link", { name: "Список компьютеров" });
+  await expect(inventoryLink).not.toHaveAttribute("href", /sort=/);
+  const listed = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" && url.searchParams.get("user_id") === account.id;
+  });
+  await inventoryLink.click();
+  expect(new URL((await listed).url()).searchParams.has("sort")).toBe(false);
+});
+
 test("empty capacity stays zero and the unknown part of history is disclosed", async ({
   page,
   account,

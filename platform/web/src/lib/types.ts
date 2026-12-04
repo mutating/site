@@ -121,6 +121,7 @@ export interface PoolHistory {
   points: PoolHistoryPoint[];
   sampled: boolean;
 }
+export type ComputerSort = "id" | "online";
 export interface Computer {
   id: string;
   name: string | null;

@@ -58,7 +58,8 @@ test("organization overview has registry tabs, separate charts and direct comput
   });
   const online = page.locator(".organization-computer-card").filter({ hasText: "mac-studio" });
   await expect(online.locator(".organization-computer-status")).toHaveText("Онлайн");
-  await page.route(`**/companies/${company}/resources/pool-overview`, async (route) => {
+  await expect(page.locator(".organization-computer-card").first()).toContainText("mac-studio");
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/pool-overview`, async (route) => {
     const response = await route.fetch();
     const snapshot = await response.json();
     const computers = snapshot.computers.map((computer: { name: string }) =>
@@ -108,6 +109,92 @@ test("organization charts show available capacity and active reservations", asyn
   await expect(memoryLegend.nth(0).locator("strong")).toHaveText("8 GiB");
   await expect(memoryLegend.nth(1)).toContainText("Занято");
   await expect(memoryLegend.nth(1).locator("strong")).toHaveText("1 GiB");
+});
+
+test("the organization computer preview requests online-first sorting and keeps the full inventory linked", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Пул сортировки");
+  const offline = [];
+  for (let index = 0; index < 2; index++) {
+    offline.push(await addComputer(request, account, `offline-${index}`, company, false));
+  }
+  const online = [];
+  for (let index = 0; index < 2; index++) {
+    online.push(await addComputer(request, account, `online-${index}`, company, true));
+  }
+  await startSession(page, account);
+  const sorted = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === `/v1/companies/${company}/resources/pool-overview` &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.goto(`organizations/${company}`);
+  await sorted;
+  const cards = page.locator(".organization-computer-card");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0).locator(".organization-computer-status")).toHaveText("Онлайн");
+  await expect(cards.nth(1).locator(".organization-computer-status")).toHaveText("Онлайн");
+  await expect(cards.nth(2).locator(".organization-computer-status")).toHaveText("Офлайн");
+  const names = await cards.locator(".organization-computer-identity strong").allTextContents();
+  expect(new Set(names.slice(0, 2))).toEqual(new Set(online.map((computer) => computer.name)));
+  expect(offline.map((computer) => computer.name)).toContain(names[2]);
+  const inventory = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
+  await inventory;
+  const rows = page.locator(".computer-table tbody tr");
+  await expect(rows).toHaveCount(4);
+  const listedNames = await rows.locator(".computer-identity strong").allTextContents();
+  expect(new Set(listedNames.slice(0, 2))).toEqual(new Set(online.map((computer) => computer.name)));
+  expect(offline.map((computer) => computer.name)).toContain(listedNames[2]);
+});
+
+test("the organization inventory keeps online sorting across cards, details and pagination", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Пул со страницами");
+  for (let index = 0; index < 3; index++) {
+    await addComputer(request, account, `online-${index}`, company, true);
+  }
+  for (let index = 0; index < 9; index++) {
+    await addComputer(request, account, `offline-${index}`, company, false);
+  }
+  await startSession(page, account);
+  await page.goto(`organizations/${company}`);
+  const cards = page.locator(".organization-computer-card");
+  await expect(cards).toHaveCount(3);
+  for (let index = 0; index < 3; index++) {
+    await expect(cards.nth(index).locator(".organization-computer-status")).toHaveText("Онлайн");
+  }
+  const href = await cards.first().getAttribute("href");
+  expect(new URL(href!, page.url()).searchParams.get("sort")).toBe("online");
+  await cards.first().click();
+  const back = page.getByRole("link", { name: "← К списку компьютеров", exact: true });
+  expect(new URL((await back.getAttribute("href"))!, page.url()).searchParams.get("sort")).toBe("online");
+  const firstPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("offset") === "0" &&
+      url.searchParams.get("sort") === "online";
+  });
+  await back.click();
+  await firstPage;
+  const rows = page.locator(".computer-table tbody tr");
+  await expect(rows).toHaveCount(10);
+  const secondPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("offset") === "10" &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.getByRole("navigation", { name: "Страница" })
+    .getByRole("button", { name: "Далее →", exact: true }).click();
+  await secondPage;
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator(".status-badge:visible")).toHaveText("Офлайн");
 });
 
 test("an organization without computers shows the connect placeholder", async ({ page, request, account }) => {

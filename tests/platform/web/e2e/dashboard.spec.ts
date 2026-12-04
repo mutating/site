@@ -893,7 +893,7 @@ test("organization deletion preserves members, tokens and computers until depend
     .click();
   await expect(
     page.getByRole("link", { name: /Список компьютеров/ }),
-  ).toHaveAttribute("href", `/compute/computers?company_id=${company.id}&only_available=false`);
+  ).toHaveAttribute("href", `/compute/computers?company_id=${company.id}&only_available=false&sort=online`);
   await openOrganizationSettings(page);
   await page.getByRole("button", { name: "Удалить организацию" }).click();
   const dialog = page.getByRole("dialog", { name: "Удалить организацию" });

@@ -8,7 +8,7 @@ import { usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } 
 import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
 import { runtimeLabel } from "../lib/runtime";
 import { useSession } from "../lib/session";
-import type { CapacityHistory, Computer, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
+import type { CapacityHistory, Computer, ComputerSort, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { siteURL } from "../lib/site";
 import { CapacityChart } from "./CapacityChart";
@@ -103,13 +103,15 @@ function useResourceData<T>(
   return state;
 }
 
-export function usePoolOverview(pool: ResourcePool, { enabled = true, revision, onAccessError, onRead }: {
+export function usePoolOverview(pool: ResourcePool, { enabled = true, revision, onAccessError, onRead, sort = "id" }: {
   enabled?: boolean;
   revision?: number;
   onAccessError?: ResourceAccessCheck;
   onRead?: (membership: OrganizationMembershipCheck) => void;
+  sort?: ComputerSort;
 } = {}) {
-  const path = `${pool.kind}/${pool.id}/resources/pool-overview`;
+  const query = sort === "id" ? "" : `?sort=${sort}`;
+  const path = `${pool.kind}/${pool.id}/resources/pool-overview${query}`;
   const recordSnapshot = (snapshot: PoolSnapshot, membershipId?: string) => {
     const revision = snapshot.check_revision;
     if (membershipId && revision !== undefined) onRead?.({ id: membershipId, revision });
@@ -141,7 +143,7 @@ export function usePoolOverview(pool: ResourcePool, { enabled = true, revision, 
       return next;
     });
   }, companyId);
-  return { ...state, departures, arrivalRevision, recordSnapshot };
+  return { ...state, departures, arrivalRevision, recordSnapshot, sort };
 }
 
 export function PoolOverview({ state, computerCount, memberCount, personal = false, access = "available" }: {
@@ -534,7 +536,8 @@ function usePoolSnapshotCorrection<T extends CapacityHistory | PoolHistory>(
   const { data: snapshot, error: overviewError, loading: overviewLoading, update: updateOverview } = overview;
   const mismatch = snapshot && history && !loading && !error && !overviewLoading && !overviewError &&
     snapshot.inventory.as_of !== history.to_time && differs(snapshot, history);
-  const path = `${pool.kind}/${pool.id}/resources/pool-snapshot`;
+  const query = overview.sort === "id" ? "" : `?sort=${overview.sort}`;
+  const path = `${pool.kind}/${pool.id}/resources/pool-snapshot${query}`;
   const correctionKey = mismatch ? `${path}/${snapshot.inventory.as_of}/${history.to_time}` : path;
   const correction = usePoolRead(async (signal) => {
     if (!mismatch) return;

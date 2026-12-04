@@ -24,6 +24,7 @@ Role = Literal["creator", "admin", "user"]
 Positive = Annotated[int, Field(gt=0, le=2**60)]
 Password = Annotated[str, StringConstraints(strip_whitespace=False)]
 PaginationOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
+ComputerSort = Literal["id", "online"]
 ProtocolVersion = Annotated[int, Field(strict=True, ge=1, le=1)]
 
 

@@ -110,7 +110,7 @@ test("resource history follows the inventory through empty, loading, populated a
   expect((await bounds(team)).height).toBeGreaterThan((await bounds(computers)).height + (await bounds(cpu)).height);
   await expectBottomSpace(page.locator(".main-content"));
 
-  const inventory = `**/v1/companies/${company}/resources/pool-overview`;
+  const inventory = (url: URL) => url.pathname === `/v1/companies/${company}/resources/pool-overview`;
   const cards = computers.locator(".organization-computer-card");
   for (const count of [1, 2, 3]) {
     await addComputer(request, account, `runner-${count}`, company, count > 1);
