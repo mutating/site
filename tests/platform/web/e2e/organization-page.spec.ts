@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { addComputer, API, expect, headers, makeAccount, markAccountComputer, pauseMutation, startSession, test, type Account } from "./fixtures";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
+import { GiB, reserve } from "./resources";
 
 async function createCompany(request: APIRequestContext, account: Account, name = "Северная лаборатория") {
   const response = await request.post(`${API}/companies`, { headers: headers(account), data: { name } });
@@ -50,7 +51,7 @@ test("organization overview has registry tabs, separate charts and direct comput
   await expect(cpu.getByRole("img")).toBeVisible();
   await expect(memory.getByRole("img")).toBeVisible();
   const series = cpu.locator("svg[role=img] path");
-  expect(await series.evaluateAll((paths) => paths.map((path) => path.getAttribute("class")))).toEqual(["free", "total"]);
+  expect(await series.evaluateAll((paths) => paths.map((path) => path.getAttribute("class")))).toEqual(["occupied", "capacity"]);
   await page.route(`**/companies/${company}/resources/pool-history`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), sampled: true } });
@@ -87,6 +88,26 @@ test("organization overview has registry tabs, separate charts and direct comput
   await expect(page).toHaveURL(new RegExp(`/compute/computers/${offline.id}\\?company_id=${company}`));
   await expect(page.getByRole("heading", { name: "runner-03." })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("organization charts show available capacity and active reservations", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Организация с занятой мощностью");
+  await addComputer(request, account, "mac-studio", company, true);
+  await reserve(request, account, 1000, GiB, company);
+  await startSession(page, account);
+  await page.goto(`organizations/${company}`);
+  const cpu = page.getByRole("region", { name: "История CPU", exact: true });
+  const memory = page.getByRole("region", { name: "История ОЗУ", exact: true });
+  const cpuLegend = cpu.locator("figcaption span");
+  const memoryLegend = memory.locator("figcaption span");
+  await expect(cpuLegend.nth(0)).toContainText("Мощность");
+  await expect(cpuLegend.nth(0).locator("strong")).toHaveText("8 ядер");
+  await expect(cpuLegend.nth(1)).toContainText("Занято");
+  await expect(cpuLegend.nth(1).locator("strong")).toHaveText("1 ядро");
+  await expect(memoryLegend.nth(0)).toContainText("Мощность");
+  await expect(memoryLegend.nth(0).locator("strong")).toHaveText("8 GiB");
+  await expect(memoryLegend.nth(1)).toContainText("Занято");
+  await expect(memoryLegend.nth(1).locator("strong")).toHaveText("1 GiB");
 });
 
 test("an organization without computers shows the connect placeholder", async ({ page, request, account }) => {
@@ -126,8 +147,8 @@ test("chart cards open in an expanded dialog and close from the backdrop or clos
   await page.mouse.move(plotBox.x + plotBox.width * 0.55, plotBox.y + plotBox.height * 0.5);
   const tooltip = cpuDialog.locator(".organization-chart-tooltip");
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText("всего");
-  await expect(tooltip).toContainText("свободно");
+  await expect(tooltip).toContainText("Мощность");
+  await expect(tooltip).toContainText("Занято");
   await expect(cpuDialog.locator(".chart-cursor")).toHaveCount(1);
   await cpuDialog.getByRole("button", { name: "Закрыть диалог", exact: true }).click();
   await expect(cpuDialog).toHaveCount(0);

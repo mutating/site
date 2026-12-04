@@ -2,16 +2,14 @@
 
 from collections import defaultdict
 from datetime import UTC, timedelta
-from itertools import chain, groupby
+from itertools import groupby
 
 from fastapi import HTTPException
-from sqlalchemy import and_, case, func, literal, or_, select, union_all
+from sqlalchemy import and_, case, func, or_, select
 
 from throng_api.availability import available_computer_filter, capacity_history
 from throng_api.models import (
-    COMPANY_OWNERSHIP_CHANGED,
     CPU_RESOURCE_ID,
-    INVENTORY_CHANGED,
     MEMORY_RESOURCE_ID,
     Computer,
     ComputerOwnership,
@@ -394,11 +392,12 @@ async def history(
 
 
 POOL_FIELDS = (
-    "cpu_total_millis",
-    "memory_total_bytes",
-    "cpu_free_millis",
-    "memory_free_bytes",
+    "cpu_millis",
+    "memory_bytes",
+    "cpu_occupied_millis",
+    "memory_occupied_bytes",
 )
+CHART_FIELDS = POOL_FIELDS + ("cpu_free_millis", "memory_free_bytes")
 
 
 def chart_points(points, start, end):
@@ -414,7 +413,8 @@ def chart_points(points, start, end):
         return min(buckets - 1, (point["at"] - start) // width)
 
     selected = set()
-    extremes = {field: set() for field in POOL_FIELDS}
+    fields = [field for field in CHART_FIELDS if field in points[0]]
+    extremes = {field: set() for field in fields}
     for _, group in groupby(range(len(points)), key=bucket):
         interval = list(group)
         selected.update((interval[0], interval[-1]))
@@ -439,143 +439,47 @@ def chart_points(points, start, end):
     return [points[index] for index in sorted(selected)]
 
 
-async def pool_inventory(session, company_id, start, end):
-    """Read the baseline and each relevant inventory revision once for a chart window."""
-    # The chart runs in a database snapshot, so only complete committed ledger
-    # revisions are visible. Unlike the paginated report, it has no older cursor.
-    available_from = await session.scalar(
-        select(func.max(Change.created_at)).where(Change.reason == "migration")
-    )
-    beginning = max(start, available_from) if available_from else start
-    if beginning >= end:
-        return {}
-    before_owner, after_owner = Change.before_company_id, Change.after_company_id
-    before_match = owner_key_condition(session, before_owner, company_id)
-    after_match = owner_key_condition(session, after_owner, company_id)
-    lower = literal(beginning, type_=Change.created_at.type)
-    upper = literal(end, type_=Change.created_at.type)
-
-    def scoped_changes(columns, *, baseline):
-        changes = select(*columns).where(
-            Change.resource_type_id.in_((CPU_RESOURCE_ID, MEMORY_RESOURCE_ID))
-        )
-
-        def edge(owner_column, change_filter):
-            period = (
-                Change.created_at <= lower
-                if baseline
-                else and_(Change.created_at > lower, Change.created_at < upper)
-            )
-            return changes.where(
-                owner_key_condition(session, owner_column, company_id),
-                change_filter,
-                period,
-            )
-
-        # Each branch can use its owner/time index. An in-place change belongs
-        # to the first branch only, while a transfer is visible to both owners.
-        return union_all(
-            edge(before_owner, INVENTORY_CHANGED), edge(after_owner, COMPANY_OWNERSHIP_CHANGED)
-        ).subquery()
-
-    # Rank only this owner's matching snapshots, including exits with zero contribution.
-    baseline = scoped_changes(
-        (
-            Change.computer_resource_id,
-            Change.version,
-            Change.resource_type_id,
-            case((after_match, Change.after_total), else_=0).label("total"),
-        ),
-        baseline=True,
-    )
-    ranked = select(
-        baseline.c.resource_type_id,
-        baseline.c.total,
-        func.row_number()
-        .over(partition_by=baseline.c.computer_resource_id, order_by=baseline.c.version.desc())
-        .label("rank"),
-    ).subquery()
-    totals = {CPU_RESOURCE_ID: 0, MEMORY_RESOURCE_ID: 0}
-    for type_id, total in await session.execute(
-        select(ranked.c.resource_type_id, ranked.c.total).where(ranked.c.rank == 1)
-    ):
-        totals[type_id] += total
-    inventory = {beginning: (totals[CPU_RESOURCE_ID], totals[MEMORY_RESOURCE_ID])}
-    delta = case((after_match, Change.after_total), else_=0) - case(
-        (before_match, Change.before_total), else_=0
-    )
-    window = scoped_changes(
-        (
-            Change.id,
-            Change.version,
-            Change.revision,
-            Change.created_at,
-            Change.resource_type_id,
-            delta.label("delta"),
-        ),
-        baseline=False,
-    )
-    rows = await session.execute(
-        select(
-            window.c.revision, window.c.created_at, window.c.resource_type_id, window.c.delta
-        ).order_by(window.c.revision, window.c.version, window.c.id)
-    )
-    for _, events in groupby(rows, key=lambda row: row.revision):
-        first = next(events)
-        for event in chain((first,), events):
-            totals[event.resource_type_id] += event.delta
-        inventory[first.created_at] = (totals[CPU_RESOURCE_ID], totals[MEMORY_RESOURCE_ID])
-    return inventory
-
-
 async def pool_history(session, company_id, now):
-    """Pair the full inventory with currently schedulable free resources over seven days."""
+    """Read the offered capacity and VM reservations of available company computers."""
     start = now - timedelta(days=7)
     response = {"from_time": start, "to_time": now, "points": [], "sampled": False}
     available = await capacity_history(
         session, (None, company_id), start, now, now, include_free=True
     )
-    if not available["points"]:
-        return response
-
-    inventory = await pool_inventory(session, company_id, available["points"][0]["at"], now)
-    if not inventory:
-        return response
-    known_since = next(iter(inventory))
-
-    free = {
-        point["at"]: (point["cpu_free_millis"], point["memory_free_bytes"])
+    points = [
+        {
+            "at": point["at"],
+            **{field: point[field] for field in POOL_FIELDS},
+            "cpu_free_millis": point["cpu_free_millis"],
+            "memory_free_bytes": point["memory_free_bytes"],
+        }
         for point in available["points"]
-    }
-    # The source reports end on a left-hand limit. The final marker represents
-    # current inventory and leases, including changes at exactly this instant.
-    chart_resources = and_(
-        uuid_key_sql(ComputerOwnership.company_id) == normalized_uuid(company_id),
+    ]
+    if not points:
+        return response
+
+    # A lease expiring exactly at `now` still belongs to the half-open capacity
+    # interval, while the current scheduler filter excludes it. Replace the final
+    # marker with the current available snapshot so the chart agrees with overview.
+    condition = and_(
+        owner_key_condition(session, ComputerOwnership.company_id, company_id),
         ComputerResource.resource_type_id.in_((CPU_RESOURCE_ID, MEMORY_RESOURCE_ID)),
     )
-    _, current, available_now = await pool_resource_totals(
-        session, chart_resources, available_computer_filter(now), include_types=False
+    _, _, schedulable = await pool_resource_totals(
+        session, condition, available_computer_filter(now), include_types=False
     )
-    inventory[now] = (
-        current.get(CPU_RESOURCE_ID, (0, 0))[0],
-        current.get(MEMORY_RESOURCE_ID, (0, 0))[0],
-    )
-    free[now] = (
-        available_now.get(CPU_RESOURCE_ID, (0, 0, 0))[2],
-        available_now.get(MEMORY_RESOURCE_ID, (0, 0, 0))[2],
-    )
-    totals = free_now = (0, 0)
-    previous = None
-    for at in sorted(inventory.keys() | free.keys()):
-        totals = inventory.get(at, totals)
-        free_now = free.get(at, free_now)
-        # Intervals written before the two clocks were aligned can start before
-        # the corresponding inventory change after a wall-clock correction.
-        values = (*totals, min(free_now[0], totals[0]), min(free_now[1], totals[1]))
-        if at >= known_since and (values != previous or at == now):
-            response["points"].append({"at": at, **dict(zip(POOL_FIELDS, values, strict=True))})
-            previous = values
-    selected = chart_points(response["points"], start, now)
-    response["sampled"] = len(selected) < len(response["points"])
+    cpu = schedulable.get(CPU_RESOURCE_ID, (0, 0, 0))
+    memory = schedulable.get(MEMORY_RESOURCE_ID, (0, 0, 0))
+    points[-1] = {
+        "at": now,
+        "cpu_millis": cpu[0],
+        "cpu_occupied_millis": cpu[1],
+        "memory_bytes": memory[0],
+        "memory_occupied_bytes": memory[1],
+        "cpu_free_millis": cpu[2],
+        "memory_free_bytes": memory[2],
+    }
+    selected = chart_points(points, start, now)
+    response["sampled"] = len(selected) < len(points)
     response["points"] = selected
     return response

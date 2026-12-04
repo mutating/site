@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from throng_api.benchmark_schemas import (
     BenchmarkAggregatedScores,
@@ -437,10 +437,24 @@ class PersonalPoolSnapshot(BaseModel):
 
 class PoolHistoryPoint(BaseModel):
     at: datetime
-    cpu_total_millis: int
-    memory_total_bytes: int
+    cpu_millis: int
+    memory_bytes: int
+    cpu_occupied_millis: int
+    memory_occupied_bytes: int
     cpu_free_millis: int
     memory_free_bytes: int
+
+    # Keep the pre-availability-field names readable by older clients. They now
+    # describe the same online capacity as the new fields, not full inventory.
+    @computed_field
+    @property
+    def cpu_total_millis(self) -> int:
+        return self.cpu_millis
+
+    @computed_field
+    @property
+    def memory_total_bytes(self) -> int:
+        return self.memory_bytes
 
 
 class PoolHistory(BaseModel):

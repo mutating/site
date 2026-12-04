@@ -502,6 +502,9 @@ const messages = {
   ],
   total: ["всего", "total"],
   free: ["свободно", "free"],
+  coreOne: ["ядро", "core"],
+  coreFew: ["ядра", "cores"],
+  coreGenitive: ["ядра", "core"],
   cores: ["ядер", "cores"],
   memory: ["Память", "Memory"],
   connected: ["Компьютеров онлайн", "Computers online"],
@@ -764,6 +767,53 @@ const messages = {
 } as const;
 export type MessageKey = keyof typeof messages;
 export type Language = "ru" | "en";
+
+type CorePrecision = number | "significant";
+
+function coreCategory(value: number, locale: string, precision: CorePrecision) {
+  if (precision === "significant") return new Intl.PluralRules(locale).select(value);
+  // Round exactly as the chart formatter does, including locale-specific halves.
+  const parts = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: precision,
+    useGrouping: false,
+  }).formatToParts(value);
+  const rounded = Number(
+    parts
+      .map((part) =>
+        part.type === "decimal" ? "." : part.type === "group" ? "" : part.value,
+      )
+      .join(""),
+  );
+  return new Intl.PluralRules(locale).select(rounded);
+}
+
+/** Choose the standalone "N cores" noun form; callers use it only after a value. */
+export function coreUnit(
+  value: number,
+  locale: string,
+  precision: CorePrecision = 2,
+): MessageKey {
+  const category = coreCategory(value, locale, precision);
+  if (locale.startsWith("ru")) {
+    if (category === "one") return "coreOne";
+    if (category === "few" || category === "other") return "coreFew";
+    return "cores";
+  }
+  return category === "one" ? "coreOne" : "cores";
+}
+
+/** Noun form after a quantified genitive phrase such as "capacity of 1 core". */
+export function coreGenitiveUnit(
+  value: number,
+  locale: string,
+  precision: CorePrecision = 2,
+): MessageKey {
+  const category = coreCategory(value, locale, precision);
+  if (locale.startsWith("ru")) {
+    return category === "one" || category === "other" ? "coreGenitive" : "cores";
+  }
+  return category === "one" ? "coreOne" : "cores";
+}
 type I18n = {
   language: Language;
   setLanguage: (l: Language) => void;

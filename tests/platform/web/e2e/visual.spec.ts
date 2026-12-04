@@ -530,18 +530,19 @@ test("auth, every product page, populated and empty pools, and confirmation dial
   // Keep the week and the chart shapes stable when CI runs on a different date.
   const poolPoints = [
     [1, 2000, 4, 1500, 2.5], [3, 4000, 12, 2500, 8], [5, 4000, 12, 0, 0],
-    [6, 4000, 12, 4000, 12], [8, 4000, 12, 4000, 12],
-  ].map(([day, cpu, memory, freeCpu, freeMemory]) => ({
+    [6, 4000, 12, 0, 0], [8, 4000, 12, 0, 0],
+  ].map(([day, cpu, memory, occupiedCpu, occupiedMemory]) => ({
     at: new Date(Date.UTC(2026, 0, day)).toISOString(),
-    cpu_total_millis: cpu,
-    memory_total_bytes: memory * GiB,
-    cpu_free_millis: freeCpu,
-    memory_free_bytes: freeMemory * GiB,
+    cpu_millis: cpu,
+    memory_bytes: memory * GiB,
+    cpu_occupied_millis: occupiedCpu,
+    memory_occupied_bytes: occupiedMemory * GiB,
   }));
   await page.route(`**/v1/companies/${company.id}/resources/pool-history`, (route) => route.fulfill({ json: {
     from_time: poolPoints[0].at,
     to_time: historyNow.toISOString(),
     points: poolPoints,
+    sampled: false,
   } }));
   await page.goto(`organizations/${company.id}`);
   await expect(page.locator(".member-row")).toHaveCount(5);

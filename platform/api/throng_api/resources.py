@@ -366,7 +366,7 @@ async def company_pool_overview(company_id: UUID, request: Request, response: Re
 
 @router.get("/companies/{company_id}/resources/pool-history", response_model=out.PoolHistory)
 async def company_pool_history(company_id: UUID, request: Request, response: Response):
-    """Общие и свободные CPU и память организации за последние семь дней."""
+    """Выделенные и занятые CPU и память доступных компьютеров организации."""
     async with authenticated_snapshot(request) as (session, principal):
         _, company = await report_owner(
             session, principal, company_id=company_id, response=response

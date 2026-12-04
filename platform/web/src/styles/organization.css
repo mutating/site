@@ -298,19 +298,19 @@
 .organization-invitations-empty { padding: 12px; border: 1px dashed var(--line); border-radius: 11px; color: var(--ink-muted); font-size: 13px; }
 .organization-people .muted, .organization-computers .muted, .organization-history .muted { font-size: 13px; }
 
-.organization-resource-chart { position: relative; margin: 0; color: var(--ink-muted); --chart-free: var(--active-ink); --chart-total: var(--hot-soft); }
-.organization-resource-chart.memory { --chart-free: var(--violet); --chart-total: var(--violet-soft); }
+.organization-resource-chart { position: relative; margin: 0; color: var(--ink-muted); --chart-occupied: var(--active-ink); --chart-capacity: var(--hot-soft); }
+.organization-resource-chart.memory { --chart-occupied: var(--violet); --chart-capacity: var(--violet-soft); }
 .organization-resource-chart svg { display: block; width: 100%; height: auto; }
 .organization-resource-chart .tick { font-size: 12px; }
 .organization-resource-chart figcaption { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 7px; font-size: 11px; }
 .organization-resource-chart figcaption span { display: inline-flex; align-items: center; gap: 5px; }
 .organization-resource-chart figcaption strong { color: var(--ink); }
-.organization-resource-chart figcaption i { display: block; width: 13px; border-bottom: 2px solid var(--chart-free); }
-.organization-resource-chart figcaption i.total { border-color: var(--chart-total); border-bottom-style: dashed; }
-.organization-resource-chart path { fill: none; stroke: var(--chart-free); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.organization-resource-chart path.total { stroke: var(--chart-total); stroke-dasharray: 5 4; }
+.organization-resource-chart figcaption i { display: block; width: 13px; border-bottom: 2px solid var(--chart-occupied); }
+.organization-resource-chart figcaption i.capacity { border-color: var(--chart-capacity); border-bottom-style: dashed; }
+.organization-resource-chart path { fill: none; stroke: var(--chart-occupied); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.organization-resource-chart path.capacity { stroke: var(--chart-capacity); stroke-dasharray: 5 4; }
 .organization-resource-chart.is-sampled path { stroke-linecap: round; }
-.organization-resource-chart.is-sampled path.total { stroke-width: 4; stroke-dasharray: none; }
+.organization-resource-chart.is-sampled path.capacity { stroke-width: 4; stroke-dasharray: none; }
 .organization-chart-sample { margin-inline-start: auto; }
 .organization-history { position: relative; }
 .organization-history > .organization-resource-chart { z-index: 2; }
@@ -330,11 +330,11 @@
 .organization-chart-tooltip { z-index: 2; pointer-events: none; }
 .organization-chart-tooltip-values { grid-template-columns: auto minmax(0, 1fr); }
 .organization-chart-tooltip-key { display: inline-flex; align-items: center; gap: 5px; text-align: left; }
-.organization-chart-tooltip-key i { width: 13px; border-bottom: 2px solid var(--chart-free); }
-.organization-chart-tooltip-key i.total { border-color: var(--chart-total); border-bottom-style: dashed; }
+.organization-chart-tooltip-key i { width: 13px; border-bottom: 2px solid var(--chart-occupied); }
+.organization-chart-tooltip-key i.capacity { border-color: var(--chart-capacity); border-bottom-style: dashed; }
 .organization-chart-tooltip-values strong { text-align: right; white-space: nowrap; }
-.organization-resource-chart .chart-marker.total { fill: var(--chart-total); }
-.organization-resource-chart .chart-marker.free { fill: var(--chart-free); }
+.organization-resource-chart .chart-marker.capacity { fill: var(--chart-capacity); }
+.organization-resource-chart .chart-marker.occupied { fill: var(--chart-occupied); }
 
 .organization-chart-dialog {
   width: min(1000px, calc(100vw - 32px));

@@ -87,7 +87,7 @@ test("allocated limits minus actual reservations are correct in both pools and c
   );
   await page.goto("compute/pools/personal");
   const personal = page.getByRole("region", { name: "Личный пул" });
-  await personalMetrics(personal, ["4", "7,25", "7,5", "2"], ["из 24,5 ядер", "из 25,5 GiB"]);
+  await personalMetrics(personal, ["4", "7,25", "7,5", "2"], ["из 24,5 ядра", "из 25,5 GiB"]);
   await personal.getByRole("link", { name: "Список компьютеров" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(4);
   await expect(
@@ -141,18 +141,18 @@ test("one plot overlays both resources with separate scales and a shared reading
   await expect(svg.locator('[data-axis="memory"] text')).toHaveText(["0", "3", "6", "9", "12"]);
 
   const readings = [
-    ["2,5", "0,5", "4", "1,5"],
-    ["6", "1,5", "12", "4"],
-    ["0,5", "0,25", "2", "0,75"],
+    ["2,5", "ядра", "0,5", "ядра", "4", "1,5"],
+    ["6", "ядер", "1,5", "ядра", "12", "4"],
+    ["0,5", "ядра", "0,25", "ядра", "2", "0,75"],
   ];
   await plot.focus();
   await plot.press("Home");
   await plot.dispatchEvent("pointerleave", { pointerType: "mouse" });
   await plot.dispatchEvent("pointermove", { pointerType: "mouse", clientX: 900, clientY: 250 });
-  for (const [i, [cpu, busyCpu, ram, busyRam]] of readings.entries()) {
+  for (const [i, [cpu, cpuUnit, busyCpu, busyUnit, ram, busyRam]] of readings.entries()) {
     await expect(plot).toHaveAttribute(
       "aria-valuetext",
-      new RegExp(`^${[1, 3, 5][i]} янв.*CPU · мощность ${cpu} ядер · CPU · занято ${busyCpu} ядер · Память · мощность ${ram} GiB · Память · занято ${busyRam} GiB$`),
+      new RegExp(`^${[1, 3, 5][i]} янв.*CPU · мощность ${cpu} ${cpuUnit} · CPU · занято ${busyCpu} ${busyUnit} · Память · мощность ${ram} GiB · Память · занято ${busyRam} GiB$`),
     );
     await expect(plot.locator(".chart-tooltip")).toBeVisible();
     await expect(svg.locator(".chart-cursor")).toHaveCount(1);
@@ -222,7 +222,7 @@ test("a short organization session fills the plot after a long idle period", asy
   await plot.press("ArrowRight");
   await expect(plot).toHaveAttribute("aria-valuetext", /13:10:00.*CPU · мощность 5 ядер · CPU · занято 0 ядер/);
   await plot.press("ArrowRight");
-  await expect(plot).toHaveAttribute("aria-valuetext", /13:22:00.*CPU · мощность 8 ядер · CPU · занято 3,5 ядер/);
+  await expect(plot).toHaveAttribute("aria-valuetext", /13:22:00.*CPU · мощность 8 ядер · CPU · занято 3,5 ядра/);
 
   const capacity = pool.getByRole("button", { name: "CPU · мощность", exact: true });
   await capacity.click();

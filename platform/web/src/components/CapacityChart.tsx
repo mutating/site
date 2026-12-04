@@ -10,7 +10,7 @@ import {
   type CapacityField,
   type CapacityWindow,
 } from "../lib/chart";
-import { useI18n } from "../lib/i18n";
+import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
 import type { CapacityHistory } from "../lib/types";
 import { Icon } from "./UI";
 
@@ -188,12 +188,18 @@ function CapacityPlot({
     series.flatMap(({ field, label }) => {
       if (hidden.includes(field)) return [];
       const value = sample[field] / divisor;
-      const format = value > 0 && value < 0.001 ? plot.smallNumber : plot.number;
+      const small = value > 0 && value < 0.001;
+      const format = small ? plot.smallNumber : plot.number;
+      const precision = small ? "significant" as const : 3;
       return [{
         field,
         label: t(label),
         value: format.format(value),
-        unit: code === "cpu" ? t("cores") : "GiB",
+        unit: code === "cpu"
+          ? t(field === "cpu_occupied_millis"
+            ? coreUnit(value, locale, precision)
+            : coreGenitiveUnit(value, locale, precision))
+          : "GiB",
       }];
     }),
   );

@@ -5,7 +5,7 @@ import { api, ApiError, request, withDeadline } from "../lib/api";
 import { GiB, number, stepPath } from "../lib/chart";
 import { computerAvailability } from "../lib/computerAvailability";
 import { usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } from "../lib/compute";
-import { useI18n } from "../lib/i18n";
+import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
 import { runtimeLabel } from "../lib/runtime";
 import { useSession } from "../lib/session";
 import type { CapacityHistory, Computer, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
@@ -162,7 +162,7 @@ export function PoolOverview({ state, computerCount, memberCount, personal = fal
   const formatCount = (count?: number) => count === undefined ? dash : number(count, locale);
   const metrics: { icon: string; label: string; value: string; detail?: string; testId?: string }[] = [
     { icon: "computer", label: t("computers"), value: formatCount(data?.inventory.computer_count ?? computerCount), detail: data && !personal ? `${number(data.available.computer_count, locale)} ${t("organizationAvailableCount")}` : undefined },
-    { icon: "cpu", label: t("organizationCpuFree"), value: data ? number(freeCpu / 1000, locale) : dash, detail: data ? `${t("of")} ${number((cpu?.total ?? 0) / 1000, locale)} ${t("cores")}` : undefined },
+    { icon: "cpu", label: t("organizationCpuFree"), value: data ? number(freeCpu / 1000, locale) : dash, detail: data ? `${t("of")} ${number((cpu?.total ?? 0) / 1000, locale)} ${t(coreGenitiveUnit((cpu?.total ?? 0) / 1000, locale))}` : undefined },
     { icon: "memory", label: t("organizationMemoryFree"), value: data ? number(freeMemory / GiB, locale) : dash, detail: data ? `${t("of")} ${number((memory?.total ?? 0) / GiB, locale)} GiB` : undefined },
     personal
       ? { icon: "compute", label: t("availableComputers"), value: formatCount(data?.available.computer_count), testId: "computer-count" }
@@ -352,8 +352,8 @@ export function PersonalPoolResources({ userId, query, revision }: { userId: str
 }
 
 const fields = {
-  cpu: { total: "cpu_total_millis", free: "cpu_free_millis", divisor: 1000 },
-  memory: { total: "memory_total_bytes", free: "memory_free_bytes", divisor: GiB },
+  cpu: { capacity: "cpu_millis", occupied: "cpu_occupied_millis", divisor: 1000 },
+  memory: { capacity: "memory_bytes", occupied: "memory_occupied_bytes", divisor: GiB },
 } as const;
 
 function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistory; kind: keyof typeof fields; title: string; onExpand?: () => void }) {
@@ -370,7 +370,7 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
   if (!latest) return <p className="muted">{t("noHistory")}</p>;
   const start = Date.parse(history.from_time);
   const end = Date.parse(history.to_time);
-  const peak = history.points.reduce((maximum, point) => Math.max(maximum, point[field.total], point[field.free]), field.divisor);
+  const peak = history.points.reduce((maximum, point) => Math.max(maximum, point[field.capacity], point[field.occupied]), field.divisor);
   const order = 10 ** Math.floor(Math.log10(peak / field.divisor));
   const max = Math.ceil(peak / (order * field.divisor)) * order * field.divisor;
   const value = (amount: number) => number(amount / field.divisor, locale);
@@ -379,8 +379,8 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
     ? compact.format(max * fraction / field.divisor) : value(max * fraction) }));
   const left = Math.max(39, ...ticks.map(({ label }) => label.length * 7.5 + 11));
   const plot = { width: 407 - left, height: 98, x: left, y: 11 };
-  const seriesOrder = history.sampled ? ["total", "free"] as const : ["free", "total"] as const;
-  function path(series: "total" | "free") {
+  const seriesOrder = history.sampled ? ["capacity", "occupied"] as const : ["occupied", "capacity"] as const;
+  function path(series: "capacity" | "occupied") {
     const key = field[series];
     if (!history.sampled) return stepPath(history.points, key, start, end, max, plot.width, plot.height);
     // Sampled readings have known times and values, but omitted transitions.
@@ -392,7 +392,10 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
   }
   const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
   const readingDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const unit = kind === "memory" ? "GiB" : t("cores");
+  const capacityUnit = (amount: number) =>
+    kind === "memory" ? "GiB" : t(coreGenitiveUnit(amount / 1000, locale));
+  const occupiedUnit = (amount: number) =>
+    kind === "memory" ? "GiB" : t(coreUnit(amount / 1000, locale));
   const hovered = hover ? history.points[hover.index] : null;
   const pointTime = (point: PoolHistory["points"][number]) => Date.parse(point.at);
   const selectPoint = (clientX: number) => {
@@ -436,8 +439,8 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
       onExpand();
     } : undefined}>
     <figcaption id={`${id}-summary`}>
-      <span><i className="total" />{t("total")} <strong>{value(latest[field.total])} {unit}</strong></span>
-      <span><i className="free" />{t("free")} <strong>{value(latest[field.free])} {unit}</strong></span>
+      <span><i className="capacity" />{t("chartCapacity")} <strong>{value(latest[field.capacity])} {capacityUnit(latest[field.capacity])}</strong></span>
+      <span><i className="occupied" />{t("chartReserved")} <strong>{value(latest[field.occupied])} {occupiedUnit(latest[field.occupied])}</strong></span>
       {history.sampled && <span className="organization-chart-sample">{t("organizationHistorySampled")}</span>}
     </figcaption>
     <div className="organization-chart-plot"
@@ -466,10 +469,10 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
           {seriesOrder.map(series => <path key={series} className={series} d={path(series)} />)}
           {hover && hovered && <>
             <line className="chart-cursor" x1={hover.x - plot.x} x2={hover.x - plot.x} y1="0" y2={plot.height} />
-            <circle className="chart-marker total" cx={hover.x - plot.x}
-              cy={(1 - hovered[field.total] / max) * plot.height} />
-            <circle className="chart-marker free" cx={hover.x - plot.x}
-              cy={(1 - hovered[field.free] / max) * plot.height} />
+            <circle className="chart-marker capacity" cx={hover.x - plot.x}
+              cy={(1 - hovered[field.capacity] / max) * plot.height} />
+            <circle className="chart-marker occupied" cx={hover.x - plot.x}
+              cy={(1 - hovered[field.occupied] / max) * plot.height} />
           </>}
         </g>
         <text className="tick" x={plot.x} y="130">{date.format(start)}</text>
@@ -479,10 +482,10 @@ function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistor
         style={{ left: hover.tooltipLeft, width: hover.tooltipWidth }}>
         <time dateTime={new Date(hover.time).toISOString()}>{readingDate.format(hover.time)}</time>
         <div className="chart-tooltip-values organization-chart-tooltip-values">
-          <span className="organization-chart-tooltip-key"><i className="total" />{t("total")}</span>
-          <strong>{value(hovered[field.total])} {unit}</strong>
-          <span className="organization-chart-tooltip-key"><i className="free" />{t("free")}</span>
-          <strong>{value(hovered[field.free])} {unit}</strong>
+          <span className="organization-chart-tooltip-key"><i className="capacity" />{t("chartCapacity")}</span>
+          <strong>{value(hovered[field.capacity])} {capacityUnit(hovered[field.capacity])}</strong>
+          <span className="organization-chart-tooltip-key"><i className="occupied" />{t("chartReserved")}</span>
+          <strong>{value(hovered[field.occupied])} {occupiedUnit(hovered[field.occupied])}</strong>
         </div>
       </div>}
     </div>
@@ -578,9 +581,9 @@ export function OrganizationResourceCharts({ companyId, overview, onRead, onAcce
   const chartState = usePoolSnapshotCorrection(pool, overview, state, (snapshot, history) => {
     const latest = history.points.at(-1);
     return (["cpu", "memory"] as const).some((kind) => {
-      const total = snapshot.inventory.resources.find((resource) => resource.code === kind)?.total ?? 0;
-      const free = snapshot.available.resources.find((resource) => resource.code === kind)?.free ?? 0;
-      return total !== (latest?.[fields[kind].total] ?? 0) || free !== (latest?.[fields[kind].free] ?? 0);
+      const resource = snapshot.available.resources.find((row) => row.code === kind);
+      return (resource?.total ?? 0) !== (latest?.[fields[kind].capacity] ?? 0) ||
+        (resource?.occupied ?? 0) !== (latest?.[fields[kind].occupied] ?? 0);
     });
   }, onAccessError);
   const { error, holdLayout } = useHoldChartError(chartState.error);

@@ -42,8 +42,12 @@ def available_computer_filter(now):
 
 
 async def sync_capacity(session, computer, now):
-    """Called inside the same serialized transaction as every availability mutation."""
-    now = max(now, session.info.get("resource_time", now))
+    """Record user-visible availability on the application clock.
+
+    Resource-ledger timestamps can run ahead after wall-clock corrections. They
+    order inventory changes, but must not move an availability interval past the
+    lease that made the computer available in the first place.
+    """
     await session.flush()
     current = await session.scalar(
         select(CapacityInterval).where(
@@ -86,7 +90,11 @@ async def sync_capacity(session, computer, now):
             current.memory_occupied_bytes,
         )
         if available and unchanged and current.ends_at >= now:
-            current.ends_at = max(current.ends_at, computer.lease_expires_at)
+            # After a clock rollback larger than the lease, the renewed lease can
+            # still be before the existing interval start. Keep the recorded
+            # interval intact instead of collapsing it to a zero-length gap.
+            if computer.lease_expires_at > current.starts_at:
+                current.ends_at = max(now, computer.lease_expires_at)
             return
         current.ends_at = max(current.starts_at, min(now, current.ends_at))
         current.closed = True

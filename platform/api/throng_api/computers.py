@@ -35,7 +35,6 @@ from throng_api.resource_history import report_owner
 from throng_api.resource_ledger import (
     add_resource,
     change_resource,
-    resource_time,
     transfer_resources,
 )
 from throng_api.schemas import (
@@ -395,7 +394,7 @@ async def disconnect_idle(session, computer, now):
             409, "Destroy assigned isolates before changing computer ownership or credentials"
         )
     computer.online = False
-    await sync_capacity(session, computer, await resource_time(session, now))
+    await sync_capacity(session, computer, now)
     computer.session_id = None
     computer.lease_expires_at = None
     await session.execute(delete(AgentCredential).where(AgentCredential.computer_id == computer.id))
