@@ -1,6 +1,6 @@
 import type { APIRequestContext, APIResponse, Locator, Page } from "@playwright/test";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startSession, test, type Account } from "./fixtures";
+import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startComputerSession, startSession, test, type Account } from "./fixtures";
 import { openUserMenu } from "./header-controls";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
 import { GiB, reserve } from "./resources";
@@ -20,15 +20,27 @@ async function addMember(request: APIRequestContext, owner: Account, companyId: 
   return (await response.json() as { id: string }).id;
 }
 
-function temporaryReadFailure(page: Page, endpoint: string, unavailable = () => true) {
+function endpointMatches(url: string, endpoint: string) {
+  return url === endpoint || url.startsWith(`${endpoint}?`);
+}
+
+function routePath(endpoint: string) {
+  return endpoint.includes("*") || endpoint.includes("?")
+    ? endpoint
+    : (url: URL) => url.origin + url.pathname === endpoint;
+}
+
+async function temporaryReadFailure(page: Page, endpoint: string, unavailable = () => true) {
   const origin = new URL(page.url()).origin;
-  return page.route(endpoint, (route) => route.request().method() === "GET" && unavailable()
+  const target = routePath(endpoint);
+  await page.route(target, (route) => route.request().method() === "GET" && unavailable()
     ? route.fulfill({
       status: 503,
       headers: { "access-control-allow-origin": origin, "access-control-allow-credentials": "true" },
       json: { detail: "Temporary outage" },
     })
     : route.continue());
+  return target;
 }
 
 async function holdPoolRead(page: Page, endpoint: string) {
@@ -1084,7 +1096,7 @@ for (const scope of ["personal", "organization"] as const) test(`the ${scope} po
     await route.continue();
   });
   const pool = personal ? `users/${account.id}` : `companies/${company.id}`;
-  await page.route(`${API}/${pool}/resources/pool-overview`, async (route) => {
+  await page.route(routePath(`${API}/${pool}/resources/pool-overview`), async (route) => {
     try {
       const response = await route.fetch();
       const transfer = await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
@@ -1164,7 +1176,7 @@ for (const [scope, gesture] of [["personal", "click"], ["personal", "tap"], ["or
     await page.goto("compute/computers");
     let releaseOverview!: () => void;
     const released = new Promise<void>((resolve) => { releaseOverview = resolve; });
-    await page.route(`${API}/${pool}/resources/pool-overview`, async (route) => {
+    await page.route(routePath(`${API}/${pool}/resources/pool-overview`), async (route) => {
       await released;
       await route.continue();
     }, { times: 1 });
@@ -1393,8 +1405,9 @@ for (const scope of ["personal", "organization"] as const) {
           await expect(retry).toBeVisible();
           const pool = organization ? `companies/${company.id}` : `users/${account.id}`;
           const endpoint = `${API}/${pool}/resources/pool-overview`;
+          let endpointRoute: string | ((url: URL) => boolean) | undefined;
           if (lookup === "after distinct retries for lookup and overview" || lookup === "when the overview recovers during the retry tap") {
-            await temporaryReadFailure(page, endpoint);
+            endpointRoute = await temporaryReadFailure(page, endpoint);
             await page.evaluate(() => window.dispatchEvent(new Event("online")));
             await expect(inventory.getByRole("button", { name: "Попробовать снова ↻", exact: true })).toBeVisible();
           }
@@ -1406,8 +1419,8 @@ for (const scope of ["personal", "organization"] as const) {
             await touch.send("Input.dispatchTouchEvent", {
               type: "touchStart", touchPoints: [{ x: retryBox.x + retryBox.width / 2, y: retryBox.y + retryBox.height / 2 }],
             });
-            await page.unroute(endpoint);
-            const recovered = page.waitForResponse((response) => response.url() === endpoint && response.status() === 200);
+            await page.unroute(endpointRoute!);
+            const recovered = page.waitForResponse((response) => endpointMatches(response.url(), endpoint) && response.status() === 200);
             await page.evaluate(() => window.dispatchEvent(new Event("online")));
             await (await recovered).finished();
             await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -1449,7 +1462,7 @@ for (const scope of ["personal", "organization"] as const) {
         const pool = company ? `companies/${company.id}` : `users/${account.id}`;
         const endpoint = `${API}/${pool}/resources/pool-overview`;
         await temporaryReadFailure(page, endpoint);
-        const failed = page.waitForResponse((response) => response.url() === endpoint && response.status() === 503);
+        const failed = page.waitForResponse((response) => endpointMatches(response.url(), endpoint) && response.status() === 503);
         await page.evaluate(() => window.dispatchEvent(new Event("online")));
         await failed;
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -1743,18 +1756,23 @@ test("the full inventory keeps the directory return link after membership loss a
   await expect(directoryBack).toHaveAttribute("href", "/organizations");
   await expect(row).toHaveCount(0);
 
-  const endpoint = `${API}/computers?company_id=${company.id}&only_available=false&limit=10&offset=0`;
-  await temporaryReadFailure(page, endpoint);
-  const outage = page.waitForResponse((response) => response.url() === endpoint && response.status() === 503);
+  const endpoint = `${API}/computers`;
+  const inventoryRequest = (url: string) => {
+    const parsed = new URL(url);
+    return parsed.origin + parsed.pathname === endpoint &&
+      parsed.searchParams.get("company_id") === company.id;
+  };
+  const endpointRoute = await temporaryReadFailure(page, endpoint);
+  const outage = page.waitForResponse((response) => inventoryRequest(response.url()) && response.status() === 503);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await outage;
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(directoryBack).toHaveAttribute("href", "/organizations");
   await expect(organizationBack).toHaveCount(0);
 
-  await page.unroute(endpoint);
+  await page.unroute(endpointRoute);
   await addMember(request, owner, company.id, account, "user", ["members.read"]);
-  const forbidden = page.waitForResponse((response) => response.url() === endpoint && response.status() === 403);
+  const forbidden = page.waitForResponse((response) => inventoryRequest(response.url()) && response.status() === 403);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await forbidden;
   await expect(organizationBack).toHaveAttribute("href", `/organizations/${company.id}`);
@@ -1777,12 +1795,17 @@ for (const timing of ["during an outage", "after rejoining", "after losing resou
     await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
     const row = page.getByRole("row").filter({ hasText: computer.name });
     await expect(row).toBeVisible();
-    const path = `${API}/computers?company_id=${company.id}&only_available=false&limit=10&offset=0`;
+    const inventory = `${API}/computers`;
+    const inventoryRequest = (url: string) => {
+      const parsed = new URL(url);
+      return parsed.origin + parsed.pathname === inventory &&
+        parsed.searchParams.get("company_id") === company.id;
+    };
     if (timing === "after losing resource read") {
       expect((await request.patch(`${API}/memberships/${membership}`, {
         headers: headers(owner), data: { permissions: ["members.read"] },
       })).status()).toBe(200);
-      const forbidden = page.waitForResponse((response) => response.url() === path && response.status() === 403);
+      const forbidden = page.waitForResponse((response) => inventoryRequest(response.url()) && response.status() === 403);
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       expect((await forbidden).headers()["x-organization-membership-id"]).toBe(membership);
       await expect(row).toHaveCount(0);
@@ -1808,21 +1831,21 @@ for (const timing of ["during an outage", "after rejoining", "after losing resou
           await route.fulfill({ response: result });
         });
       } else {
-        await temporaryReadFailure(page, path);
+        await temporaryReadFailure(page, inventory);
       }
-      const waitForOutage = () => page.waitForResponse((response) => response.url() === path && response.status() === 503);
+      const waitForOutage = () => page.waitForResponse((response) => inventoryRequest(response.url()) && response.status() === 503);
       const immediateOutage = rejoined ? null : waitForOutage();
       await dialog.getByRole("button", { name: "Подтвердить", exact: true }).click();
       if (rejoined) {
         await removed;
         const current = await addMember(request, owner, company.id, account, "user", ["resources.read", "resources.manage"]);
-        const verified = page.waitForResponse((response) => response.url() === path &&
+        const verified = page.waitForResponse((response) => inventoryRequest(response.url()) &&
           response.status() === 200 && response.headers()["x-organization-membership-id"] === current);
         await page.evaluate(() => window.dispatchEvent(new Event("online")));
         await (await verified).finished();
         await expect(row).toBeVisible();
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        await temporaryReadFailure(page, path);
+        await temporaryReadFailure(page, inventory);
       }
       const outage = immediateOutage ?? waitForOutage();
       releaseExit();
@@ -2489,7 +2512,7 @@ for (const confirmation of ["a new transfer", "a fresh preview"] as const) test(
       });
       expect(edited.status()).toBe(200);
       const overview = `${API}/companies/${company.id}/resources/pool-overview`;
-      const latest = page.waitForResponse((response) => response.url() === overview && response.status() === 200);
+      const latest = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       expect((await latest).headers()["x-organization-membership-id"]).toBe(current);
       await expect(cards.filter({ hasText: renamed })).toBeVisible();
@@ -2551,7 +2574,10 @@ for (const view of ["team list", "catalog chart"] as const) {
       await temporaryReadFailure(page, metadata);
       const colleague = roster ? await makeAccount(request, "Новый сотрудник") : null;
       if (colleague) await addMember(request, owner, company.id, colleague, "user", ["members.read"]);
-      else await addComputer(request, account, "Второй Mac команды", company.id);
+      else {
+        await startComputerSession(request, account, computer.id);
+        await addComputer(request, account, "Второй Mac команды", company.id);
+      }
       const verified = page.waitForResponse((response) =>
         response.url().startsWith(data) && response.status() === 200 &&
         response.headers()["x-organization-membership-id"] === current);
@@ -2695,7 +2721,7 @@ for (const late of [false, true]) test(`a newer resource grant survives an inven
     const checked = page.waitForResponse(async (response) => response.url() === metadata && response.status() === 200 &&
       (await response.json()).my_permissions.includes("resources.read"));
     const graphed = page.waitForResponse((response) => response.url() === history && response.status() === 200);
-    const inventoryFailed = page.waitForResponse((response) => response.url() === overview && response.status() === 503);
+    const inventoryFailed = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 503);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const revision = Number((await checked).headers()["x-computer-pool-check-revision"]);
     await (await inventoryFailed).finished();
@@ -2705,7 +2731,7 @@ for (const late of [false, true]) test(`a newer resource grant survives an inven
     if (late) {
       await inventory.focus();
       const rechecked = page.waitForResponse((response) => response.url() === metadata && response.status() === 200);
-      const retried = page.waitForResponse((response) => response.url() === overview && response.status() === 503);
+      const retried = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 503);
       delayed.release();
       expect((await (await rechecked).json()).my_permissions).toContain("resources.read");
       await (await retried).finished();
@@ -2748,9 +2774,9 @@ for (const outage of [false, true]) test(`restored organization access recovers 
   const update = (permissions: string[]) => request.patch(`${API}/memberships/${membership}`, {
     headers: headers(owner), data: { permissions },
   });
-  await temporaryReadFailure(page, metadata);
+  const metadataRoute = await temporaryReadFailure(page, metadata);
   expect((await update(["resources.manage"])).status()).toBe(200);
-  const revoked = page.waitForResponse((response) => [overview, history].includes(response.url()) && response.status() === 403);
+  const revoked = page.waitForResponse((response) => [overview, history].some((url) => endpointMatches(response.url(), url)) && response.status() === 403);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   const forbidden = await revoked;
   await expect(denied).toBeVisible();
@@ -2759,10 +2785,10 @@ for (const outage of [false, true]) test(`restored organization access recovers 
   await expect(page.getByRole("link", { name: "← К организациям", exact: true })).toBeFocused();
 
   expect((await update(originalPermissions)).status()).toBe(200);
-  if (outage) await temporaryReadFailure(page, overview);
-  await page.unroute(metadata);
+  const overviewRoute = await temporaryReadFailure(page, overview, () => outage);
+  await page.unroute(metadataRoute);
   const checked = page.waitForResponse((response) => response.url() === metadata && response.status() === 200);
-  const listed = page.waitForResponse((response) => response.url() === overview && response.status() === (outage ? 503 : 200));
+  const listed = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === (outage ? 503 : 200));
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   const granted = await checked;
   expect((await granted.json()).my_permissions).toContain("resources.read");
@@ -2776,7 +2802,7 @@ for (const outage of [false, true]) test(`restored organization access recovers 
   if (outage) {
     const retry = computers.getByRole("button", { name: "Попробовать снова ↻", exact: true });
     await expect(retry).toBeVisible();
-    await page.unroute(overview);
+    await page.unroute(overviewRoute);
     await retry.click();
   }
   await expect(computers.getByRole("link", { name: new RegExp(computer.name) })).toBeVisible();
@@ -2818,7 +2844,7 @@ test("a newer organization history preserves reading when the inventory and meta
     await held.pending;
     expect((await update(originalPermissions)).status()).toBe(200);
     const refreshed = page.waitForResponse((response) => response.url() === history && response.status() === 200);
-    const unavailable = page.waitForResponse((response) => response.url() === overview && response.status() === 503);
+    const unavailable = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 503);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const read = await refreshed;
     await (await unavailable).finished();
@@ -2871,12 +2897,12 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
     await expect(total).toHaveText("8 ядер");
     await expect(card).toBeVisible();
     await temporaryReadFailure(page, metadata);
-    await temporaryReadFailure(page, outage);
+    const outageRoute = await temporaryReadFailure(page, outage);
     let release!: () => void;
     let report!: (revision: number) => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const captured = new Promise<number>((resolve) => { report = resolve; });
-    await page.route(delay, async (route) => {
+    await page.route(routePath(delay), async (route) => {
       const reply = await route.fetch();
       expect(reply.status()).toBe(403);
       expect(reply.headers()["x-organization-membership-id"]).toBe(membership);
@@ -2891,8 +2917,8 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
       await expect(retry).toBeVisible();
       if (restored) {
         expect((await update(fullPermissions)).status()).toBe(200);
-        await page.unroute(outage);
-        const received = page.waitForResponse((response) => response.url() === outage && response.status() === 200);
+        await page.unroute(outageRoute);
+        const received = page.waitForResponse((response) => endpointMatches(response.url(), outage) && response.status() === 200);
         await retry.click();
         const proof = await received;
         const revision = endpoint === "history" ? Number((await proof.json()).check_revision)
@@ -2902,8 +2928,8 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
         if (endpoint === "history") await expect(card).toBeVisible();
         else await expect(total).toHaveText("8 ядер");
       }
-      const delivered = page.waitForResponse((response) => response.url() === delay && response.status() === 403);
-      const refreshed = restored ? page.waitForResponse((response) => response.url() === delay && response.status() === 200) : null;
+      const delivered = page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 403);
+      const refreshed = restored ? page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 200) : null;
       release();
       await (await delivered).finished();
       if (refreshed) {
@@ -2969,7 +2995,7 @@ for (const [source, rejoined] of [
     let report!: (revision: number) => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const captured = new Promise<number>((resolve) => { report = resolve; });
-    await page.route(delay, async (route) => {
+    await page.route(routePath(delay), async (route) => {
       const reply = await route.fetch();
       expect(reply.status()).toBe(404);
       expect(reply.headers()["x-organization-membership-id"]).toBeUndefined();
@@ -2988,7 +3014,7 @@ for (const [source, rejoined] of [
         expect(renewed).not.toBe(original);
         overviewAvailable = true;
         if (legacy) otherReadAvailable = true;
-        const current = page.waitForResponse((response) => response.url() === overview && response.status() === 200);
+        const current = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
         await retry.click();
         const proof = await current;
         expect(proof.headers()["x-organization-membership-id"]).toBe(renewed);
@@ -3074,7 +3100,7 @@ for (const renewed of [false, true]) test(`a delayed roster denial respects ${re
       expect(current).not.toBe(original);
     } else await createCompany(request, owner, "Ещё одна команда владельца");
     overviewAvailable = true;
-    const checked = page.waitForResponse((response) => response.url() === overview && response.status() === 200);
+    const checked = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
     await retry.click();
     const proof = await checked;
     expect(proof.headers()["x-organization-membership-id"]).toBe(current);
@@ -3152,7 +3178,7 @@ for (const section of ["roster", "invitations"] as const) for (const restored of
         await createCompany(request, owner, "Другая команда владельца");
         overviewAvailable = true;
       }
-      const checked = page.waitForResponse((response) => response.url() === (restored ? metadata : overview) && response.status() === 200);
+      const checked = page.waitForResponse((response) => endpointMatches(response.url(), restored ? metadata : overview) && response.status() === 200);
       await retry.click();
       const proof = await checked;
       const body = await proof.json();
@@ -3397,7 +3423,7 @@ for (const renewed of [false, true]) test(`a delayed successful organization rea
     expect(actual.status()).toBe(200);
     expect(await actual.json()).toMatchObject({ my_membership_id: membership, my_role: renewed ? "user" : "admin" });
     overviewAvailable = true;
-    const refreshed = page.waitForResponse((response) => response.url() === overview && response.status() === 200);
+    const refreshed = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
     await retry.click();
     const proof = await refreshed;
     expect(proof.headers()["x-organization-membership-id"]).toBe(membership);
@@ -3462,7 +3488,7 @@ for (const [source, renewed] of [["roster", false], ["roster", true], ["overview
     let report!: (revision: number) => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const captured = new Promise<number>((resolve) => { report = resolve; });
-    await page.route(delayed, async (route) => {
+    await page.route(routePath(delayed), async (route) => {
       const response = await route.fetch();
       expect(response.status()).toBe(200);
       expect(response.headers()["x-organization-membership-id"]).toBe(original);
@@ -3488,7 +3514,7 @@ for (const [source, renewed] of [["roster", false], ["roster", true], ["overview
         await createCompany(request, owner, "Другая команда владельца");
       }
       proofAvailable = true;
-      const checked = page.waitForResponse((response) => response.url() === proofEndpoint && response.status() === 200);
+      const checked = page.waitForResponse((response) => endpointMatches(response.url(), proofEndpoint) && response.status() === 200);
       await retry.click();
       const proof = await checked;
       const revision = readsRoster ? Number((await proof.json()).check_revision) : Number(proof.headers()["x-computer-pool-check-revision"]);
@@ -3496,9 +3522,9 @@ for (const [source, renewed] of [["roster", false], ["roster", true], ["overview
       expect(revision).toBeGreaterThan(earlierRevision);
       await expect(retry).toHaveCount(0);
       await expect(previousData).toHaveCount(0);
-      const delivered = page.waitForResponse((response) => response.url() === delayed && response.status() === 200 &&
+      const delivered = page.waitForResponse((response) => endpointMatches(response.url(), delayed) && response.status() === 200 &&
         response.headers()["x-organization-membership-id"] === original);
-      const refreshed = renewed ? page.waitForResponse((response) => response.url() === delayed && response.status() === 200 &&
+      const refreshed = renewed ? page.waitForResponse((response) => endpointMatches(response.url(), delayed) && response.status() === 200 &&
         response.headers()["x-organization-membership-id"] === current) : null;
       release();
       await (await delivered).finished();
@@ -3592,7 +3618,7 @@ for (const [opened, status, renewed] of [
           } else if (candidateId) await invite("invitation-after-rejoining@example.com");
         } else await createCompany(request, owner, "Ещё одна команда владельца");
         overviewAvailable = true;
-        const checked = page.waitForResponse((response) => response.url() === overview && response.status() === 200);
+        const checked = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
         await retry.click();
         const proof = await checked;
         expect(proof.headers()["x-organization-membership-id"]).toBe(current);
@@ -3701,7 +3727,8 @@ for (const [path, status, renewed] of [
       headers: headers(owner), data: { permissions: read ? permissions : ["resources.manage"] },
     })).status()).toBe(200);
   };
-  await addComputer(request, account, "Mac команды", company.id);
+  // Keep the baseline worker online through the viewer's membership changes.
+  await addComputer(request, owner, "Mac команды", company.id);
   await startSession(page, account);
   await page.goto("compute/pools");
   await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
@@ -4089,14 +4116,14 @@ for (const recovered of [false, true]) test(`leaving uses the membership verifie
   const cards = page.locator("a.organization-computer-card");
   await expect(cards.filter({ hasText: computer.name })).toBeVisible();
   const endpoint = `${API}/companies/${company.id}`;
-  await temporaryReadFailure(page, endpoint);
+  const endpointRoute = await temporaryReadFailure(page, endpoint);
   expect((await request.delete(`${API}/memberships/${previous}`, { headers: headers(owner) })).status()).toBe(204);
   const current = await addMember(request, owner, company.id, account, "user", permissions);
   const renamed = "Mac после повторного вступления перед выходом";
   expect((await request.patch(`${API}/computers/${computer.id}`, {
     headers: headers(account), data: { name: renamed },
   })).status()).toBe(200);
-  const verified = page.waitForResponse((response) => response.url() === `${endpoint}/resources/pool-overview` &&
+  const verified = page.waitForResponse((response) => endpointMatches(response.url(), `${endpoint}/resources/pool-overview`) &&
     response.status() === 200 && response.headers()["x-organization-membership-id"] === current);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await (await verified).finished();
@@ -4108,7 +4135,7 @@ for (const recovered of [false, true]) test(`leaving uses the membership verifie
   const phrase = confirm.getByRole("textbox");
   await phrase.fill(account.first_name);
   if (recovered) {
-    await page.unroute(endpoint);
+    await page.unroute(endpointRoute);
     const checked = page.waitForResponse((response) => response.url() === endpoint && response.status() === 200);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const reply = await checked;
@@ -4459,22 +4486,23 @@ for (const scope of ["personal", "organization"] as const) {
     await page.goto("compute/computers");
     const pool = personal ? `users/${account.id}` : `companies/${company.id}`;
     const endpoint = `${API}/${pool}/resources/pool-overview`;
-    await page.route(endpoint, async (route) => {
+    const endpointRoute = routePath(endpoint);
+    await page.route(endpointRoute, async (route) => {
       const response = await route.fetch();
       await route.fulfill({ response, status: 503, json: { detail: "Temporary outage" } });
     });
     await page.getByRole("link", { name: personal ? "Личный пул" : company.name, exact: true }).click();
-    const retry = page.getByRole("button", { name: /Попробовать снова/ });
+    const inventory = page.getByRole("region", { name: "Компьютеры", exact: true });
+    const retry = inventory.getByRole("button", { name: /Попробовать снова/ });
     await retry.focus();
     await expect(retry).toBeFocused();
-    const failed = page.waitForResponse((response) => response.url() === endpoint && response.status() === 503);
+    const failed = page.waitForResponse((response) => endpointMatches(response.url(), endpoint) && response.status() === 503);
     await page.clock.fastForward(61_000);
     await failed;
     await expect(retry).toBeFocused();
 
-    await page.unroute(endpoint);
+    await page.unroute(endpointRoute);
     await page.clock.fastForward(61_000);
-    const inventory = page.getByRole("region", { name: "Компьютеры", exact: true });
     await expect(inventory.getByRole("link", { name: /Рабочий Mac/ })).toBeVisible();
     await expect(inventory.getByRole("link", { name: "Список компьютеров", exact: true })).toBeFocused();
   });
@@ -4604,7 +4632,7 @@ for (const action of ["tokens", "invitation", "member editor"] as const) {
   test(`the organization ${action} updates and clears protected data on an external access change`, async ({ page, request, account }) => {
     const owner = await makeAccount(request);
     const company = await createCompany(request, owner, "Команда с реестром");
-    const permissions = action === "tokens" ? ["resources.manage", "tokens.read"] : ["resources.manage", "members.read", "members.manage"];
+    const permissions = action === "tokens" ? ["company.manage", "resources.manage", "tokens.read"] : ["resources.manage", "members.read", "members.manage"];
     if (action === "member editor") permissions.push("resources.read");
     const membership = await addMember(request, owner, company.id, account, "user", permissions);
     const computer = await addComputer(request, account, "Рабочий Mac", company.id);
@@ -4693,7 +4721,7 @@ for (const readTokens of [false, true]) {
   test(`manually refreshing an organization token registry rechecks revoked management with reading ${readTokens ? "allowed" : "denied"}`, async ({ page, request, account }) => {
     const owner = await makeAccount(request);
     const company = await createCompany(request, owner, "Команда с правом выпуска токенов");
-    const permissions = ["resources.manage", ...(readTokens ? ["tokens.read"] : [])];
+    const permissions = ["company.manage", "resources.manage", ...(readTokens ? ["tokens.read"] : [])];
     const membership = await addMember(request, owner, company.id, account, "user", [...permissions, "tokens.manage"]);
     const computer = await addComputer(request, account, "Рабочий Mac", company.id);
     await markAccountComputer(request, computer.id);
@@ -4719,7 +4747,7 @@ for (const readTokens of [false, true]) {
 test("the organization token registry follows its own read access during a details outage", async ({ page, request, account }) => {
   const owner = await makeAccount(request);
   const company = await createCompany(request, owner, "Команда с токеном для чтения");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.manage", "members.read", "tokens.read"]);
+  const membership = await addMember(request, owner, company.id, account, "user", ["company.manage", "resources.manage", "members.read", "tokens.read"]);
   const computer = await addComputer(request, account, "Рабочий Mac", company.id);
   await markAccountComputer(request, computer.id);
   expect((await request.post(`${API}/api-tokens`, {
@@ -4743,7 +4771,7 @@ test("the organization token registry follows its own read access during a detai
   await temporaryReadFailure(page, `${API}/companies/${company.id}`);
   const setPermissions = async (permissions: string[]) => {
     expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: ["resources.manage", ...permissions] },
+      headers: headers(owner), data: { permissions: ["company.manage", "resources.manage", ...permissions] },
     })).status()).toBe(200);
   };
   try {
@@ -4866,7 +4894,7 @@ for (const delayed of ["overview", "history"] as const) test(`the first organiza
   await page.goto("compute/computers");
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`${API}/companies/${company.id}/resources/pool-${delayed}`, async (route) => {
+  await page.route(routePath(`${API}/companies/${company.id}/resources/pool-${delayed}`), async (route) => {
     await gate;
     await route.continue();
   }, { times: 1 });
@@ -4906,12 +4934,13 @@ test("the organization reconciles both widgets when a computer moves again durin
   const correction = new Promise<void>((resolve) => { releaseCorrection = resolve; });
   const correcting = new Promise<void>((resolve) => { startCorrection = resolve; });
   const path = `${API}/companies/${company.id}/resources`;
-  await page.route(`${path}/pool-overview`, async (route) => {
+  await page.route(routePath(`${path}/pool-overview`), async (route) => {
     await firstOverview;
     await route.continue();
   }, { times: 1 });
   let historyReads = 0;
-  await page.route((url) => [`${path}/pool-history`, `${path}/pool-snapshot`].includes(url.href), async (route) => {
+  await page.route((url) => [`${path}/pool-history`, `${path}/pool-snapshot`]
+    .some((endpoint) => url.origin + url.pathname === endpoint), async (route) => {
     if (route.request().url().endsWith("/pool-history") && ++historyReads === 1) return route.continue();
     startCorrection();
     await correction;
@@ -4954,11 +4983,15 @@ test("the organization retries a failed reconciliation without waiting for the p
   const endpoint = `${path}/pool-snapshot`;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`${path}/pool-overview`, async (route) => {
+  await page.route(routePath(`${path}/pool-overview`), async (route) => {
     await gate;
     await route.continue();
   }, { times: 1 });
-  await temporaryReadFailure(page, endpoint);
+  const endpointRoute = await temporaryReadFailure(page, endpoint);
+  const correction = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.origin + url.pathname === endpoint && url.searchParams.get("sort") === "online";
+  });
   try {
     await page.getByRole("link", { name: company.name, exact: true }).click();
     const chart = page.getByRole("region", { name: "История CPU", exact: true });
@@ -4969,7 +5002,8 @@ test("the organization retries a failed reconciliation without waiting for the p
     })).status()).toBe(200);
     release();
     await expect(chart.getByRole("alert")).toBeVisible();
-    await page.unroute(endpoint);
+    await correction;
+    await page.unroute(endpointRoute);
     await page.clock.fastForward(6_000);
     await expect(total).toHaveText("0 ядер");
     await expect(chart.getByRole("alert")).toHaveCount(0);
@@ -5107,7 +5141,7 @@ for (const access of ["removed", "read only"] as const) {
     await startSession(page, account);
     await page.clock.install();
     await page.goto("compute/computers");
-    const row = page.getByRole("region", { name: "Онлайн", exact: true }).getByRole("listitem").filter({ hasText: computer.name });
+    const row = page.locator(`[data-computer-id="${computer.id}"]`);
     const link = row.getByRole("link", { name: pool.name });
     const move = row.getByRole("button", { name: /Сменить пул/ });
     await expect(link).toBeVisible();
@@ -5119,6 +5153,7 @@ for (const access of ["removed", "read only"] as const) {
       expect((await request.patch(endpoint, { headers: headers(owner), data: { permissions: ["resources.read"] } })).status()).toBe(200);
     }
     await page.clock.fastForward(61_000);
+    await expect(page.getByRole("region", { name: "Не в сети", exact: true }).getByRole("listitem").filter({ hasText: computer.name })).toBeVisible();
     await expect(move).toBeDisabled();
     await expect(row).toBeFocused();
     if (access === "removed") await expect(link).toHaveCount(0);
@@ -6291,22 +6326,23 @@ for (const scope of ["personal", "organization"] as const) {
     const filter = source ? `company_id=${source.id}` : `user_id=${account.id}`;
     const pool = source ? `companies/${source.id}` : `users/${account.id}`;
     const list = preview ? `${API}/${pool}/resources/pool-overview` : `${API}/computers?${filter}&only_available=false&limit=10&offset=0`;
+    const listPath = preview ? list : `${API}/computers`;
     let releaseRead = () => {};
     if (preview) {
       const held = new Promise<void>((resolve) => { releaseRead = resolve; });
-      await page.route(list, async (route) => {
+      await page.route(routePath(list), async (route) => {
         await held;
         await route.continue().catch(() => {});
       });
-    } else await temporaryReadFailure(page, list);
+    } else await temporaryReadFailure(page, listPath);
     const mover = await context.newPage();
     try {
       await mover.goto("compute/computers");
       await mover.getByRole("button", { name: `Сменить пул — ${moving.name}`, exact: true }).click();
       const dialog = mover.getByRole("dialog", { name: "Сменить пул" });
       await dialog.getByLabel("Новый пул").selectOption(destination.id);
-      const updated = preview ? page.waitForRequest(list) :
-        page.waitForResponse((response) => response.url() === list && response.status() === 503);
+      const updated = preview ? page.waitForRequest((request) => endpointMatches(request.url(), list)) :
+        page.waitForResponse((response) => endpointMatches(response.url(), listPath) && response.status() === 503);
       await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
       await expect(mover.getByRole("link", { name: destination.name, exact: true })).toBeVisible();
       await updated;
@@ -6346,7 +6382,8 @@ for (const scope of ["personal", "organization"] as const) {
     const owner = source ? `company_id=${source.id}` : `user_id=${account.id}`;
     const list = connected ? `${API}/connected-computers?limit=10&offset=0`
       : `${API}/computers?${owner}&only_available=false&limit=10&offset=0`;
-    await temporaryReadFailure(page, list);
+    const listPath = connected ? list : `${API}/computers`;
+    await temporaryReadFailure(page, listPath);
     const first = await context.newPage();
     const second = await context.newPage();
     const endpoint = `${API}/connected-computers/${computer.id}/pool`;
@@ -6361,7 +6398,7 @@ for (const scope of ["personal", "organization"] as const) {
     try {
       await move(first, target.id);
       await transfer.pending;
-      const rechecked = () => page.waitForResponse((response) => response.url() === list && response.status() === 503);
+      const rechecked = () => page.waitForResponse((response) => endpointMatches(response.url(), listPath) && response.status() === 503);
       if (ordered) {
         const afterMove = rechecked();
         transfer.release();
@@ -6481,11 +6518,11 @@ for (const scope of ["personal", "organization"] as const) {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const other = await context.newPage();
     try {
-      await page.route(overview, async (route) => {
+      await page.route(routePath(overview), async (route) => {
         await held;
         await route.continue().catch(() => {});
       });
-      const routine = page.waitForRequest(overview);
+      const routine = page.waitForRequest((request) => endpointMatches(request.url(), overview));
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await routine;
       await expect(empty).toBeVisible();
@@ -6494,7 +6531,7 @@ for (const scope of ["personal", "organization"] as const) {
       await row.getByRole("button", { name: /Сменить пул/ }).click();
       const dialog = other.getByRole("dialog", { name: "Сменить пул" });
       await dialog.getByLabel("Новый пул").selectOption(personal ? "personal" : company.id);
-      const reloading = page.waitForRequest(overview);
+      const reloading = page.waitForRequest((request) => endpointMatches(request.url(), overview));
       await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
       await expect(row.getByRole("link", { name: personal ? "Личный пул" : company.name, exact: true })).toBeVisible();
       await reloading;
@@ -6529,7 +6566,7 @@ for (const scope of ["personal", "organization"] as const) {
     const overview = `${API}/${scopePath}/resources/pool-overview`;
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
-    await page.route(overview, async (route) => {
+    await page.route(routePath(overview), async (route) => {
       await held;
       await route.continue().catch(() => {});
     });
@@ -6624,7 +6661,8 @@ test("the scoped inventory obeys a newer denial from a replacement organization 
   const row = page.getByRole("link", { name: currentComputer.name, exact: true });
   await expect(row).toBeVisible();
   const list = `${API}/computers?company_id=${company.id}&only_available=false&limit=10&offset=0`;
-  await temporaryReadFailure(page, list);
+  const listPath = `${API}/computers`;
+  await temporaryReadFailure(page, listPath);
   expect((await request.delete(`${API}/memberships/${previous}`, { headers: headers(owner) })).status()).toBe(204);
   const current = await addMember(request, owner, company.id, account, "user", ["resources.manage"]);
   const mover = await context.newPage();
@@ -6633,7 +6671,7 @@ test("the scoped inventory obeys a newer denial from a replacement organization 
     await mover.getByRole("button", { name: `Сменить пул — ${moving.name}`, exact: true }).click();
     const dialog = mover.getByRole("dialog", { name: "Сменить пул" });
     await dialog.getByLabel("Новый пул").selectOption(company.id);
-    const read = page.waitForResponse((response) => response.url() === list && response.status() === 503);
+    const read = page.waitForResponse((response) => endpointMatches(response.url(), listPath) && response.status() === 503);
     await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
     await (await read).finished();
     const actual = await request.get(list, { headers: headers(account) });

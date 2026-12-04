@@ -626,7 +626,7 @@ for (const view of ["inventory", "computer details", "API tokens"]) {
     const { id } = await created.json();
     const joined = await request.post(`${API}/memberships`, {
       headers: headers(owner),
-      data: { company_id: id, user_id: account.id },
+      data: { company_id: id, user_id: account.id, permissions: ["company.manage", "resources.read", "tokens.read"] },
     });
     expect(joined.status()).toBe(201);
     const { id: membershipId } = await joined.json();

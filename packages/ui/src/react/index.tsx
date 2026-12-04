@@ -10,6 +10,7 @@ export type { HeaderConfig, HeaderItem, HeaderMenuItem, HeaderBrand, HeaderLangu
 import { mountHeaderLayout, mountLanguageSwitcher, mountMobileMenu } from "../header";
 import { createThemeController, mountThemeToggle, type Theme, type ThemeController, type ThemeOptions } from "../theme";
 export { WidgetLayout, type WidgetLayoutProps } from "./widget-layout";
+export { Pagination, type PaginationLabels, type PaginationProps } from "./pagination";
 
 const classes = (...values: (string | undefined)[]) => values.filter(Boolean).join(" ");
 

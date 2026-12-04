@@ -96,7 +96,7 @@ def test_browser_assets_use_content_fingerprinted_urls(
     )
     expect(stylesheet).to_have_attribute("integrity", re.compile(r"^sha256-"))
     expect(script).to_have_attribute("integrity", re.compile(r"^sha256-"))
-    for component in ("brand", "header"):
+    for component in ("brand", "header", "pagination"):
         shared_styles = page.locator(
             f'link[rel="stylesheet"][href^="/ui/styles/{component}."]'
         )
@@ -130,7 +130,7 @@ def test_shared_news_links_open_the_news_index(driver: DriverFactory) -> None:
     expect(page.locator(".blog-index__header > .section-index")).to_have_text(
         "NEWS"
     )
-    expect(page.locator(".blog-card__link")).to_have_attribute(
+    expect(page.locator(".blog-card__link").first).to_have_attribute(
         "href", NEWS_FIXTURE_PATH
     )
 
@@ -261,6 +261,10 @@ def test_blog_and_tag_pages_share_one_post_list_partial() -> None:
         PROJECT_ROOT
         / "themes/mutating/layouts/partials/post-list.html"
     ).read_text()
+    pagination_partial = (
+        REPOSITORY_ROOT
+        / "packages/ui/hugo/partials/tmc-ui/pagination.html"
+    ).read_text()
 
     assert 'partial "post-list.html"' in blog_template
     assert 'partial "post-list.html"' in news_template
@@ -269,8 +273,30 @@ def test_blog_and_tag_pages_share_one_post_list_partial() -> None:
     assert "blog-card" not in news_template
     assert "blog-card" not in tag_template
     assert 'class="blog-card"' in shared_partial
-    assert 'class="blog-pagination"' in shared_partial
+    assert 'partial "tmc-ui/pagination.html"' in shared_partial
     assert 'data-has-pagination="{{ $hasPagination }}"' in shared_partial
+    assert 'class="tmc-pagination"' in pagination_partial
+    assert 'aria-current="page"' in pagination_partial
+
+
+def test_pagination_markup_and_styles_live_in_the_shared_library() -> None:
+    """Keep the paginator out of site-owned templates and site-owned CSS."""
+
+    site_styles = (
+        PROJECT_ROOT / "themes/mutating/assets/css/site.css"
+    ).read_text()
+    head = (
+        PROJECT_ROOT / "themes/mutating/layouts/partials/head.html"
+    ).read_text()
+    library_styles = (
+        REPOSITORY_ROOT / "packages/ui/src/styles/pagination.css"
+    ).read_text()
+
+    assert ".tmc-pagination" not in site_styles
+    assert ".blog-pagination" not in site_styles
+    assert 'range slice "brand" "header" "pagination"' in head
+    assert 'ui/styles/%s.css' in head
+    assert ".tmc-pagination" in library_styles
 
 
 def test_tag_component_is_shared_by_posts_authors_and_term_pages() -> None:
@@ -320,7 +346,7 @@ def test_unpaginated_list_keeps_tail_line_only_to_fill_a_short_page(
     )
     index = page.locator('.blog-index[data-has-pagination="false"]')
     expect(index).to_be_visible()
-    expect(page.locator(".blog-pagination")).to_have_count(0)
+    expect(page.locator(".tmc-pagination")).to_have_count(0)
     expect(index).to_have_attribute("data-page-overflows", page_overflows)
     expect(page.locator(".blog-card:last-child")).to_have_css(
         "border-bottom-width",
@@ -1103,7 +1129,7 @@ def test_tag_collection_paginates_and_punctuates_titles_once(
     assert all(not title.endswith("..") for title in titles)
 
     expect(page.locator(".blog-card")).to_have_count(PAGER_SIZE)
-    expect(page.locator(".blog-pagination__page")).to_have_count(2)
+    expect(page.locator(".tmc-pagination__page")).to_have_count(2)
     expect(page.get_by_role("link", name="Older →")).to_have_attribute(
         "href",
         f"{CONTROLLED_TAG_PATH}page/2/",
@@ -1541,11 +1567,11 @@ def test_blog_pagination_covers_posts_and_both_directional_edges(
     page = driver(load_interactive_visuals=False)
     origin = page.url.rstrip("/")
     page.goto(f"{origin}/blog/", wait_until="domcontentloaded")
-    page_links = page.locator(".blog-pagination__page")
+    page_links = page.locator(".tmc-pagination__page")
     collected_urls: list[str] = []
     page_counts: list[int] = []
     if page_links.count() == 0:
-        expect(page.locator(".blog-pagination")).to_have_count(0)
+        expect(page.locator(".tmc-pagination")).to_have_count(0)
         cards = page.locator(".blog-card")
         page_counts.append(cards.count())
         collected_urls.extend(
@@ -1556,10 +1582,10 @@ def test_blog_pagination_covers_posts_and_both_directional_edges(
     else:
         total_pages = max(int(value) for value in page_links.all_text_contents())
         expect(
-            page.locator('.blog-pagination__page[aria-current="page"]')
+            page.locator('.tmc-pagination__page[aria-current="page"]')
         ).to_have_text("1")
         expect(
-            page.locator('.blog-pagination__direction[aria-disabled="true"]')
+            page.locator('.tmc-pagination__direction[aria-disabled="true"]')
         ).to_have_text("← Newer")
         older = page.get_by_role("link", name="Older →")
         expect(older).to_have_attribute("href", "/blog/page/2/")
@@ -1579,7 +1605,7 @@ def test_blog_pagination_covers_posts_and_both_directional_edges(
             path = f"/blog/page/{page_number}/"
             page.goto(f"{origin}{path}", wait_until="domcontentloaded")
             expect(
-                page.locator('.blog-pagination__page[aria-current="page"]')
+                page.locator('.tmc-pagination__page[aria-current="page"]')
             ).to_have_text(str(page_number))
             cards = page.locator(".blog-card")
             page_counts.append(cards.count())
@@ -1599,7 +1625,7 @@ def test_blog_pagination_covers_posts_and_both_directional_edges(
             newer_url,
         )
         expect(
-            page.locator('.blog-pagination__direction[aria-disabled="true"]')
+            page.locator('.tmc-pagination__direction[aria-disabled="true"]')
         ).to_have_text("Older →")
 
     assert len(collected_urls) == len(set(collected_urls))
@@ -1617,7 +1643,7 @@ def test_blog_pagination_stays_inside_a_narrow_viewport(
         load_interactive_visuals=False,
     )
     page.goto(f"{page.url.rstrip('/')}/blog/", wait_until="domcontentloaded")
-    pagination = page.locator(".blog-pagination")
+    pagination = page.locator(".tmc-pagination")
 
     if pagination.count() == 0:
         assert page.evaluate(
@@ -1631,9 +1657,9 @@ def test_blog_pagination_stays_inside_a_narrow_viewport(
     geometry = page.evaluate(
         """
         () => {
-          const pages = document.querySelector(".blog-pagination__pages");
+          const pages = document.querySelector(".tmc-pagination__pages");
           const direction = document.querySelector(
-            ".blog-pagination__direction",
+            ".tmc-pagination__direction",
           );
           return {
             overflows:
@@ -1659,7 +1685,7 @@ def test_blog_pagination_has_equal_space_above_and_below(
         load_interactive_visuals=False,
     )
     page.goto(f"{page.url.rstrip('/')}/blog/", wait_until="domcontentloaded")
-    pagination = page.locator(".blog-pagination")
+    pagination = page.locator(".tmc-pagination")
 
     if pagination.count() == 0:
         return
@@ -1668,7 +1694,7 @@ def test_blog_pagination_has_equal_space_above_and_below(
         """
         () => {
           const list = document.querySelector(".blog-list");
-          const pagination = document.querySelector(".blog-pagination");
+          const pagination = document.querySelector(".tmc-pagination");
           const footer = document.querySelector(".site-footer");
           const listRect = list.getBoundingClientRect();
           const paginationRect = pagination.getBoundingClientRect();

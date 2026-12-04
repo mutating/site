@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, ApiError, json } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { organizationImagePath, type OrganizationImage } from "../lib/organizationImages";
@@ -6,7 +6,7 @@ import type { Company, CompanyAppearance } from "../lib/types";
 import { ApiTokens } from "../pages/ApiTokens";
 import { ApiImage } from "./ApiImage";
 import { SectionTabs } from "./SectionTabs";
-import { ErrorBox, Icon } from "./UI";
+import { ErrorBox, Icon, RetryErrorBox } from "./UI";
 
 type Section = "general" | "tokens";
 type Field = "name" | OrganizationImage;
@@ -24,6 +24,7 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
   const { t } = useI18n();
   const id = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const leaveButton = useRef<HTMLButtonElement>(null);
   const [section, setSection] = useState<Section>("general");
   const [draft, setDraft] = useState<string | null>(null);
   const [pending, setPending] = useState<Field | null>(null);
@@ -31,11 +32,15 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
   const imageInputs = useRef<Partial<Record<OrganizationImage, HTMLInputElement | null>>>({});
   const [result, setResult] = useState<{ field: Field; error?: unknown } | null>(null);
   const canManage = company.my_permissions.includes("company.manage");
-  const canUseTokens = company.my_permissions.some((permission) => permission === "tokens.read" || permission === "tokens.manage");
+  const canManageRef = useRef(canManage);
+  canManageRef.current = canManage;
+  const canUseTokens = canManage && company.my_permissions.some((permission) => permission === "tokens.read" || permission === "tokens.manage");
   const active = canUseTokens ? section : "general";
   const sections: { key: Section; label: string }[] = [{ key: "general", label: t("organizationGeneral") }];
   if (canUseTokens) sections.push({ key: "tokens", label: t("apiTokens") });
   const disabled = !!check || pending !== null;
+  const leaveDisabled = canManage ? disabled : !!check;
+  const closeDisabled = canManage && pending !== null;
   const name = draft ?? company.name;
 
   useEffect(() => {
@@ -54,9 +59,42 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
     setSection("general");
     document.getElementById(`${id}-tab-general`)?.focus({ preventScroll: true });
   }, [canUseTokens, id, section]);
+  const wasManage = useRef(canManage);
+  const manageEpoch = useRef(0);
+  const restoreCheckFocus = useCallback(() => {
+    if (canManageRef.current) document.getElementById(`${id}-tab-general`)?.focus({ preventScroll: true });
+    else leaveButton.current?.focus({ preventScroll: true });
+  }, [id]);
+  useEffect(() => {
+    if (!ref.current?.open || wasManage.current === canManage) return;
+    manageEpoch.current += 1;
+    setDraft(null);
+    if (wasManage.current && !canManage) {
+      const dialog = ref.current;
+      const active = document.activeElement;
+      const anotherDialog = dialog &&
+        [...document.querySelectorAll("dialog[open]")].some((candidate) => candidate !== dialog);
+      if (dialog && !anotherDialog &&
+          (active === document.body || active === dialog || !dialog.contains(active))) {
+        leaveButton.current?.focus({ preventScroll: true });
+      }
+    } else {
+      setResult((current) => current?.error instanceof ApiError && [403, 404].includes(current.error.status)
+        ? null : current);
+      if (document.activeElement === leaveButton.current) {
+        const frame = requestAnimationFrame(() => {
+          document.getElementById(`${id}-tab-general`)?.focus({ preventScroll: true });
+        });
+        wasManage.current = canManage;
+        return () => cancelAnimationFrame(frame);
+      }
+    }
+    wasManage.current = canManage;
+  }, [canManage, id]);
 
   async function save(field: Field, update: () => Promise<void>) {
     if (!canManage || check || operation.current) return;
+    const epoch = manageEpoch.current;
     operation.current = field;
     setPending(field);
     setResult(null);
@@ -64,7 +102,9 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
       await update();
       setResult({ field });
     } catch (error) {
-      setResult({ field, error });
+      const staleDenial = manageEpoch.current !== epoch && canManageRef.current &&
+        error instanceof ApiError && [403, 404].includes(error.status);
+      if (!staleDenial) setResult({ field, error });
       if (error instanceof ApiError && [403, 404].includes(error.status)) onCheckPermissions();
     } finally {
       operation.current = null;
@@ -102,17 +142,18 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        if (!operation.current) onClose();
+        if (!closeDisabled) onClose();
       }}>
       <header className="organization-settings-header">
         <h2 id={`${id}-title`}>{t("organizationSettings")}</h2>
-        <button className="button secondary compact" type="button" aria-label={t("closeDialog")} onClick={onClose} disabled={pending !== null}>
+        <button className="button secondary compact" type="button" aria-label={t("closeDialog")} onClick={onClose} disabled={closeDisabled}>
           <Icon name="close" size={18} />
         </button>
       </header>
-      <SectionTabs id={id} label={t("organizationSettings")} options={sections} active={active} onChange={setSection} />
-      <div id={`${id}-panel-general`} role="tabpanel" aria-labelledby={`${id}-tab-general`} hidden={active !== "general"}>
-        {check && <ErrorBox error={check.error} retry={check.retry} />}
+      {canManage && <SectionTabs id={id} label={t("organizationSettings")} options={sections} active={active} onChange={setSection} />}
+      <div id={`${id}-panel-general`} role={canManage ? "tabpanel" : undefined}
+        aria-labelledby={canManage ? `${id}-tab-general` : undefined} hidden={active !== "general"}>
+        {check && <RetryErrorBox error={check.error} retry={check.retry} restoreFocus={restoreCheckFocus} />}
         {!canManage && <ErrorBox error={result?.error} />}
         {canManage && (
           <>
@@ -174,9 +215,9 @@ export function OrganizationSettings({ company, check, onClose, onLeave, onDelet
           </>
         )}
         <div className="organization-danger-actions">
-          {company.my_membership_id && <button type="button" className="button secondary danger-text" aria-disabled={disabled || undefined}
+          {company.my_membership_id && <button ref={leaveButton} type="button" className="button secondary danger-text" aria-disabled={leaveDisabled || undefined}
             onClick={(event) => {
-              if (disabled) return;
+              if (leaveDisabled) return;
               event.currentTarget.focus({ preventScroll: true });
               onLeave();
             }}><Icon name="exit" size={17} />{t("leave")}</button>}

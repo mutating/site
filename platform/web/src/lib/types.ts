@@ -110,10 +110,10 @@ export interface CapacityHistory {
 }
 export interface PoolHistoryPoint {
   at: string;
-  cpu_total_millis: number;
-  cpu_free_millis: number;
-  memory_total_bytes: number;
-  memory_free_bytes: number;
+  cpu_millis: number;
+  cpu_occupied_millis: number;
+  memory_bytes: number;
+  memory_occupied_bytes: number;
 }
 export interface PoolHistory {
   from_time: string;
@@ -121,6 +121,7 @@ export interface PoolHistory {
   points: PoolHistoryPoint[];
   sampled: boolean;
 }
+export type ComputerSort = "id" | "online";
 export interface Computer {
   id: string;
   name: string | null;

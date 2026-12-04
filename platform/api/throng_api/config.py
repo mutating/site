@@ -11,7 +11,10 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "sqlite+aiosqlite:///./data/throng.db"
+    # Legacy artifact location, read only by the one-time migration that moves
+    # existing files into the database. Runtime storage uses FileStorage.
     storage_path: Path = Path("./data/artifacts")
+    allow_missing_legacy_files: bool = False
     allow_registration: bool = True
     controller_enabled: bool = True
     controller_interval: float = Field(default=1, ge=0.01, le=60)
@@ -28,6 +31,7 @@ class Settings(BaseSettings):
     platform_origin: AnyHttpUrl | None = None
     max_artifact_bytes: int = Field(default=100 * 1024 * 1024, ge=1)
     max_owner_storage_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
+    max_owner_artifacts: int = Field(default=50_000, ge=1)
     max_owner_isolates: int = Field(default=10, ge=1)
     max_pending_commands_per_isolate: int = Field(default=1000, ge=1)
     max_results_response_bytes: int = Field(default=16 * 1024 * 1024, ge=1)

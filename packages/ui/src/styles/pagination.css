@@ -1,0 +1,137 @@
+/* Shared paginator for Hugo and HTML consumers. */
+
+.tmc-pagination,
+.tmc-pagination * {
+  box-sizing: border-box;
+}
+
+.tmc-pagination :where(a) {
+  color: inherit;
+  text-decoration: none;
+}
+
+.tmc-pagination :where(a):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--hot) 55%, transparent);
+  outline-offset: 3px;
+}
+
+.tmc-pagination {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) auto minmax(110px, 1fr);
+  gap: 24px;
+  align-items: center;
+  margin-top: clamp(48px, 7vw, 90px);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.tmc-pagination__direction {
+  width: fit-content;
+  padding-block: 12px;
+}
+
+.tmc-pagination__direction:last-child {
+  justify-self: end;
+}
+
+.tmc-pagination__direction.is-disabled {
+  color: var(--ink-muted);
+  opacity: 0.38;
+}
+
+.tmc-pagination__pages {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tmc-pagination__page {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.tmc-pagination__page:hover,
+.tmc-pagination__page:focus-visible,
+.tmc-pagination__page.is-current {
+  border-color: var(--hot);
+}
+
+.tmc-pagination__page.is-current {
+  background: var(--hot);
+  color: white;
+}
+
+@media (max-width: 620px) {
+  .tmc-pagination {
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+
+  .tmc-pagination__pages {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .tmc-pagination__direction {
+    grid-row: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tmc-pagination,
+  .tmc-pagination * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Numbered bar adapter used by React consumers. */
+.tmc-pagination-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 20px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.tmc-pagination-bar > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tmc-pagination-bar [aria-current="page"] {
+  background: var(--hot-pale);
+  color: var(--active-ink, var(--hot));
+}
+
+@media (max-width: 540px) {
+  .tmc-pagination-bar {
+    padding-block: 16px;
+  }
+
+  .tmc-pagination-bar .tmc-button {
+    padding: 7px 10px;
+    font-size: 10px;
+  }
+}
+
+@media (pointer: coarse) {
+  .tmc-pagination-bar .tmc-button {
+    min-height: 44px;
+  }
+}

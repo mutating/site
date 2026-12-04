@@ -6,7 +6,14 @@ from datetime import UTC, timedelta
 from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 
-from throng_api.models import AvailabilityBaseline, CapacityInterval, Computer, ComputerOwnership
+from throng_api.models import (
+    AvailabilityBaseline,
+    CapacityInterval,
+    Computer,
+    ComputerOwnership,
+    visible_uuid,
+)
+from throng_api.security import uuid_key_sql
 
 
 def active_computer_session(computer, now):
@@ -35,8 +42,12 @@ def available_computer_filter(now):
 
 
 async def sync_capacity(session, computer, now):
-    """Called inside the same serialized transaction as every availability mutation."""
-    now = max(now, session.info.get("resource_time", now))
+    """Record user-visible availability on the application clock.
+
+    Resource-ledger timestamps can run ahead after wall-clock corrections. They
+    order inventory changes, but must not move an availability interval past the
+    lease that made the computer available in the first place.
+    """
     await session.flush()
     current = await session.scalar(
         select(CapacityInterval).where(
@@ -54,8 +65,8 @@ async def sync_capacity(session, computer, now):
     )
     value = (
         (
-            owner.user_id,
-            owner.company_id,
+            visible_uuid(owner.user_id),
+            visible_uuid(owner.company_id),
             min(computer.cpu_millis, computer.target_cpu)
             if computer.target_cpu is not None
             else computer.cpu_millis,
@@ -79,7 +90,11 @@ async def sync_capacity(session, computer, now):
             current.memory_occupied_bytes,
         )
         if available and unchanged and current.ends_at >= now:
-            current.ends_at = max(current.ends_at, computer.lease_expires_at)
+            # After a clock rollback larger than the lease, the renewed lease can
+            # still be before the existing interval start. Keep the recorded
+            # interval intact instead of collapsing it to a zero-length gap.
+            if computer.lease_expires_at > current.starts_at:
+                current.ends_at = max(now, computer.lease_expires_at)
             return
         current.ends_at = max(current.starts_at, min(now, current.ends_at))
         current.closed = True
@@ -130,11 +145,20 @@ async def capacity_history(session, owner, start, end, now, *, include_free=Fals
     }
     if beginning >= ending:
         return response
-    condition = (
-        CapacityInterval.user_id == owner[0]
-        if owner[0]
-        else CapacityInterval.company_id == owner[1]
-    )
+    if session.bind.dialect.name == "sqlite":
+        key = visible_uuid(owner[0] if owner[0] else owner[1])
+        key = key.replace("-", "").replace("{", "").replace("}", "").lower()
+        condition = (
+            uuid_key_sql(CapacityInterval.user_id) == key
+            if owner[0]
+            else uuid_key_sql(CapacityInterval.company_id) == key
+        )
+    else:
+        condition = (
+            CapacityInterval.user_id == owner[0]
+            if owner[0]
+            else CapacityInterval.company_id == owner[1]
+        )
     stored_fields = ("cpu_millis", "memory_bytes", "cpu_occupied_millis", "memory_occupied_bytes")
     rows = await session.execute(
         select(

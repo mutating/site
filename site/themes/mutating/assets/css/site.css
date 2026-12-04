@@ -2809,64 +2809,6 @@ main:has(> .post) + .site-footer {
   line-height: 1.55;
 }
 
-.blog-pagination {
-  display: grid;
-  grid-template-columns: minmax(110px, 1fr) auto minmax(110px, 1fr);
-  gap: 24px;
-  align-items: center;
-  margin-top: clamp(48px, 7vw, 90px);
-  font-family: var(--font-geist-mono), monospace;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-
-.blog-pagination__direction {
-  width: fit-content;
-  padding-block: 12px;
-}
-
-.blog-pagination__direction:last-child {
-  justify-self: end;
-}
-
-.blog-pagination__direction.is-disabled {
-  color: var(--ink-muted);
-  opacity: 0.38;
-}
-
-.blog-pagination__pages {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-}
-
-.blog-pagination__page {
-  display: grid;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background: var(--surface);
-  transition:
-    border-color 180ms ease,
-    background-color 180ms ease,
-    color 180ms ease;
-}
-
-.blog-pagination__page:hover,
-.blog-pagination__page:focus-visible,
-.blog-pagination__page.is-current {
-  border-color: var(--hot);
-}
-
-.blog-pagination__page.is-current {
-  background: var(--hot);
-  color: white;
-}
-
 .blog-index,
 .post {
   max-width: 1240px;
@@ -4210,20 +4152,6 @@ main:has(> .author-profile) + .site-footer {
 
   .blog-card__link::before {
     inset-inline: -12px;
-  }
-
-  .blog-pagination {
-    grid-template-columns: 1fr 1fr;
-    gap: 18px;
-  }
-
-  .blog-pagination__pages {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-
-  .blog-pagination__direction {
-    grid-row: 2;
   }
 
   .post__meta {

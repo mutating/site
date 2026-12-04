@@ -8,15 +8,23 @@ from sqlalchemy import String, and_, cast, delete, func, or_, select, true, unio
 from sqlalchemy.orm import aliased, load_only
 
 from throng_api import outputs as out
+from throng_api.artifacts import delete_owned_artifacts
 from throng_api.database import (
     COMPUTER_POOL_CHECK_REVISION_HEADER,
-    company_query_id,
     current_revision,
 )
+from throng_api.execution import invalidate_computer
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.models import (
     AccessToken,
+    AgentCredential,
+    CIRoute,
+    CIRouteRevision,
     Company,
     CompanyInvitation,
+    Computer,
+    ComputerOwnership,
+    ConnectionState,
     GitHubAccount,
     GitHubOAuthFlow,
     LegacyCredential,
@@ -26,8 +34,9 @@ from throng_api.models import (
     PaymentLedgerEntry,
     TokenOwnership,
     User,
+    visible_uuid,
 )
-from throng_api.organization_counts import organization_count_columns, organization_counts
+from throng_api.organization_counts import organization_counts
 from throng_api.organization_names import normalize_name
 from throng_api.permissions import PERMISSIONS, effective_permissions
 from throng_api.schemas import (
@@ -59,8 +68,11 @@ from throng_api.security import (
     owned,
     owned_filter,
     owner_access,
+    owner_by_uuid,
+    owner_key_sql,
     personal,
     secret,
+    uuid_key_sql,
     verify_password,
 )
 from throng_api.serialization import public
@@ -72,6 +84,7 @@ from throng_api.sharing import (
     resolve_user,
 )
 from throng_api.transport import ProtocolError, platform_redirect
+from throng_api.workload_images import POWERCELL_GUESTS
 
 public_router = APIRouter(prefix="/v1", tags=["accounts"])
 router = APIRouter(prefix="/v1", tags=["accounts"], dependencies=[Depends(access_token_scheme)])
@@ -86,10 +99,17 @@ async def saved(session, row):
 async def validate_owner(session, principal, data):
     # Explicit owners cannot be used to escape the caller's permissions.
     await owner_access(session, principal, data, admin=True)
-    return {
-        "user_id": str(data.user_id) if data.user_id else None,
-        "company_id": str(data.company_id) if data.company_id else None,
-    }
+    values = {"user_id": None, "company_id": None}
+    if data.user_id:
+        user = await owner_by_uuid(session, User, data.user_id)
+        assert user is not None
+        values["user_id"] = user.id
+    if data.company_id:
+        company = await company_for_user(
+            session, data.company_id, principal.user_id or principal.actor_id
+        )
+        values["company_id"] = company.id
+    return values
 
 
 def reject_personal_company_tokens(principal, company_id):
@@ -186,14 +206,14 @@ async def me(request: Request):
 async def get_user(user_id: UUID, request: Request):
     async with request.app.state.db.read() as session:
         principal = await authenticate(session, request)
-        if personal(principal) != str(user_id):
+        if visible_uuid(personal(principal)) != str(user_id):
             raise HTTPException(404, "User not found")
-        return await profile_user(session, str(user_id))
+        return await profile_user(session, personal(principal))
 
 
 async def authorize_user_update(session, request, user_id, password_change):
     principal = await authenticate(session, request, "manage")
-    if personal(principal) != str(user_id):
+    if visible_uuid(personal(principal)) != str(user_id):
         raise HTTPException(404, "User not found")
     if password_change and not SCOPES <= principal.scopes:
         raise HTTPException(403, "Changing a password requires a token with all scopes")
@@ -211,13 +231,27 @@ async def update_user(user_id: UUID, data: UserUpdate, request: Request):
         password_hash = await hash_password(data.password)
     async with request.app.state.db.write() as session:
         await authorize_user_update(session, request, user_id, password_change)
-        user = await session.get(User, str(user_id))
+        user = await session.get(User, personal(await authenticate(session, request, "manage")))
+        previous_email = user.email
         for key, value in data.model_dump(exclude={"password"}, exclude_none=True).items():
             setattr(user, key, value)
         if "nickname" in data.model_fields_set and data.nickname is None:
             user.nickname = None
+        if user.email != previous_email:
+            await session.execute(
+                update(CompanyInvitation)
+                .where(
+                    CompanyInvitation.invitee_user_id.is_(None),
+                    CompanyInvitation.email == previous_email,
+                    CompanyInvitation.status == "pending",
+                )
+                .values(status="revoked")
+            )
         if password_hash:
             user.password_hash = password_hash
+            user_key = (
+                visible_uuid(user.id).replace("-", "").replace("{", "").replace("}", "").lower()
+            )
             for model, issuer in (
                 (AccessToken, AccessToken.created_by_user_id),
                 (LegacyCredential, LegacyCredential.created_by_user_id),
@@ -228,6 +262,15 @@ async def update_user(user_id: UUID, data: UserUpdate, request: Request):
                     .where(issuer == user.id)
                     .values(revoked_at=request.app.state.clock())
                 )
+            await session.execute(
+                update(CompanyInvitation)
+                .where(
+                    uuid_key_sql(CompanyInvitation.created_by_user_id) == user_key,
+                    CompanyInvitation.status == "pending",
+                )
+                .values(status="revoked")
+            )
+            await revoke_password_agent_credentials(session, user.id, request.app.state.clock())
         return await saved(session, user)
 
 
@@ -246,23 +289,147 @@ async def delete_empty_payment_accounts(session, owner):
 async def delete_user(user_id: UUID, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        if personal(principal) != str(user_id):
+        if visible_uuid(personal(principal)) != str(user_id):
             raise HTTPException(404, "User not found")
+        user = await session.get(User, personal(principal))
+        assert user is not None
         if await session.scalar(
-            select(Membership.id).where(Membership.user_id == str(user_id)).limit(1)
+            select(Membership.id).where(Membership.user_id == user.id).limit(1)
         ):
             raise HTTPException(409, "Leave company memberships before deleting the user")
-        owners = select(TokenOwnership.id).where(TokenOwnership.user_id == str(user_id))
-        await session.execute(
-            delete(GitHubOAuthFlow).where(GitHubOAuthFlow.user_id == str(user_id))
+        # A former creator may still be recorded as the company founder. Transfer
+        # that historical pointer to a current creator so a living company does
+        # not permanently block account deletion.
+        created_companies = await session.scalars(
+            select(Company).where(Company.created_by_user_id == user.id)
         )
-        await session.execute(delete(GitHubAccount).where(GitHubAccount.user_id == str(user_id)))
-        await session.execute(delete(LoginSession).where(LoginSession.user_id == str(user_id)))
+        for company in created_companies:
+            replacement = await session.scalar(
+                select(Membership.user_id)
+                .where(
+                    Membership.company_id == company.id,
+                    Membership.role == "creator",
+                )
+                .limit(1)
+            )
+            if replacement is None:
+                raise HTTPException(409, "A company must retain a creator")
+            company.created_by_user_id = replacement
+        # A transferred computer keeps its original registrant in a required FK.
+        # Point that historical field at the current owner so it cannot block
+        # account deletion forever. Revoke before that reassignment so legacy
+        # NULL-issuer keys on company/transferred computers are still found.
+        await revoke_user_agent_credentials(session, user.id, request.app.state.clock())
+        registered_computers = await session.scalars(
+            select(Computer).where(Computer.registered_by_user_id == user.id)
+        )
+        if await session.scalar(
+            select(ComputerOwnership.id).where(ComputerOwnership.user_id == user.id).limit(1)
+        ):
+            raise HTTPException(409, "Delete owned computers before deleting the user")
+        for computer in registered_computers:
+            ownership = await session.scalar(
+                select(ComputerOwnership).where(ComputerOwnership.computer_id == computer.id)
+            )
+            if ownership is not None and ownership.user_id:
+                replacement = ownership.user_id
+            elif ownership is not None:
+                replacement = await session.scalar(
+                    select(Membership.user_id)
+                    .where(
+                        Membership.company_id == ownership.company_id,
+                        Membership.role == "creator",
+                    )
+                    .limit(1)
+                )
+            else:
+                replacement = None
+            if replacement is None or replacement == user.id:
+                raise HTTPException(409, "Delete owned computers before deleting the user")
+            computer.registered_by_user_id = replacement
+        user_key = visible_uuid(user.id).replace("-", "").replace("{", "").replace("}", "").lower()
+        await session.execute(
+            update(CIRouteRevision)
+            .where(uuid_key_sql(CIRouteRevision.actor_id) == user_key)
+            .values(actor_id=None)
+        )
+        await session.execute(
+            update(CIRoute)
+            .where(uuid_key_sql(CIRoute.authorized_by) == user_key)
+            .values(authorized_by=None)
+        )
+        routes = await session.scalars(
+            select(CIRoute).where(uuid_key_sql(CIRoute.created_by) == user_key)
+        )
+        for route in routes:
+            if route.company_id is None:
+                if route.user_id is None:
+                    raise HTTPException(  # pragma: no cover - owner invariant
+                        409, "A CI route must retain an owner"
+                    )
+                if visible_uuid(route.user_id) == visible_uuid(user.id):
+                    raise HTTPException(409, "Delete personal CI routes before deleting the user")
+                replacement = route.user_id
+            else:
+                replacement = await session.scalar(
+                    select(Membership.user_id)
+                    .where(
+                        Membership.company_id == route.company_id,
+                        Membership.role == "creator",
+                        uuid_key_sql(Membership.user_id) != user_key,
+                    )
+                    .limit(1)
+                )
+                if replacement is None:
+                    raise HTTPException(
+                        409, "A CI route must retain a creator"
+                    )  # pragma: no cover - data invariant
+            route.created_by = replacement
+        await delete_owned_artifacts(session, user_id=user.id)
+        avatar_file_id = user.avatar_file_id
+        user.avatar_file_id = None
+        user.avatar_version = None
+        await session.flush()
+        if avatar_file_id:
+            await SqliteFileStorage(session).delete(avatar_file_id)
+        owners = select(TokenOwnership.id).where(TokenOwnership.user_id == user.id)
+        await session.execute(delete(GitHubOAuthFlow).where(GitHubOAuthFlow.user_id == user.id))
+        await session.execute(delete(GitHubAccount).where(GitHubAccount.user_id == user.id))
+        await session.execute(delete(LoginSession).where(LoginSession.user_id == user.id))
         for model in (AccessToken, LegacyCredential):
             await session.execute(delete(model).where(model.ownership_id.in_(owners)))
-        await session.execute(delete(TokenOwnership).where(TokenOwnership.user_id == str(user_id)))
-        await delete_empty_payment_accounts(session, PaymentAccount.user_id == str(user_id))
-        await session.delete(await session.get(User, str(user_id)))
+        await session.execute(delete(TokenOwnership).where(TokenOwnership.user_id == user.id))
+        # Revoked or already expired tokens for company owners no longer serve
+        # the departing user; keeping created_by_user_id would block account
+        # deletion forever after the user leaves the company.
+        now = request.app.state.clock()
+        for model in (AccessToken, LegacyCredential):
+            await session.execute(
+                delete(model).where(
+                    model.created_by_user_id == user.id,
+                    or_(model.revoked_at.is_not(None), model.expires_at <= now),
+                )
+            )
+        await delete_empty_payment_accounts(
+            session, PaymentAccount.user_id == visible_uuid(user.id)
+        )
+        user_key = visible_uuid(user.id).replace("-", "").replace("{", "").replace("}", "").lower()
+        await session.execute(
+            update(CompanyInvitation)
+            .where(
+                or_(
+                    uuid_key_sql(CompanyInvitation.invitee_user_id) == user_key,
+                    uuid_key_sql(CompanyInvitation.created_by_user_id) == user_key,
+                    and_(
+                        CompanyInvitation.invitee_user_id.is_(None),
+                        CompanyInvitation.email == user.email,
+                    ),
+                ),
+                CompanyInvitation.status == "pending",
+            )
+            .values(status="revoked")
+        )
+        await session.delete(user)
 
 
 @router.post("/companies", status_code=201, response_model=out.Company)
@@ -290,8 +457,7 @@ async def create_company(data: CompanyInput, request: Request):
 async def list_companies(
     request: Request, limit: int = Query(100, ge=1, le=200), offset: PaginationOffset = 0
 ):
-    async with request.app.state.db.read() as session:
-        principal = await authenticate(session, request)
+    async with authenticated_snapshot(request) as (session, principal):
         condition = (
             Company.id == principal.company_id
             if principal.company_id
@@ -329,35 +495,62 @@ async def get_company(company_id: UUID, request: Request, response: Response):
         member = await company_access(
             session, principal, str(company_id), include_check_revision=True
         )
-        company_key = company_query_id(session, company_id)
-        result = await session.execute(
-            select(Company, *organization_count_columns(company_key)).where(
-                Company.id == company_key
-            )
-        )
-        # The authorized membership references this company in the same snapshot.
-        company, computers, members = result.one()
+        company = await session.get(Company, member.company_id)
+        counts = (await organization_counts(session, [company.id]))[company.id]
         response.headers[COMPUTER_POOL_CHECK_REVISION_HEADER] = str(await current_revision(session))
         return {
             **public(company),
-            "computer_count": computers,
-            "member_count": members,
+            **counts,
             "my_role": member.role,
             "my_permissions": sorted(effective_permissions(member.role, member.permissions)),
             "my_membership_id": member.id,
         }
 
 
+async def company_for_user(session, company_id, user_id):
+    """Resolve a legacy company spelling to the one this user actually belongs to."""
+    normalized = str(company_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    rows = (
+        await session.scalars(select(Company).where(owner_key_sql(Company) == normalized))
+    ).all()
+    roles = [(row, await membership_role(session, user_id, row.id)) for row in rows]
+    creators = [row for row, role in roles if role == "creator"]
+    if len(creators) == 1:
+        return creators[0]
+    if len(creators) > 1:
+        raise HTTPException(
+            409, "Ambiguous stored company"
+        )  # pragma: no cover - SQLite-only duplicates
+    members = [row for row, role in roles if role is not None]
+    if len(members) == 1:
+        return members[0]
+    raise HTTPException(404, "Company not found")
+
+
 @router.patch("/companies/{company_id}", response_model=out.Company)
 async def update_company(company_id: UUID, data: CompanyInput, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        await company_access(session, principal, str(company_id), admin=True)
-        company = await session.get(Company, str(company_id))
+        member = await company_access(session, principal, str(company_id), admin=True)
+        company = await session.get(Company, member.company_id)
         company.name = data.name
+        company_key = (
+            visible_uuid(company.id).replace("-", "").replace("{", "").replace("}", "").lower()
+        )
+        await session.execute(
+            update(CompanyInvitation)
+            .where(
+                uuid_key_sql(CompanyInvitation.company_id) == company_key,
+                CompanyInvitation.status == "pending",
+            )
+            .values(company_name=data.name)
+        )
         return {
             **public(company),
             **(await organization_counts(session, [company.id]))[company.id],
+            "my_role": member.role,
+            "my_permissions": sorted(effective_permissions(member.role, member.permissions)),
+            "my_membership_id": member.id,
         }
 
 
@@ -365,34 +558,56 @@ async def update_company(company_id: UUID, data: CompanyInput, request: Request)
 async def delete_company(company_id: UUID, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        if await membership_role(session, personal(principal), str(company_id)) != "creator":
+        user_id = personal(principal)
+        company = await company_for_user(session, company_id, user_id)
+        role = await membership_role(session, user_id, company.id)
+        if role != "creator":
             raise HTTPException(403, "Company creator required")
         if await session.scalar(
             select(Membership.id)
-            .where(
-                Membership.company_id == str(company_id), Membership.user_id != principal.user_id
-            )
+            .where(Membership.company_id == company.id, Membership.user_id != user_id)
             .limit(1)
         ):
             raise HTTPException(409, "Other members must leave before deleting the company")
         if await session.scalar(
-            select(TokenOwnership.id).where(TokenOwnership.company_id == str(company_id)).limit(1)
+            select(TokenOwnership.id).where(TokenOwnership.company_id == company.id).limit(1)
         ):
             raise HTTPException(409, "Remove company token ownerships before deleting the company")
         # The sole creator membership is intrinsic to an otherwise empty company.
         # Other resources remain protected by their foreign keys; failures roll back
         # this membership deletion together with the attempted company deletion.
+        await delete_owned_artifacts(session, company_id=company.id)
+        image_file_ids = {
+            file_id
+            for file_id in (company.avatar_file_id, company.background_file_id)
+            if file_id is not None
+        }
+        company.avatar_file_id = None
+        company.background_file_id = None
+        company.avatar_version = None
+        company.background_version = None
+        await session.flush()
+        storage = SqliteFileStorage(session)
+        for file_id in image_file_ids:
+            await storage.delete(file_id)
         await session.execute(
             delete(Membership).where(
-                Membership.company_id == str(company_id), Membership.user_id == principal.user_id
+                Membership.company_id == company.id, Membership.user_id == user_id
             )
         )
-        await delete_empty_payment_accounts(session, PaymentAccount.company_id == str(company_id))
-        await session.delete(await session.get(Company, str(company_id)))
+        await delete_empty_payment_accounts(
+            session, PaymentAccount.company_id == visible_uuid(company.id)
+        )
+        await session.delete(company)
         await session.execute(
             update(CompanyInvitation)
             .where(
-                CompanyInvitation.company_id == str(company_id),
+                uuid_key_sql(CompanyInvitation.company_id)
+                == visible_uuid(company.id)
+                .replace("-", "")
+                .replace("{", "")
+                .replace("}", "")
+                .lower(),
                 CompanyInvitation.status == "pending",
             )
             .values(status="revoked")
@@ -428,13 +643,13 @@ async def create_membership(data: MembershipCreate, request: Request):
         user = (
             await resolve_user(session, data.identifier)
             if data.identifier
-            else await session.get(User, str(data.user_id))
+            else await owner_by_uuid(session, User, data.user_id)
         )
         if not user:
             raise HTTPException(404, "User not found")
         row = Membership(
             user_id=user.id,
-            company_id=str(data.company_id),
+            company_id=issuer.company_id,
             role=data.role,
             permissions=sorted(set(data.permissions)) if data.permissions is not None else None,
         )
@@ -498,9 +713,13 @@ async def list_memberships(
             include_membership_id=True,
             include_check_revision=True,
         )
-        conditions = [Membership.company_id == company_query_id(session, company_id)]
+        conditions = [Membership.company_id == member.company_id]
         if user_id:
-            conditions.append(Membership.user_id == str(user_id))
+            filtered_user = await owner_by_uuid(session, User, user_id)
+            if filtered_user is None:
+                conditions.append(Membership.user_id.is_(None))
+            else:
+                conditions.append(Membership.user_id == filtered_user.id)
         matches = select(Membership.id).where(*conditions)
         unfiltered = (
             select(func.count()).select_from(Membership).where(*conditions).scalar_subquery()
@@ -554,6 +773,13 @@ async def list_memberships(
 
 async def get_membership(session, membership_id):
     row = await session.get(Membership, str(membership_id))
+    if row is None:
+        normalized = (
+            visible_uuid(membership_id).replace("-", "").replace("{", "").replace("}", "").lower()
+        )
+        row = await session.scalar(
+            select(Membership).where(owner_key_sql(Membership) == normalized).limit(1)
+        )
     if not row:
         raise HTTPException(404, "Membership not found")
     return row
@@ -571,11 +797,166 @@ async def revoke_membership_tokens(session, membership, now):
             )
             .values(revoked_at=now)
         )
+    user = await session.get(User, membership.user_id)
+    assert user is not None
+    company_key = (
+        visible_uuid(membership.company_id)
+        .replace("-", "")
+        .replace("{", "")
+        .replace("}", "")
+        .lower()
+    )
+    user_key = (
+        visible_uuid(membership.user_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    )
+    conditions = [
+        uuid_key_sql(CompanyInvitation.created_by_user_id) == user_key,
+        uuid_key_sql(CompanyInvitation.invitee_user_id) == user_key,
+        and_(
+            CompanyInvitation.invitee_user_id.is_(None),
+            CompanyInvitation.email == user.email,
+        ),
+    ]
     await session.execute(
         update(CompanyInvitation)
         .where(
-            CompanyInvitation.company_id == membership.company_id,
-            CompanyInvitation.created_by_user_id == membership.user_id,
+            uuid_key_sql(CompanyInvitation.company_id) == company_key,
+            or_(*conditions),
+            CompanyInvitation.status == "pending",
+        )
+        .values(status="revoked")
+    )
+
+
+async def revoke_agent_credentials(session, condition, now):
+    credentials = await session.execute(
+        select(Computer, AgentCredential)
+        .join(AgentCredential, AgentCredential.computer_id == Computer.id)
+        .where(condition, AgentCredential.revoked_at.is_(None))
+    )
+    for computer, credential in credentials:
+        had_session = computer.session_id is not None
+        await invalidate_computer(session, computer, now, "credential_rotated")
+        computer.session_id = None
+        computer.lease_expires_at = None
+        state = await session.get(ConnectionState, computer.id)
+        if state is not None and computer.runtime in POWERCELL_GUESTS:
+            # Keep the binding and attempt hash for explicit recovery or cancellation.
+            credential.revoked_at = now
+            if not state.cancellable or had_session:
+                state.advance()
+        else:
+            await session.delete(credential)
+            if state is not None:
+                state.advance()
+
+
+async def revoke_membership_agent_credentials(session, membership, now):
+    """Invalidate agents tied to a member losing company access.
+
+    Why: issuer credentials must die with the member, while legacy rows without
+    an issuer fall back to the computer registrant or connection.
+    """
+    company_key = (
+        visible_uuid(membership.company_id)
+        .replace("-", "")
+        .replace("{", "")
+        .replace("}", "")
+        .lower()
+    )
+    user_key = (
+        visible_uuid(membership.user_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    )
+    company_computers = (
+        select(Computer.id)
+        .join(ComputerOwnership, ComputerOwnership.computer_id == Computer.id)
+        .where(uuid_key_sql(ComputerOwnership.company_id) == company_key)
+    )
+    user_computers = (
+        select(Computer.id)
+        .join(ComputerOwnership, ComputerOwnership.computer_id == Computer.id)
+        .where(
+            uuid_key_sql(ComputerOwnership.company_id) == company_key,
+            or_(
+                uuid_key_sql(Computer.registered_by_user_id) == user_key,
+                uuid_key_sql(Computer.connected_user_id) == user_key,
+            ),
+        )
+    )
+    condition = and_(
+        AgentCredential.computer_id.in_(company_computers),
+        or_(
+            uuid_key_sql(AgentCredential.created_by_user_id) == user_key,
+            and_(
+                AgentCredential.created_by_user_id.is_(None),
+                AgentCredential.computer_id.in_(user_computers),
+            ),
+        ),
+    )
+    await revoke_agent_credentials(session, condition, now)
+
+
+async def revoke_password_agent_credentials(session, user_id, now):
+    """Revoke issued keys and legacy personal keys after a password change.
+
+    Why: legacy rows have no issuer, but a personally owned computer still
+    belongs to the account that changed its password.
+    """
+    user_key = visible_uuid(user_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    personal_computers = select(ComputerOwnership.computer_id).where(
+        uuid_key_sql(ComputerOwnership.user_id) == user_key
+    )
+    unowned_computers = select(Computer.id).where(
+        uuid_key_sql(Computer.registered_by_user_id) == user_key,
+        ~select(ComputerOwnership.id).where(ComputerOwnership.computer_id == Computer.id).exists(),
+    )
+    condition = or_(
+        uuid_key_sql(AgentCredential.created_by_user_id) == user_key,
+        and_(
+            AgentCredential.created_by_user_id.is_(None),
+            or_(
+                AgentCredential.computer_id.in_(personal_computers),
+                AgentCredential.computer_id.in_(unowned_computers),
+            ),
+        ),
+    )
+    await revoke_agent_credentials(session, condition, now)
+
+
+async def revoke_user_agent_credentials(session, user_id, now):
+    """Invalidate agents recorded for a deleted account."""
+    user_key = visible_uuid(user_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    user_computers = select(Computer.id).where(
+        or_(
+            uuid_key_sql(Computer.registered_by_user_id) == user_key,
+            uuid_key_sql(Computer.connected_user_id) == user_key,
+        )
+    )
+    condition = or_(
+        uuid_key_sql(AgentCredential.created_by_user_id) == user_key,
+        and_(
+            AgentCredential.created_by_user_id.is_(None),
+            AgentCredential.computer_id.in_(user_computers),
+        ),
+    )
+    await revoke_agent_credentials(session, condition, now)
+
+
+async def revoke_open_invitations(session, company_id):
+    """Burn open bearer links when a member loses access to the company.
+
+    Why: such links have no recipient, so a departing member who saw one could
+    otherwise rejoin with whatever role or custom permissions it grants.
+    """
+    company_key = (
+        visible_uuid(company_id).replace("-", "").replace("{", "").replace("}", "").lower()
+    )
+    await session.execute(
+        update(CompanyInvitation)
+        .where(
+            uuid_key_sql(CompanyInvitation.company_id) == company_key,
+            CompanyInvitation.invitee_user_id.is_(None),
+            CompanyInvitation.email.is_(None),
             CompanyInvitation.status == "pending",
         )
         .values(status="revoked")
@@ -606,12 +987,16 @@ async def update_membership(membership_id: UUID, data: MembershipUpdate, request
         check_grant(issuer, role, permissions)
         before = effective_permissions(row.role, row.permissions)
         after = effective_permissions(role, permissions)
+        now = request.app.state.clock()
         if (
             not before <= after
             or (row.role in {"creator", "admin"} and role == "user")
             or (row.role == "creator" and role != "creator")
         ):
-            await revoke_membership_tokens(session, row, request.app.state.clock())
+            await revoke_membership_tokens(session, row, now)
+            await revoke_open_invitations(session, row.company_id)
+        if "resources.manage" in before and "resources.manage" not in after:
+            await revoke_membership_agent_credentials(session, row, now)
         row.role = role
         row.permissions = sorted(set(permissions)) if permissions is not None else None
         return await member_view(session, row)
@@ -628,7 +1013,10 @@ async def delete_membership(membership_id: UUID, request: Request):
             personal(principal)
         else:
             await membership_change_allowed(session, principal, row.company_id, row.role, None)
-        await revoke_membership_tokens(session, row, request.app.state.clock())
+        now = request.app.state.clock()
+        await revoke_membership_tokens(session, row, now)
+        await revoke_membership_agent_credentials(session, row, now)
+        await revoke_open_invitations(session, row.company_id)
         await session.delete(row)
 
 
@@ -687,6 +1075,7 @@ async def delete_token_owner(ownership_id: UUID, request: Request):
         principal = await authenticate(session, request, "manage")
         personal(principal)
         row = await owned(session, TokenOwnership, ownership_id, principal, admin=True)
+        reject_personal_company_tokens(principal, row.company_id)
         for model in (AccessToken, LegacyCredential):
             await session.execute(delete(model).where(model.ownership_id == row.id))
         await session.delete(row)
@@ -748,6 +1137,14 @@ async def token_for_user(session, principal, token_id, admin=False):
     return token
 
 
+async def reject_company_token_management(session, principal, token):
+    """A personal credential cannot modify or delete an organization token."""
+    company_id = await session.scalar(
+        select(TokenOwnership.company_id).where(TokenOwnership.id == token.ownership_id)
+    )
+    reject_personal_company_tokens(principal, company_id)
+
+
 @router.get("/access-tokens/{token_id}", response_model=out.AccessToken)
 async def get_token(token_id: UUID, request: Request):
     async with request.app.state.db.read() as session:
@@ -759,6 +1156,7 @@ async def update_token(token_id: UUID, data: TokenUpdate, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         token = await token_for_user(session, principal, token_id, admin=True)
+        await reject_company_token_management(session, principal, token)
         if data.name is not None:
             token.name = data.name
         if data.revoke:
@@ -770,4 +1168,6 @@ async def update_token(token_id: UUID, data: TokenUpdate, request: Request):
 async def delete_token(token_id: UUID, request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
-        await session.delete(await token_for_user(session, principal, token_id, admin=True))
+        token = await token_for_user(session, principal, token_id, admin=True)
+        await reject_company_token_management(session, principal, token)
+        await session.delete(token)

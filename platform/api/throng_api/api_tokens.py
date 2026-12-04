@@ -9,8 +9,8 @@ from sqlalchemy import func, literal, or_, select
 from sqlalchemy.orm import defer, load_only
 
 from throng_api import outputs as out
-from throng_api.database import company_query_id
-from throng_api.models import AccessToken, TokenOwnership, User
+from throng_api.accounts import profile_user
+from throng_api.models import AccessToken, TokenOwnership, User, visible_uuid
 from throng_api.schemas import ApiTokenCreate, PaginationOffset
 from throng_api.security import (
     access_token_scheme,
@@ -20,6 +20,7 @@ from throng_api.security import (
     modern_personal,
     owned_filter,
     owner_access,
+    owner_by_uuid,
     personal,
 )
 from throng_api.serialization import public
@@ -53,11 +54,18 @@ async def registry(
         raise HTTPException(422, "Choose exactly one owner filter")
     async with request.app.state.db.read() as session:
         principal = await authenticate(session, request)
-        if user_id and str(user_id) != personal(principal):
+        if user_id and str(user_id) != visible_uuid(personal(principal)):
             raise HTTPException(404, "Resource not found")
+        if user_id:
+            owner_user = await profile_user(session, personal(principal))
+            user_key = owner_user.id
+        else:
+            user_key = None
         if company_id:
-            await company_access(session, principal, company_id)
-        company_key = company_query_id(session, company_id) if company_id else None
+            company_member = await company_access(session, principal, company_id)
+            company_key = company_member.company_id
+        else:
+            company_key = None
         base = (
             select(AccessToken.id, AccessToken.created_at)
             .join(TokenOwnership, AccessToken.ownership_id == TokenOwnership.id)
@@ -69,7 +77,7 @@ async def registry(
             )
         )
         if user_id:
-            base = base.where(TokenOwnership.user_id == str(user_id))
+            base = base.where(TokenOwnership.user_id == user_key)
         if status == "active":
             now = request.app.state.clock()
             base = base.where(
@@ -105,15 +113,18 @@ async def create(data: ApiTokenCreate, request: Request, response: Response):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         actor = personal(principal)
-        await owner_access(session, principal, data, admin=True)
+        member = await owner_access(session, principal, data, admin=True)
         if data.company_id and modern_personal(principal):
             raise HTTPException(403, "Personal API tokens cannot issue organization tokens")
         if not set(data.scopes) <= principal.scopes:
             raise HTTPException(403, "Cannot issue scopes absent from the current token")
-        owner = TokenOwnership(
-            user_id=str(data.user_id) if data.user_id else None,
-            company_id=str(data.company_id) if data.company_id else None,
-        )
+        if data.user_id:
+            owner_user = await owner_by_uuid(session, User, data.user_id)
+            assert owner_user is not None
+            owner_values = {"user_id": owner_user.id, "company_id": None}
+        else:
+            owner_values = {"user_id": None, "company_id": member.company_id}
+        owner = TokenOwnership(**owner_values)
         session.add(owner)
         await session.flush()
         token, raw = await issue_token(

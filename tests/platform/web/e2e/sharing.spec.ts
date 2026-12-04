@@ -991,7 +991,7 @@ test("team tab stays under the pointer as the resource overview loads", async ({
   await startSession(page, account);
   let showResources!: () => void;
   const resourcesGate = new Promise<void>((resolve) => { showResources = resolve; });
-  await page.route(`**/v1/companies/${id}/resources/pool-overview`, async (route) => {
+  await page.route((url) => url.pathname === `/v1/companies/${id}/resources/pool-overview`, async (route) => {
     await resourcesGate;
     await route.continue();
   });
@@ -1032,7 +1032,7 @@ for (const { count, directory } of [{ count: 0, directory: false }, { count: 3, 
     await page.setViewportSize({ width: 390, height: 750 });
     let showComputers!: () => void;
     const loadComputers = new Promise<void>((resolve) => { showComputers = resolve; });
-    await page.route(`**/v1/companies/${company.id}/resources/pool-overview`, async (route) => {
+    await page.route((url) => url.pathname === `/v1/companies/${company.id}/resources/pool-overview`, async (route) => {
       await loadComputers;
       await route.continue();
     });

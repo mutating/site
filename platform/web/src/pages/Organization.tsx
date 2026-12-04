@@ -520,6 +520,7 @@ function OrganizationContent({
     enabled: (canReadResources || metadataCanRead) && !checkingResources,
     onAccessError: onResourceAccessError,
     onRead: onResourceRead,
+    sort: "online",
   });
   const { update: updateOverview, reload: reloadOverview } = resources;
   const checkResourceAccess = useCallback((error: ApiError) => {
@@ -534,6 +535,7 @@ function OrganizationContent({
   const computersQuery = new URLSearchParams({
     company_id: company.id,
     only_available: "false",
+    sort: "online",
     ...(directorySearch ? { directory_search: directorySearch } : {}),
     ...(memberQuery ? { organization_q: memberQuery } : {}),
   });

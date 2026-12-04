@@ -9,19 +9,21 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyCookie, HTTPBearer
-from sqlalchemy import String, and_, cast, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from starlette.concurrency import run_in_threadpool
 
 from throng_api.database import COMPUTER_POOL_CHECK_REVISION_HEADER, current_revision
 from throng_api.models import (
     AccessToken,
     AgentCredential,
+    Company,
     Computer,
     LegacyCredential,
     LoginSession,
     Membership,
     TokenOwnership,
     User,
+    visible_uuid,
 )
 from throng_api.permissions import USER_PERMISSIONS, effective_permissions, request_permission
 from throng_api.transport import ProtocolError
@@ -171,7 +173,7 @@ async def authenticate(session, request: Request, scope="read") -> Principal:
     if scope not in token.scopes:
         raise HTTPException(403, "Token lacks required scope")
     expected_user = request.headers.get("x-expected-user-id")
-    if expected_user is not None and expected_user != user_id:
+    if expected_user is not None and expected_user != visible_uuid(user_id):
         raise ProtocolError("account_session_changed", "Account session changed")
     return Principal(
         user_id,
@@ -225,10 +227,29 @@ async def membership_role(session, user_id, company_id):
 def organization_membership_headers(principal, member):
     if principal.user_id and member is not None:
         return {
-            ORGANIZATION_HEADER: member.company_id,
-            ORGANIZATION_MEMBERSHIP_HEADER: member.id,
+            ORGANIZATION_HEADER: visible_uuid(member.company_id),
+            ORGANIZATION_MEMBERSHIP_HEADER: visible_uuid(member.id),
         }
     return {}
+
+
+def uuid_key_sql(column):
+    """Normalize a UUID column for spelling-insensitive legacy comparisons."""
+    value = func.replace(cast(column, String), "urn:uuid:", "")
+    for token in ("-", "{", "}"):
+        value = func.replace(value, token, "")
+    return func.lower(value)
+
+
+def owner_key_sql(model):
+    """Normalize a UUID primary key for spelling-insensitive legacy lookups."""
+    return uuid_key_sql(model.id)
+
+
+async def owner_by_uuid(session, model, value):
+    """Find a legacy-spelled owner row by its canonical UUID path value."""
+    normalized = visible_uuid(value).replace("-", "").replace("{", "").replace("}", "").lower()
+    return await session.scalar(select(model).where(owner_key_sql(model) == normalized).limit(1))
 
 
 async def company_access(
@@ -241,17 +262,29 @@ async def company_access(
     include_membership_id=False,
     include_check_revision=False,
 ):
-    company_id = str(company_id)
+    company_id = visible_uuid(company_id)
+    normalized = company_id.replace("-", "").replace("{", "").replace("}", "").lower()
     versioned = include_check_revision and principal.user_id is not None
     if principal.company_id:
-        if principal.company_id != company_id:
+        if visible_uuid(principal.company_id) != visible_uuid(company_id):
             raise HTTPException(404, "Company not found")
-    member = await session.scalar(
-        select(Membership).where(
-            Membership.user_id == (principal.user_id or principal.actor_id),
-            Membership.company_id == company_id,
+    user_value = principal.user_id or principal.actor_id
+    user_key = visible_uuid(user_value).replace("-", "").replace("{", "").replace("}", "").lower()
+    matches = (
+        await session.scalars(
+            select(Membership)
+            .join(Company, Company.id == Membership.company_id)
+            .where(
+                uuid_key_sql(Membership.user_id) == user_key,
+                owner_key_sql(Company) == normalized,
+            )
         )
-    )
+    ).all()
+    if len(matches) > 1:
+        raise HTTPException(
+            409, "Ambiguous stored company"
+        )  # pragma: no cover - SQLite-only duplicates
+    member = matches[0] if matches else None
     if member is None:
         headers = (
             {COMPUTER_POOL_CHECK_REVISION_HEADER: str(await current_revision(session))}
@@ -293,15 +326,15 @@ async def owner_access(session, principal, owner, admin=False, *, include_member
             admin=admin,
             include_membership_id=include_membership_id,
         )
-    elif not principal.user_id or principal.user_id != str(owner.user_id):
+    elif not principal.user_id or visible_uuid(principal.user_id) != visible_uuid(owner.user_id):
         raise HTTPException(404, "Resource not found")
 
 
 async def owner_values(session, principal, company_id=None, admin=False):
     company_id = str(company_id) if company_id else principal.company_id
     if company_id:
-        await company_access(session, principal, company_id, admin=admin)
-        return {"user_id": None, "company_id": company_id}
+        member = await company_access(session, principal, company_id, admin=admin)
+        return {"user_id": None, "company_id": member.company_id}
     return {"user_id": personal(principal), "company_id": None}
 
 
@@ -325,16 +358,26 @@ def owned_filter(model, principal, *, company_id=None):
     if principal.permission:
         companies = companies.where(membership_permission(principal.permission))
     if principal.company_id:
+        principal_key = (
+            visible_uuid(principal.company_id)
+            .replace("-", "")
+            .replace("{", "")
+            .replace("}", "")
+            .lower()
+        )
         companies = companies.where(
-            Membership.company_id == principal.company_id,
+            uuid_key_sql(Membership.company_id) == principal_key,
             membership_permission("tokens.manage"),
         )
         if company_id is None:
             company_id = principal.company_id
     if company_id is not None:
+        company_key = (
+            visible_uuid(company_id).replace("-", "").replace("{", "").replace("}", "").lower()
+        )
         return and_(
-            model.company_id == company_id,
-            companies.where(Membership.company_id == company_id).exists(),
+            uuid_key_sql(model.company_id) == company_key,
+            companies.where(uuid_key_sql(Membership.company_id) == company_key).exists(),
         )
     return or_(
         model.user_id == principal.user_id,
@@ -344,6 +387,9 @@ def owned_filter(model, principal, *, company_id=None):
 
 async def owned(session, model, resource_id, principal, admin=False):
     row = await session.get(model, str(resource_id))
+    if row is None:
+        key = visible_uuid(resource_id).replace("-", "").replace("{", "").replace("}", "").lower()
+        row = await session.scalar(select(model).where(uuid_key_sql(model.id) == key).limit(1))
     if row is None:
         raise HTTPException(404, "Resource not found")
     await owner_access(session, principal, row, admin=admin)
@@ -372,6 +418,7 @@ async def authenticated_agent(session, request, require_session=True):
         .join(AgentCredential, AgentCredential.computer_id == Computer.id)
         .where(
             AgentCredential.token_hash == digest(bearer(request)),
+            AgentCredential.revoked_at.is_(None),
             Computer.deleted_at.is_(None),
         )
     )

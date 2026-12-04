@@ -36,6 +36,7 @@ import { ActionRepositoryHistory } from "./pages/ActionRepositoryHistory";
 import "@mutating/ui/fonts.css";
 import "@mutating/ui/styles/brand.css";
 import "@mutating/ui/styles/header.css";
+import "@mutating/ui/styles/pagination.css";
 import "./styles/brand.css";
 import "./styles/app.css";
 import "./styles/compute.css";

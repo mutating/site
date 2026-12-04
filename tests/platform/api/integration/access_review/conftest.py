@@ -73,16 +73,21 @@ async def paused_agent_computer_lookup(agent_api, app):
 
 @pytest.fixture
 async def paused_profile_lookup(user, monkeypatch):
-    """Pause the profile query after authentication's actual issuer lookup has succeeded."""
+    """Pause the request's second profile read after authentication has succeeded.
+
+    Why: some endpoints authenticate in one session and read the profile in a
+    snapshot session, so the counter must span sessions, not be per-session.
+    """
     original = AsyncSession.get
     entered, resume = asyncio.Event(), asyncio.Event()
-    reads = {}
+    reads = 0
 
     async def pause_before_profile(session, entity, identity, **kwargs):
         """Allow the second user lookup to observe a concurrent, committed HTTP deletion."""
+        nonlocal reads
         if entity is User and identity == user["id"]:
-            reads[session] = reads.get(session, 0) + 1
-            if reads[session] == 2 and not entered.is_set():
+            reads += 1
+            if reads == 2 and not entered.is_set():
                 entered.set()
                 await resume.wait()
         return await original(session, entity, identity, **kwargs)

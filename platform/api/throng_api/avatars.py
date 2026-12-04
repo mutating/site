@@ -1,6 +1,5 @@
 """Private, size-limited profile images normalized before storage."""
 
-import hashlib
 import io
 import warnings
 from typing import Literal
@@ -11,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.models import Company, User
 from throng_api.outputs import CompanyAppearance
 from throng_api.schemas import UserOut
@@ -80,6 +80,20 @@ def image_response(data, label="Image"):
     )
 
 
+async def save_image_file(session, current_file_id, filename, data):
+    """Create or replace one image file while keeping its referenced id stable."""
+    storage = SqliteFileStorage(session)
+    if current_file_id and await storage.read_metadata(current_file_id):
+        return await storage.update(current_file_id, filename=filename, content=data)
+    return await storage.create(filename, data)
+
+
+async def delete_image_file(session, file_id):
+    """Delete an unreferenced image file inside the caller's transaction."""
+    if file_id:
+        await SqliteFileStorage(session).delete(file_id)
+
+
 @router.put("", response_model=UserOut)
 async def upload_avatar(request: Request):
     async with request.app.state.db.read() as session:
@@ -89,8 +103,9 @@ async def upload_avatar(request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         user = await session.get(User, personal(principal))
-        user.avatar_data = data
-        user.avatar_version = hashlib.sha256(data).hexdigest()
+        file = await save_image_file(session, user.avatar_file_id, "avatar.webp", data)
+        user.avatar_file_id = file.id
+        user.avatar_version = file.sha256
         return user
 
 
@@ -98,8 +113,11 @@ async def upload_avatar(request: Request):
 async def get_avatar(request: Request):
     async with request.app.state.db.read() as session:
         principal = await authenticate(session, request)
-        data = await session.scalar(select(User.avatar_data).where(User.id == personal(principal)))
-        return image_response(data, "Avatar")
+        file_id = await session.scalar(
+            select(User.avatar_file_id).where(User.id == personal(principal))
+        )
+        file = await SqliteFileStorage(session).read(file_id) if file_id else None
+        return image_response(file.content if file else None, "Avatar")
 
 
 @router.delete("", status_code=204)
@@ -107,13 +125,16 @@ async def delete_avatar(request: Request):
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         user = await session.get(User, personal(principal))
-        user.avatar_data = None
+        file_id = user.avatar_file_id
+        user.avatar_file_id = None
         user.avatar_version = None
+        await session.flush()
+        await delete_image_file(session, file_id)
 
 
 async def authorize_company_image(session, request, company_id, write=False):
     principal = await authenticate(session, request, "manage" if write else "read")
-    await company_access(
+    return await company_access(
         session, principal, company_id, permission="company.manage" if write else None
     )
 
@@ -125,19 +146,30 @@ async def authorize_company_image(session, request, company_id, write=False):
 )
 async def company_image(company_id: UUID, kind: CompanyImage, request: Request):
     async with request.app.state.db.read(snapshot=True) as session:
-        await authorize_company_image(session, request, company_id)
-        data = await session.scalar(
-            select(getattr(Company, f"{kind}_data")).where(Company.id == str(company_id))
+        member = await authorize_company_image(session, request, company_id)
+        file_id = await session.scalar(
+            select(getattr(Company, f"{kind}_file_id")).where(Company.id == member.company_id)
         )
-        return image_response(data)
+        file = await SqliteFileStorage(session).read(file_id) if file_id else None
+        return image_response(file.content if file else None)
 
 
 async def save_company_image(company_id, kind, request, data):
     async with request.app.state.db.write() as session:
-        await authorize_company_image(session, request, company_id, write=True)
-        company = await session.get(Company, str(company_id))
-        setattr(company, f"{kind}_data", data)
-        setattr(company, f"{kind}_version", hashlib.sha256(data).hexdigest() if data else None)
+        member = await authorize_company_image(session, request, company_id, write=True)
+        company = await session.get(Company, member.company_id)
+        file_attr = f"{kind}_file_id"
+        version_attr = f"{kind}_version"
+        current_file_id = getattr(company, file_attr)
+        if data is None:
+            setattr(company, file_attr, None)
+            setattr(company, version_attr, None)
+            await session.flush()
+            await delete_image_file(session, current_file_id)
+        else:
+            file = await save_image_file(session, current_file_id, f"{kind}.webp", data)
+            setattr(company, file_attr, file.id)
+            setattr(company, version_attr, file.sha256)
         return CompanyAppearance(
             avatar_version=company.avatar_version, background_version=company.background_version
         )

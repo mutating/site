@@ -126,12 +126,14 @@ async def broken_controller(app, client, monkeypatch):
 
 
 @pytest.fixture
-async def missing_artifact_file(app, artifact, client):
-    """Remove stored bytes to represent unavailable or damaged external artifact storage."""
-    async with app.state.db.read() as session:
-        row = await session.get(Artifact, artifact["id"])
-        path = app.state.settings.storage_path / row.storage_key
-    path.unlink()
+async def missing_artifact_file(artifact, monkeypatch):
+    """Represent a damaged file row whose bytes are unavailable to the storage."""
+    from throng_api.file_storage import SqliteFileStorage
+
+    async def missing(_storage, _file_id):
+        return None
+
+    monkeypatch.setattr(SqliteFileStorage, "read", missing)
     return artifact
 
 

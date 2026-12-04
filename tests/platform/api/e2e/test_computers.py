@@ -1,12 +1,15 @@
 """Computer inventory, ownership, capacity and enrollment exercised through HTTP."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select, text
 
 from throng_api.config import Settings
+from throng_api.models import AgentCredential
+from throng_api.security import digest, hash_password, secret
 
 pytestmark = pytest.mark.anyio
 
@@ -143,6 +146,830 @@ async def test_busy_computer_cannot_lose_owner_or_reserved_capacity(
     assert (await agent_api.post("/agent/v1/heartbeat")).status_code == 200
     assert (await api.get(path)).json()["reserved_cpu"] == 1000
     assert (await api.get(owner_path)).json() == computer["ownership"]
+
+
+async def test_membership_removal_revokes_company_agent_credentials(
+    api, other_api, client, company, membership
+):
+    """Removing a member invalidates agent credentials for company computers they registered.
+
+    Why: agent authentication checks only the credential, so it must die with access.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "member-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_demotion_revokes_company_agent_credentials(
+    api, other_api, client, company, membership
+):
+    """Demoting a member removes agent credentials for company computers they registered.
+
+    Why: the agent credential must not outlive the resource-management grant.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "demoted-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "user"})
+    ).status_code == 200
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_membership_removal_revokes_credentials_issued_for_another_registrant(
+    api, other_api, client, company, membership
+):
+    """An issuer's agent credential dies even when another member registered the computer.
+
+    Why: issuance is a company grant, and offboarding must revoke it by issuer.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "creator"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "issuer-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    me = (await api.get("/v1/users/me")).json()
+    members = (await api.get("/v1/memberships", params={"company_id": company["id"]})).json()
+    former = next(row for row in members if row["user_id"] == me["id"])
+    assert (await api.delete(f"/v1/memberships/{former['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+    assert (await api.delete(f"/v1/users/{me['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_membership_removal_keeps_personal_agent_credentials(
+    api, other_api, client, company, membership
+):
+    """Leaving one company does not revoke a personal computer's agent credential.
+
+    Why: only credentials tied to that company's computers may be revoked.
+    """
+    personal = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "personal-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{personal['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+
+
+async def test_password_change_revokes_agent_credentials(api, client):
+    """Changing a password revokes agent credentials issued by that account.
+
+    Why: a compromised session could otherwise leave a durable machine key.
+    """
+    computer = (
+        await api.post(
+            "/v1/computers",
+            json={
+                "name": "password-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+            },
+        )
+    ).json()
+    credential = (await api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    me = (await api.get("/v1/users/me")).json()
+    assert (
+        await api.patch(f"/v1/users/{me['id']}", json={"password": "a replacement password"})
+    ).status_code == 200
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_user_deletion_revokes_transferred_legacy_credential(
+    api, other_api, client, company, membership, app
+):
+    """A NULL-issuer credential on a transferred computer dies with the registrant.
+
+    Why: the fallback must run before registered_by_user_id is reassigned.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "creator"})
+    ).status_code == 200
+    computer = (
+        await api.post(
+            "/v1/computers",
+            json={
+                "name": "transferred-legacy",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    assert (
+        await other_api.patch(
+            f"/v1/computer-ownerships/{computer['ownership']['id']}",
+            json={"user_id": membership["user_id"]},
+        )
+    ).status_code == 200
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    me = (await api.get("/v1/users/me")).json()
+    members = (await api.get("/v1/memberships", params={"company_id": company["id"]})).json()
+    former = next(row for row in members if row["user_id"] == me["id"])
+    assert (await api.delete(f"/v1/memberships/{former['id']}")).status_code == 204
+    async with app.state.db.write() as session:
+        saved = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer["id"])
+        )
+        saved.created_by_user_id = None
+    agent_headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 200
+    assert (await api.delete(f"/v1/users/{me['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 401
+
+
+async def test_membership_removal_revokes_legacy_credential_without_issuer(
+    api, other_api, client, company, membership, app
+):
+    """A legacy credential without an issuer is revoked by its computer registrant.
+
+    Why: pre-migration rows must still die with the member who registered them.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "legacy-issued",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    async with app.state.db.write() as session:
+        saved = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer["id"])
+        )
+        saved.created_by_user_id = None
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_membership_removal_keeps_credentials_in_another_company(
+    api, other_api, client, company, membership, app
+):
+    """Leaving company A does not revoke an agent credential issued in company B.
+
+    Why: revocation must be scoped to the membership's own company.
+    """
+    other_company = (await api.post("/v1/companies", json={"name": "Other"})).json()
+    other_membership = await api.post(
+        "/v1/memberships",
+        json={
+            "company_id": other_company["id"],
+            "user_id": membership["user_id"],
+            "role": "admin",
+        },
+    )
+    assert other_membership.status_code == 201, other_membership.text
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "other-company-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": other_company["id"],
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    async with app.state.db.write() as session:
+        saved = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer["id"])
+        )
+        saved.created_by_user_id = None
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+
+
+async def test_user_deletion_revokes_issued_agent_credentials(api, other_api, client, app):
+    """Deleting an account revokes agent credentials it issued elsewhere.
+
+    Why: the issuer path is independent of the computer registrant.
+    """
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "issued-elsewhere",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+            },
+        )
+    ).json()
+    me = (await api.get("/v1/users/me")).json()
+    raw = secret("agt_")
+    async with app.state.db.write() as session:
+        session.add(
+            AgentCredential(
+                computer_id=computer["id"],
+                token_hash=digest(raw),
+                created_by_user_id=me["id"],
+            )
+        )
+    headers = {"Authorization": "Bearer " + raw}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    assert (await api.delete(f"/v1/users/{me['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_legacy_company_computers_and_resources_are_visible(api, app, clock):
+    """Dashed company storage is visible through company filters and resource views.
+
+    Why: ownership rows keep the membership's physical UUID spelling.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    me = (await api.get("/v1/users/me")).json()
+    async with app.state.db.read() as session:
+        stored_user = await session.scalar(
+            text("SELECT id FROM users WHERE email = :email"), {"email": me["email"]}
+        )
+    company_id, membership_id = uuid4(), uuid4()
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "INSERT INTO companies "
+                "(id, created_at, name, name_search, name_key, created_by_user_id) "
+                "VALUES (:id, CURRENT_TIMESTAMP, 'Legacy Compute', '', '', :user)"
+            ),
+            {"id": str(company_id), "user": stored_user},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO memberships "
+                "(id, created_at, user_id, company_id, role, permissions) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :user, :company, 'creator', NULL)"
+            ),
+            {
+                "id": str(membership_id),
+                "user": stored_user,
+                "company": str(company_id),
+            },
+        )
+    computer = await api.post(
+        "/v1/computers",
+        json={
+            "name": "legacy-company-worker",
+            "os": "linux",
+            "architecture": "amd64",
+            "runtime": "oci",
+            "cpu_millis": 1000,
+            "memory_bytes": 1024,
+            "disk_bytes": 4096,
+            "company_id": str(company_id),
+        },
+    )
+    assert computer.status_code == 201, computer.text
+    detail = await api.get(f"/v1/companies/{company_id}")
+    assert detail.json()["computer_count"] == 1
+    summary = await api.get(f"/v1/companies/{company_id}/resources/summary")
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["computer_count"] == 1
+    listed = await api.get("/v1/computers", params={"company_id": str(company_id)})
+    assert [row["id"] for row in listed.json()] == [computer.json()["id"]]
+    overview = await api.get(f"/v1/companies/{company_id}/resources/pool-overview")
+    assert overview.status_code == 200, overview.text
+    assert [row["id"] for row in overview.json()["computers"]] == [computer.json()["id"]]
+    assert (
+        await api.patch(f"/v1/computers/{computer.json()['id']}", json={"cpu_millis": 1500})
+    ).status_code == 200
+    now = app.state.clock()
+    initial = await api.get(
+        f"/v1/companies/{company_id}/resources/history",
+        params={
+            "from": (now + timedelta(minutes=1)).isoformat(),
+            "to": (now + timedelta(minutes=2)).isoformat(),
+        },
+    )
+    assert initial.status_code == 200, initial.text
+    assert {row["code"]: row["total"] for row in initial.json()["initial"]} == {
+        "cpu": 1500,
+        "memory": 1024,
+    }
+    points = await api.get(
+        f"/v1/companies/{company_id}/resources/history",
+        params={
+            "from": (now - timedelta(minutes=1)).isoformat(),
+            "to": (now + timedelta(minutes=1)).isoformat(),
+        },
+    )
+    assert points.status_code == 200, points.text
+    assert points.json()["points"]
+    assert {row["code"]: row["total"] for row in points.json()["points"][-1]["resources"]} == {
+        "cpu": 1500,
+        "memory": 1024,
+    }
+    async with app.state.db.write() as session:
+        await session.execute(
+            text("UPDATE availability_baseline SET available_from = :from_time"),
+            {"from_time": now - timedelta(days=1)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO capacity_intervals "
+                "(id, created_at, computer_id, user_id, company_id, starts_at, ends_at, "
+                " closed, cpu_millis, memory_bytes, cpu_occupied_millis, "
+                " memory_occupied_bytes) "
+                "VALUES (:id, :created, :computer, NULL, :company, :starts, :ends, "
+                " FALSE, 1000, 1024, 0, 0)"
+            ),
+            {
+                "id": str(uuid4()),
+                "created": now,
+                "computer": computer.json()["id"].replace("-", ""),
+                "company": str(company_id).replace("-", ""),
+                "starts": now - timedelta(hours=3),
+                "ends": now + timedelta(hours=1),
+            },
+        )
+    availability = await api.get(
+        f"/v1/companies/{company_id}/resources/availability-history",
+        params={
+            "from": (now - timedelta(hours=2)).isoformat(),
+            "to": (now + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert availability.status_code == 200, availability.text
+    assert any(
+        point["cpu_millis"] == 1000 and point["memory_bytes"] == 1024
+        for point in availability.json()["points"]
+    )
+    first_at = datetime.fromisoformat(availability.json()["points"][0]["at"].replace("Z", "+00:00"))
+    assert first_at == now - timedelta(hours=2)
+    legacy = "{" + str(company_id).upper() + "}"
+    key = str(company_id).replace("-", "").lower()
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "UPDATE computer_resource_changes SET before_company_id = :legacy, "
+                "after_company_id = :legacy, created_at = :old_time WHERE "
+                "lower(replace(replace(replace(replace(cast(before_company_id as varchar), "
+                "'urn:uuid:', ''), '-', ''), '{', ''), '}', '')) = :key OR "
+                "lower(replace(replace(replace(replace(cast(after_company_id as varchar), "
+                "'urn:uuid:', ''), '-', ''), '{', ''), '}', '')) = :key"
+            ),
+            {"legacy": legacy, "key": key, "old_time": now - timedelta(days=2)},
+        )
+    clock.now += timedelta(minutes=30)
+    history_after = await api.get(
+        f"/v1/companies/{company_id}/resources/history",
+        params={
+            "from": (clock.now - timedelta(hours=1)).isoformat(),
+            "to": (clock.now + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert history_after.status_code == 200, history_after.text
+    assert {row["code"]: row["total"] for row in history_after.json()["initial"]} == {
+        "cpu": 1500,
+        "memory": 1024,
+    }
+    pool = await api.get(f"/v1/companies/{company_id}/resources/pool-history")
+    assert pool.status_code == 200, pool.text
+    pool_points = pool.json()["points"]
+    assert [(point["cpu_millis"], point["memory_bytes"]) for point in pool_points] == [
+        (0, 0),
+        (1000, 1024),
+        (0, 0),
+    ]
+    assert pool_points[1]["cpu_total_millis"] == 1000
+    assert pool_points[1]["memory_total_bytes"] == 1024
+
+
+async def test_legacy_dashed_user_resources_and_expected_owner(client, app):
+    """Dashed users can read personal resources and use expected-owner guards.
+
+    Why: Canonial path UUIDs must compare equal to the stored physical spelling.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    user_id = uuid4()
+    email = "legacy-compute@example.com"
+    password = "legacy compute password"
+    async with app.state.db.write() as session:
+        await session.execute(
+            text(
+                "INSERT INTO users "
+                "(id, created_at, email, password_hash, first_name, last_name, name_search) "
+                "VALUES (:id, CURRENT_TIMESTAMP, :email, :hash, 'Legacy', 'Compute', '')"
+            ),
+            {
+                "id": str(user_id),
+                "email": email,
+                "hash": await hash_password(password),
+            },
+        )
+    login = await client.post("/v1/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+    computer = await client.post(
+        "/v1/computers",
+        headers=headers,
+        json={
+            "name": "legacy-personal",
+            "os": "linux",
+            "architecture": "amd64",
+            "runtime": "oci",
+            "cpu_millis": 1000,
+            "memory_bytes": 1024,
+            "disk_bytes": 4096,
+        },
+    )
+    assert computer.status_code == 201, computer.text
+    computer_id = computer.json()["id"]
+    credential = await client.post(f"/v1/computers/{computer_id}/credentials", headers=headers)
+    assert credential.status_code == 201, credential.text
+    listed = await client.get("/v1/computers", headers=headers, params={"user_id": str(user_id)})
+    assert [row["id"] for row in listed.json()] == [computer_id]
+    summary = await client.get(f"/v1/users/{user_id}/resources/summary", headers=headers)
+    assert summary.status_code == 200, summary.text
+    assert summary.json()["computer_count"] == 1
+    overview = await client.get(f"/v1/users/{user_id}/resources/pool-overview", headers=headers)
+    assert overview.status_code == 200, overview.text
+    assert [row["id"] for row in overview.json()["computers"]] == [computer_id]
+    now = app.state.clock()
+    history = await client.get(
+        f"/v1/users/{user_id}/resources/history",
+        headers=headers,
+        params={
+            "from": (now + timedelta(minutes=1)).isoformat(),
+            "to": (now + timedelta(minutes=2)).isoformat(),
+        },
+    )
+    assert history.status_code == 200, history.text
+    assert {row["code"]: row["total"] for row in history.json()["initial"]} == {
+        "cpu": 1000,
+        "memory": 1024,
+    }
+    legacy_user = "{" + str(user_id).upper() + "}"
+    async with app.state.db.write() as session:
+        await session.execute(
+            text("UPDATE availability_baseline SET available_from = :from_time"),
+            {"from_time": now - timedelta(days=1)},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO capacity_intervals "
+                "(id, created_at, computer_id, user_id, company_id, starts_at, ends_at, "
+                " closed, cpu_millis, memory_bytes, cpu_occupied_millis, "
+                " memory_occupied_bytes) "
+                "VALUES (:id, :created, :computer, :user, NULL, :starts, :ends, "
+                " FALSE, 1000, 1024, 0, 0)"
+            ),
+            {
+                "id": str(uuid4()),
+                "created": now,
+                "computer": computer_id.replace("-", ""),
+                "user": legacy_user,
+                "starts": now - timedelta(hours=3),
+                "ends": now + timedelta(hours=1),
+            },
+        )
+    availability = await client.get(
+        f"/v1/users/{user_id}/resources/availability-history",
+        headers=headers,
+        params={
+            "from": (now - timedelta(hours=2)).isoformat(),
+            "to": (now + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert availability.status_code == 200, availability.text
+    assert any(
+        point["cpu_millis"] == 1000 and point["memory_bytes"] == 1024
+        for point in availability.json()["points"]
+    )
+    first_at = datetime.fromisoformat(availability.json()["points"][0]["at"].replace("Z", "+00:00"))
+    assert first_at == now - timedelta(hours=2)
+    async with app.state.db.write() as session:
+        await session.execute(
+            text("DELETE FROM capacity_intervals WHERE user_id = :user"),
+            {"user": legacy_user},
+        )
+        await session.execute(
+            text(
+                "UPDATE computers SET connected_user_id = :user WHERE "
+                "lower(replace(replace(replace(cast(id as varchar), '-', ''), "
+                "'{', ''), '}', '')) = :key"
+            ),
+            {
+                "user": str(user_id),
+                "key": computer_id.replace("-", "").lower(),
+            },
+        )
+    moved = await client.patch(
+        f"/v1/connected-computers/{computer_id}/pool",
+        headers=headers,
+        json={
+            "company_id": None,
+            "expected_company_id": None,
+            "expected_user_id": str(user_id),
+        },
+    )
+    assert moved.status_code == 200, moved.text
+    rotated = await client.post(
+        f"/v1/computers/{computer_id}/credentials",
+        headers=headers,
+        params={"expected_user_id": str(user_id)},
+    )
+    assert rotated.status_code == 201, rotated.text
+    agent_headers = {"Authorization": "Bearer " + rotated.json()["token"]}
+    changed = await client.patch(
+        f"/v1/users/{user_id}",
+        headers=headers,
+        json={"password": "a replacement legacy password"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 401
+
+
+async def test_password_change_keeps_company_legacy_credential(
+    api, other_api, client, other_user, company, membership, app
+):
+    """A company-owned NULL-issuer credential is not personal and survives password change.
+
+    Why: only the account's personal computers fall back to the registrant.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "company-legacy-password",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await other_api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    async with app.state.db.write() as session:
+        saved = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer["id"])
+        )
+        saved.created_by_user_id = None
+    agent_headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 200
+    assert (
+        await other_api.patch(
+            f"/v1/users/{other_user['id']}",
+            json={"password": "a replacement company password"},
+        )
+    ).status_code == 200
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 200
+
+
+async def test_company_token_issued_agent_credential_is_revoked(
+    api, other_api, client, company, membership, company_token
+):
+    """A credential issued by a company token is revoked by the issuer's offboarding.
+
+    Why: company-token principals have no user_id, so actor_id must be recorded.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "creator"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "company-token-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = await client.post(
+        f"/v1/computers/{computer['id']}/credentials",
+        headers={"Authorization": "Bearer " + company_token["token"]},
+    )
+    assert credential.status_code == 201, credential.text
+    agent_headers = {"Authorization": "Bearer " + credential.json()["token"]}
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 200
+    me = (await api.get("/v1/users/me")).json()
+    members = (await api.get("/v1/memberships", params={"company_id": company["id"]})).json()
+    former = next(row for row in members if row["user_id"] == me["id"])
+    assert (await api.delete(f"/v1/memberships/{former['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=agent_headers)).status_code == 401
+
+
+async def test_membership_removal_keeps_credential_issued_by_another_admin(
+    api, other_api, client, company, membership
+):
+    """A known-issuer credential survives the registrant's removal.
+
+    Why: the registrant fallback applies only to legacy NULL-issuer rows.
+    """
+    assert (
+        await api.patch(f"/v1/memberships/{membership['id']}", json={"role": "admin"})
+    ).status_code == 200
+    computer = (
+        await other_api.post(
+            "/v1/computers",
+            json={
+                "name": "other-admin-issued",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+                "company_id": company["id"],
+            },
+        )
+    ).json()
+    credential = (await api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await api.delete(f"/v1/memberships/{membership['id']}")).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+
+
+async def test_password_change_revokes_legacy_personal_credential(api, client, app):
+    """A legacy personal credential without an issuer dies with the password.
+
+    Why: rolling-deploy rows have NULL issuer but a personal owner.
+    """
+    computer = (
+        await api.post(
+            "/v1/computers",
+            json={
+                "name": "legacy-password-worker",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+            },
+        )
+    ).json()
+    credential = (await api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    async with app.state.db.write() as session:
+        saved = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer["id"])
+        )
+        saved.created_by_user_id = None
+        await session.execute(
+            text(
+                "DELETE FROM computer_ownerships WHERE "
+                "lower(replace(replace(replace(cast(computer_id as varchar), '-', ''), "
+                "'{', ''), '}', '')) = :key"
+            ),
+            {"key": computer["id"].replace("-", "").lower()},
+        )
+    headers = {"Authorization": "Bearer " + credential["token"]}
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
+    me = (await api.get("/v1/users/me")).json()
+    assert (
+        await api.patch(f"/v1/users/{me['id']}", json={"password": "a replacement password"})
+    ).status_code == 200
+    assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+
+
+async def test_legacy_spelled_computer_ownership_can_be_changed_and_deleted(api, company, app):
+    """A legacy ownership PK remains writable and deletable through the API.
+
+    Why: normalized lookup must not turn PATCH/DELETE into silent no-ops.
+    """
+    if app.state.db.engine.dialect.name != "sqlite":
+        pytest.skip("distinct physical UUID spellings are a SQLite legacy case")
+    computer = (
+        await api.post(
+            "/v1/computers",
+            json={
+                "name": "legacy-ownership",
+                "os": "linux",
+                "architecture": "amd64",
+                "runtime": "oci",
+                "cpu_millis": 1000,
+                "memory_bytes": 1024,
+                "disk_bytes": 4096,
+            },
+        )
+    ).json()
+    ownership_id = computer["ownership"]["id"]
+    async with app.state.db.write() as session:
+        await session.execute(
+            text("UPDATE computer_ownerships SET id = :legacy WHERE id = :stored"),
+            {
+                "legacy": "{" + ownership_id.upper() + "}",
+                "stored": ownership_id.replace("-", "").lower(),
+            },
+        )
+    changed = await api.patch(
+        f"/v1/computer-ownerships/{ownership_id}",
+        json={"user_id": computer["ownership"]["user_id"]},
+    )
+    assert changed.status_code == 200, changed.text
+    assert (await api.delete(f"/v1/computer-ownerships/{ownership_id}")).status_code == 204
+    assert (await api.get(f"/v1/computer-ownerships/{ownership_id}")).status_code == 404
 
 
 async def test_credential_rotation_retains_capacity_until_full_clean_start(

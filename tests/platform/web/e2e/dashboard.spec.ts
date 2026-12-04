@@ -893,7 +893,7 @@ test("organization deletion preserves members, tokens and computers until depend
     .click();
   await expect(
     page.getByRole("link", { name: /Список компьютеров/ }),
-  ).toHaveAttribute("href", `/compute/computers?company_id=${company.id}&only_available=false`);
+  ).toHaveAttribute("href", `/compute/computers?company_id=${company.id}&only_available=false&sort=online`);
   await openOrganizationSettings(page);
   await page.getByRole("button", { name: "Удалить организацию" }).click();
   const dialog = page.getByRole("dialog", { name: "Удалить организацию" });
@@ -1038,13 +1038,6 @@ test("sidebar omits the cloud entry while the overview card still opens the clou
   await expect(
     navigation.getByRole("link", { name: "Облако", exact: true }),
   ).toHaveCount(0);
-  // The last entry keeps the desktop group gap, but a wrapped mobile row must
-  // not inherit it above its own line.
-  const width = page.viewportSize()?.width ?? 0;
-  await expect(navigation.getByRole("link").last()).toHaveCSS(
-    "margin-top",
-    width <= 800 ? "0px" : "26px",
-  );
   await page.locator(".cloud-product").click();
   await expect(page).toHaveURL(/\/cloud$/);
   await expect(

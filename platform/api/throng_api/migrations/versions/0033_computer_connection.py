@@ -7,6 +7,8 @@ import sqlalchemy as sa
 from alembic import op
 from alembic.util import CommandError
 
+from throng_api.migrations.device_links import legacy_device_link
+
 revision = "0033"
 down_revision = "0029"
 branch_labels = None
@@ -54,7 +56,7 @@ def move_ci_selections(connection, computers, devices):
     mapping = {}
     rows = connection.execute(
         sa.select(computers.c.id, devices.c.client_key)
-        .join(devices, devices.c.id == computers.c.device_id)
+        .select_from(computers.join(devices, legacy_device_link(connection, computers, devices)))
         .where(computers.c.runtime == RUNTIME)
     )
     for old_id, key in rows:

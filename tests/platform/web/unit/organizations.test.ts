@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  organizationEntries,
   organizationNameKey,
   organizationPage,
+  organizationRoleLabel,
+  organizationRowSubtitle,
   organizationSearchParams,
-  organizationEntries,
+  type OrganizationEntry,
 } from "../../../../platform/web/src/lib/organizations";
 import type {
   Company,
@@ -267,6 +270,104 @@ describe("organization directory order", () => {
         ),
       ),
     ).toEqual(["bmp", "emoji"]);
+  });
+});
+
+describe("organization row subtitle", () => {
+  const labels = {
+    invitationSubtitle: "Приглашение на роль: {role}",
+    roles: { creator: "Создатель", admin: "Администратор", user: "Участник" },
+  };
+  const invitationEntry = (role: Role): OrganizationEntry =>
+    organizationEntries(
+      [],
+      [{ ...invite(`invited-${role}`, 0), role }],
+      user,
+    )[0];
+  const membershipEntry = (role: Role): OrganizationEntry =>
+    organizationEntries(
+      [company(`member-${role}`, 0, "another", role)],
+      [],
+      user,
+    )[0];
+
+  it.each<Role>(["creator", "admin", "user"])(
+    "omits the subtitle for a %s membership",
+    (role) => {
+      expect(
+        organizationRowSubtitle(membershipEntry(role), labels),
+      ).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["creator", "Создатель"],
+    ["admin", "Администратор"],
+    ["user", "Участник"],
+  ] as const)("names the offered role for a %s invitation", (role, label) => {
+    expect(organizationRowSubtitle(invitationEntry(role), labels)).toBe(
+      `Приглашение на роль: ${label}`,
+    );
+  });
+
+  it("interpolates the English template too", () => {
+    expect(
+      organizationRowSubtitle(invitationEntry("admin"), {
+        invitationSubtitle: "Invitation to the {role} role",
+        roles: { creator: "Creator", admin: "Administrator", user: "Member" },
+      }),
+    ).toBe("Invitation to the Administrator role");
+  });
+
+  it("leaves a template without the placeholder unchanged", () => {
+    expect(
+      organizationRowSubtitle(invitationEntry("user"), {
+        ...labels,
+        invitationSubtitle: "Приглашение",
+      }),
+    ).toBe("Приглашение");
+  });
+
+  it("interpolates an unknown role instead of rendering 'undefined'", () => {
+    const entry = organizationEntries(
+      [],
+      [{ ...invite("unknown", 0), role: "owner" as Role }],
+      user,
+    )[0];
+    expect(organizationRowSubtitle(entry, labels)).toBe(
+      "Приглашение на роль: owner",
+    );
+  });
+
+  it("omits the subtitle when the invitation role is missing", () => {
+    const entry = organizationEntries(
+      [],
+      [{ ...invite("missing", 0), role: undefined as unknown as Role }],
+      user,
+    )[0];
+    expect(organizationRowSubtitle(entry, labels)).toBeUndefined();
+  });
+});
+
+describe("organization role labels", () => {
+  const labels = {
+    creator: "Создатель",
+    admin: "Администратор",
+    user: "Участник",
+  };
+  it.each([
+    ["creator", "Создатель"],
+    ["admin", "Администратор"],
+    ["user", "Участник"],
+  ] as const)("translates %s", (role, label) => {
+    expect(organizationRoleLabel(role, labels)).toBe(label);
+  });
+  it("falls back to an out-of-contract role value", () => {
+    expect(organizationRoleLabel("owner", labels)).toBe("owner");
+  });
+  it("returns an empty label for a missing role", () => {
+    expect(organizationRoleLabel(undefined, labels)).toBe("");
+    expect(organizationRoleLabel(null, labels)).toBe("");
   });
 });
 

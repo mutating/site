@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import and_, delete, func, literal, or_, select, update
+from sqlalchemy import and_, case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import joinedload, raiseload
 
 from throng_api import outputs as out
@@ -16,7 +16,6 @@ from throng_api.availability import (
 )
 from throng_api.database import (
     COMPUTER_POOL_CHECK_REVISION_HEADER,
-    company_query_id,
     current_revision,
 )
 from throng_api.execution import invalidate_computer, remember, replay
@@ -29,19 +28,20 @@ from throng_api.models import (
     ComputerOwnership,
     ConnectionState,
     Membership,
+    visible_uuid,
 )
 from throng_api.permissions import effective_permissions
 from throng_api.resource_history import report_owner
 from throng_api.resource_ledger import (
     add_resource,
     change_resource,
-    resource_time,
     transfer_resources,
 )
 from throng_api.schemas import (
     ComputerCreate,
     ComputerOwnerCreate,
     ComputerPoolUpdate,
+    ComputerSort,
     ComputerUpdate,
     OwnerInput,
     PaginationOffset,
@@ -60,6 +60,7 @@ from throng_api.security import (
     owner_values,
     personal,
     secret,
+    uuid_key_sql,
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError, platform_redirect
@@ -82,15 +83,16 @@ def computer_view(computer, now):
 
 def connected_to_account(user_id):
     """Computers connected to an account, including installations not yet pooled."""
+    user_key = visible_uuid(user_id).replace("-", "").replace("{", "").replace("}", "").lower()
     return (
         select(Computer, ComputerOwnership)
         .outerjoin(ComputerOwnership, ComputerOwnership.computer_id == Computer.id)
         .where(
-            Computer.connected_user_id == user_id,
+            uuid_key_sql(Computer.connected_user_id) == user_key,
             or_(
                 ComputerOwnership.id.is_(None),
                 ComputerOwnership.user_id.is_(None),
-                ComputerOwnership.user_id == user_id,
+                uuid_key_sql(ComputerOwnership.user_id) == user_key,
             ),
         )
     )
@@ -223,7 +225,7 @@ def pool_change_payload(computer_id, data):
 
 def check_expected_account(principal, expected_user_id):
     user_id = personal(principal)
-    if expected_user_id is not None and str(expected_user_id) != user_id:
+    if expected_user_id is not None and visible_uuid(expected_user_id) != visible_uuid(user_id):
         raise HTTPException(403, "The operation belongs to another account")
     return user_id
 
@@ -393,7 +395,7 @@ async def disconnect_idle(session, computer, now):
             409, "Destroy assigned isolates before changing computer ownership or credentials"
         )
     computer.online = False
-    await sync_capacity(session, computer, await resource_time(session, now))
+    await sync_capacity(session, computer, now)
     computer.session_id = None
     computer.lease_expires_at = None
     await session.execute(delete(AgentCredential).where(AgentCredential.computer_id == computer.id))
@@ -484,9 +486,36 @@ async def create_computer(data: ComputerCreate, request: Request):
         return {**computer_view(computer, now), "ownership": public(ownership)}
 
 
-async def computer_page(session, eligible, now, *, limit, offset=0):
+def online_rank(now):
+    """Rank the status the dashboard shows as online above every other status."""
+    return case(
+        (and_(Computer.enabled.is_(True), active_computer_session_filter(now)), 0),
+        else_=1,
+    )
+
+
+async def computer_page(
+    session,
+    eligible,
+    now,
+    *,
+    limit,
+    offset=0,
+    sort: ComputerSort = "id",
+    only_available=False,
+):
+    if only_available or sort == "online":
+        eligible = eligible.join(Computer, Computer.id == ComputerOwnership.computer_id)
+    if only_available:
+        eligible = eligible.where(available_computer_filter(now))
+    rank = online_rank(now).label("online_rank") if sort == "online" else None
+    if rank is not None:
+        eligible = eligible.add_columns(rank)
     page = (
-        eligible.order_by(ComputerOwnership.computer_id)
+        eligible.order_by(
+            *([rank] if rank is not None else []),
+            ComputerOwnership.computer_id,
+        )
         .limit(literal(limit, literal_execute=True))
         .offset(offset)
         .subquery()
@@ -495,7 +524,10 @@ async def computer_page(session, eligible, now, *, limit, offset=0):
         select(Computer)
         .join(page, page.c.computer_id == Computer.id)
         .options(joinedload(Computer.resources))
-        .order_by(page.c.computer_id)
+        .order_by(
+            *([page.c.online_rank] if rank is not None else []),
+            page.c.computer_id,
+        )
     )
     rows = await session.scalars(statement)
     return [computer_view(row, now) for row in rows.unique()]
@@ -510,6 +542,7 @@ async def list_computers(
     user_id: UUID | None = None,
     company_id: UUID | None = None,
     only_available: bool = False,
+    sort: ComputerSort = "id",
     computer_id: UUID | None = None,
 ):
     async with authenticated_snapshot(request) as (session, principal):
@@ -520,9 +553,7 @@ async def list_computers(
                 session, principal, company_id, include_membership_id=True
             )
             response.headers.update(organization_membership_headers(principal, membership))
-            ownership = owned_filter(
-                ComputerOwnership, principal, company_id=company_query_id(session, company_id)
-            )
+            ownership = owned_filter(ComputerOwnership, principal, company_id=membership.company_id)
         elif user_id is not None:
             owner_user, _ = await report_owner(session, principal, user_id=user_id)
             ownership = ComputerOwnership.user_id == owner_user
@@ -532,15 +563,24 @@ async def list_computers(
         eligible = select(ComputerOwnership.computer_id).where(ownership)
         if computer_id is not None:
             eligible = eligible.where(ComputerOwnership.computer_id == str(computer_id))
-        if only_available:
-            eligible = eligible.join(Computer, Computer.id == ComputerOwnership.computer_id).where(
-                available_computer_filter(now)
-            )
 
-        rows = await computer_page(session, eligible, now, limit=limit, offset=offset)
+        rows = await computer_page(
+            session,
+            eligible,
+            now,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+            only_available=only_available,
+        )
         # A foreign key and a unique computer_id make ownership rows sufficient
         # for exact counts unless availability has to inspect the computer.
-        count = select(func.count()).select_from(eligible.subquery())
+        count = eligible
+        if only_available:
+            count = count.join(Computer, Computer.id == ComputerOwnership.computer_id).where(
+                available_computer_filter(now)
+            )
+        count = select(func.count()).select_from(count.subquery())
         response.headers["X-Total-Count"] = str(await session.scalar(count))
         response.headers.update(await computer_read_headers(session, allowed=True))
         return rows
@@ -633,7 +673,13 @@ async def rotate_credential(
             delete(AgentCredential).where(AgentCredential.computer_id == computer.id)
         )
         raw = secret("agt_")
-        session.add(AgentCredential(computer_id=computer.id, token_hash=digest(raw)))
+        session.add(
+            AgentCredential(
+                computer_id=computer.id,
+                token_hash=digest(raw),
+                created_by_user_id=principal.actor_id,
+            )
+        )
         return {"computer_id": computer.id, "token": raw}
 
 
@@ -708,21 +754,25 @@ async def update_owner(
         values = await validate_owner(session, principal, data)
         computer = await session.get(Computer, row.computer_id)
         now = request.app.state.clock()
-        await disconnect_idle(session, computer, now)
-        await advance_connection(session, computer.id)
         before = (row.user_id, row.company_id)
+        after = (values["user_id"], values["company_id"])
+        changed = before != after
+        if changed:
+            await disconnect_idle(session, computer, now)
+            await advance_connection(session, computer.id)
         for key, value in values.items():
             setattr(row, key, value)
         row.revision = await current_revision(session)
         await session.flush()
-        await transfer_resources(
-            session,
-            computer,
-            before,
-            (row.user_id, row.company_id),
-            now,
-            principal.actor_id,
-        )
+        if changed:
+            await transfer_resources(
+                session,
+                computer,
+                before,
+                after,
+                now,
+                principal.actor_id,
+            )
         return public(row)
 
 
@@ -734,8 +784,8 @@ def check_expected_owner(owner, company_id, user_id, revision):
             raise ProtocolError("computer_pool_changed", "Computer pool changed")
         return
     if (
-        (company_id is not None and owner.company_id != str(company_id))
-        or (user_id is not None and owner.user_id != str(user_id))
+        (company_id is not None and visible_uuid(owner.company_id) != visible_uuid(company_id))
+        or (user_id is not None and visible_uuid(owner.user_id) != visible_uuid(user_id))
         or (revision is not None and owner.revision != revision)
     ):
         raise ProtocolError("computer_pool_changed", "Computer pool changed")

@@ -10,10 +10,12 @@ from sqlalchemy import select
 
 from throng_api import connections, powercell_schemas, workload_images
 from throng_api.models import (
+    AgentCredential,
     AgentTask,
     BenchmarkResult,
     Computer,
     ComputerResourceChange,
+    ConnectionState,
     Coordination,
 )
 from throng_api.workload_images import (
@@ -25,6 +27,33 @@ from throng_api.workload_images import (
 from .conftest import connect_device, connection_payload, report_capacity
 
 pytestmark = pytest.mark.anyio
+
+
+async def test_password_change_revokes_the_issued_connection(api, app, client, user, bound_device):
+    """Retire the old key and fence requests addressed to its connection revision."""
+    computer_id = bound_device.binding["computer_id"]
+    agent_headers = {"Authorization": "Bearer " + bound_device.binding["credential"]}
+    response = await client.post(
+        "/agent/v1/session",
+        headers={**agent_headers, "Idempotency-Key": str(uuid4())},
+        json={"clean_start": True, "protocol_version": 1},
+    )
+    assert response.status_code == 200, response.text
+    async with app.state.db.read() as session:
+        credential = await session.scalar(
+            select(AgentCredential).where(AgentCredential.computer_id == computer_id)
+        )
+        assert credential.created_by_user_id == user["id"]
+        revision = (await session.get(ConnectionState, computer_id)).revision
+
+    response = await api.patch(
+        f"/v1/users/{user['id']}", json={"password": "a new sufficiently long password"}
+    )
+    assert response.status_code == 200, response.text
+    response = await client.get("/agent/v1/session", headers=agent_headers)
+    assert response.status_code == 401, response.text
+    async with app.state.db.read() as session:
+        assert (await session.get(ConnectionState, computer_id)).revision == revision + 1
 
 
 @pytest.mark.parametrize(
@@ -787,7 +816,7 @@ async def test_cancel_can_retire_own_attempt_after_losing_pool_access(
 ):
     """A registrar can retire a pending or unused committed attempt after leaving the pool.
 
-    Cancelling a new attempt preserves the original credential and fences its delayed PUT.
+    Cancelling a new attempt preserves the original binding for explicit recovery.
     """
     company = await other_api.post("/v1/companies", json={"name": "Compute pool"})
     assert company.status_code == 201, company.text
@@ -796,7 +825,7 @@ async def test_cancel_can_retire_own_attempt_after_losing_pool_access(
         "company_id": company_id,
         "user_id": user["id"],
         "role": "user",
-        "permissions": ["resources.manage"],
+        "permissions": ["resources.manage", "resources.read"],
     }
     member = await other_api.post("/v1/memberships", json=membership)
     assert member.status_code == 201, member.text
@@ -805,7 +834,13 @@ async def test_cancel_can_retire_own_attempt_after_losing_pool_access(
     key = f"agt_{uuid4().hex}"
     payload = connection_payload(key, company_id=company_id)
     assert (await api.put(path, json=payload)).status_code == 200
-    assert (await other_api.delete(f"/v1/memberships/{member.json()['id']}")).status_code == 204
+    old_agent = {"Authorization": f"Bearer {key}"}
+    membership_path = f"/v1/memberships/{member.json()['id']}"
+    changed = await other_api.patch(membership_path, json={"permissions": ["resources.manage"]})
+    assert changed.status_code == 200, changed.text
+    assert (await client.get("/agent/v1/session", headers=old_agent)).status_code == 200
+    assert (await other_api.delete(membership_path)).status_code == 204
+    assert (await client.get("/agent/v1/session", headers=old_agent)).status_code == 401
 
     if new_attempt:
         revision = (await api.get(path)).json()["revision"]
@@ -829,8 +864,8 @@ async def test_cancel_can_retire_own_attempt_after_losing_pool_access(
         assert delayed.json()["code"] == "computer_recovery_required"
         roster = (await api.get("/v1/connected-computers")).json()
         assert roster["items"][0]["pool"]["company_id"] == company_id
-        session = await client.get("/agent/v1/session", headers={"Authorization": f"Bearer {key}"})
-        assert session.status_code == 200, session.text
+        session = await client.get("/agent/v1/session", headers=old_agent)
+        assert session.status_code == 401, session.text
         return
 
     revision = (await api.get(path)).json()["revision"]

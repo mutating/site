@@ -24,6 +24,7 @@ export function Computers() {
   const [lostCompanyId, setLostCompanyId] = useState<string | null>(null);
   const verifiedMembership = useRef<{ companyId: string; membershipId: string; revision?: number } | null>(null);
   const showAll = params.get("only_available") === "false";
+  const sort = params.get("sort") === "online" ? "online" : null;
   const directoryParam = params.get("directory_search");
   const directorySearch = directoryParam?.startsWith("?") ? directoryParam : "";
   const organizationPage = params.get("organization_page");
@@ -45,6 +46,7 @@ export function Computers() {
     only_available: String(!showAll),
     limit: "10",
     offset: String((page - 1) * 10),
+    ...(sort ? { sort } : {}),
   });
   const queryKey = query.toString();
   const title = useRef<HTMLHeadingElement>(null);

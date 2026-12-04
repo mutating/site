@@ -12,7 +12,7 @@ export function OrganizationRowContent({
   invited = false,
 }: {
   name: string;
-  subtitle: string;
+  subtitle?: string;
   role: string;
   avatarPath?: string | null;
   memberCount?: number;
@@ -35,7 +35,9 @@ export function OrganizationRowContent({
       </span>
       <div className="organization-info">
         <h3>{name}</h3>
-        <small>{subtitle}</small>
+        {subtitle ? (
+          <small data-testid="organization-subtitle">{subtitle}</small>
+        ) : null}
       </div>
       <span className={`badge organization-role${invited ? " invitation-badge" : ""}`}>
         {role}

@@ -213,10 +213,11 @@ async def test_organization_image_read_cannot_see_a_replacement_after_access_is_
     authorize = avatars.authorize_company_image
 
     async def paused(session, request, company_id, write=False):
-        await authorize(session, request, company_id, write=write)
+        member = await authorize(session, request, company_id, write=write)
         if not write:
             authorized.set()
             await release.wait()
+        return member
 
     monkeypatch.setattr(avatars, "authorize_company_image", paused)
     reading = asyncio.create_task(other_api.get(path))

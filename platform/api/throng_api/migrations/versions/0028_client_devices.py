@@ -8,10 +8,12 @@ association. Pending enrollments keep their installation UUID as a device key
 so they can still finish after the upgrade.
 """
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from alembic import op
+
+from throng_api.migrations.device_links import legacy_device_link
 
 revision = "0028"
 down_revision = "0027"
@@ -50,7 +52,10 @@ def upgrade():
     with op.batch_alter_table("agent_enrollments") as batch:
         batch.add_column(sa.Column("device_id", sa.Uuid(as_uuid=False)))
 
-    uuid = sa.Uuid(as_uuid=False)
+    sqlite = connection.dialect.name == "sqlite"
+    # SQLite can contain legacy UUID spellings. Keep the actual stored keys in
+    # foreign-key values. PostgreSQL already compares UUIDs by their value.
+    uuid = sa.String() if sqlite else sa.Uuid(as_uuid=False)
     devices = sa.table(
         "devices",
         sa.column("id", uuid),
@@ -86,7 +91,10 @@ def upgrade():
 
     def link_account(device, user):
         key = (device, user)
-        if key in seen_accounts:
+        if (
+            key in seen_accounts
+            or connection.scalar(sa.select(users.c.id).where(users.c.id == user)) is None
+        ):
             return
         seen_accounts.add(key)
         connection.execute(
@@ -98,21 +106,24 @@ def upgrade():
             )
         )
 
-    # Use the migration's UUID types for reads and writes on both databases.
     known_devices = {}
     for row in connection.execute(
         sa.select(enrollments.c.id, enrollments.c.actor_id, enrollments.c.installation_id)
     ).all():
-        installation = row.installation_id
-        if not installation:
+        if not row.installation_id:
             continue
+        try:
+            installation = str(UUID(str(row.installation_id)))
+        except ValueError:
+            installation = str(row.installation_id).lower()
         device = known_devices.get(installation)
         if device is None:
             device = connection.execute(
                 sa.select(devices.c.id).where(devices.c.client_key == installation)
             ).scalar_one_or_none()
             if device is None:
-                device = str(uuid4())
+                identifier = uuid4()
+                device = identifier.hex if sqlite else str(identifier)
                 connection.execute(
                     devices.insert().values(
                         id=device, client_key=installation, created_at=sa.func.now()
@@ -126,10 +137,10 @@ def upgrade():
 
     for row in connection.execute(
         sa.select(
-            computers.c.device_id,
+            devices.c.id.label("device_id"),
             computers.c.registered_by_user_id,
             computers.c.connected_user_id,
-        ).where(computers.c.device_id.is_not(None))
+        ).select_from(computers.join(devices, legacy_device_link(connection, computers, devices)))
     ):
         for user_id in {row.registered_by_user_id, row.connected_user_id} - {None}:
             link_account(row.device_id, user_id)

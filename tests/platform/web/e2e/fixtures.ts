@@ -2,6 +2,7 @@ import {
   test as base,
   expect,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -85,24 +86,30 @@ export async function addComputer(
   });
   expect(created.status()).toBe(201);
   const computer = await created.json();
-  if (online) {
-    const credential = await request.post(
-      `${API}/computers/${computer.id}/credentials`,
-      { headers: headers(account) },
-    );
-    const response = await request.post(
-      "http://127.0.0.1:18100/agent/v1/session",
-      {
-        headers: {
-          Authorization: `Bearer ${(await credential.json()).token}`,
-          "Idempotency-Key": randomUUID(),
-        },
-        data: { clean_start: true },
-      },
-    );
-    expect(response.status()).toBe(200);
-  }
+  if (online) await startComputerSession(request, account, computer.id);
   return computer;
+}
+export async function startComputerSession(
+  request: APIRequestContext,
+  account: Account,
+  computerId: string,
+) {
+  const credential = await request.post(
+    `${API}/computers/${computerId}/credentials`,
+    { headers: headers(account) },
+  );
+  expect(credential.status()).toBe(201);
+  const response = await request.post(
+    "http://127.0.0.1:18100/agent/v1/session",
+    {
+      headers: {
+        Authorization: `Bearer ${(await credential.json()).token}`,
+        "Idempotency-Key": randomUUID(),
+      },
+      data: { clean_start: true },
+    },
+  );
+  expect(response.status()).toBe(200);
 }
 export async function markAccountComputer(request: APIRequestContext, id: string) {
   const response = await request.post(`http://127.0.0.1:18100/__test__/connected-computer/${id}`);
@@ -146,3 +153,36 @@ export const test = base.extend<{ account: Account }>({
   },
 });
 export { expect };
+
+/** Effective visibility includes ancestor opacity and filter-based hiding. */
+export async function effectivelyVisible(locator: Locator) {
+  return locator.evaluate((element) => {
+    const transparent = (value: string) => {
+      if (value === "transparent") return true;
+      const match = /rgba?\(([^)]+)\)/.exec(value);
+      if (!match) return false;
+      const parts = match[1].split(",").map(Number);
+      return parts.length === 4 && parts[3] === 0;
+    };
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        Number(style.opacity) === 0
+      )
+        return false;
+      const match = /opacity\(\s*([0-9.]+)(%?)\s*\)/.exec(style.filter);
+      if (match && Number(match[1]) / (match[2] ? 100 : 1) === 0)
+        return false;
+      if (
+        transparent(style.color) ||
+        transparent(style.getPropertyValue("-webkit-text-fill-color"))
+      )
+        return false;
+      if (style.clipPath !== "none") return false;
+    }
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+}

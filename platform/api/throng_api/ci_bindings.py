@@ -14,8 +14,9 @@ from throng_api.ci import (
     validate_computers,
     verify_repository,
 )
-from throng_api.ci_policy import record_revision, snapshot
+from throng_api.ci_policy import record_revision, snapshot, visible_configuration
 from throng_api.ci_profiles import profile_values
+from throng_api.file_storage import SqliteFileStorage
 from throng_api.github import external_error, user_token
 from throng_api.github_client import GitHubError
 from throng_api.models import (
@@ -25,6 +26,7 @@ from throng_api.models import (
     CIRouteRevision,
     GitHubAccount,
     User,
+    visible_uuid,
 )
 from throng_api.schemas import Input, PaginationOffset
 from throng_api.security import (
@@ -37,6 +39,20 @@ from throng_api.security import (
     personal,
 )
 from throng_api.serialization import public
+
+
+def actor_summary(actor):
+    """Normalize an audit actor's legacy stored UUID before it leaves the API."""
+    if actor is None:
+        return None
+    return {
+        "id": visible_uuid(actor.id),
+        "avatar_version": actor.avatar_version,
+        "first_name": actor.first_name,
+        "last_name": actor.last_name,
+        "nickname": actor.nickname,
+    }
+
 
 router = APIRouter(
     prefix="/v1/github",
@@ -196,9 +212,10 @@ async def edit_binding(route_id: UUID, data: RoutePatch, request: Request):
             if count >= 100:
                 raise HTTPException(409, "CI route quota exceeded")
             artifact = await session.get(Artifact, route.state_artifact_id)
-            await check_storage_quota(
-                session, owner, artifact.size_bytes, request.app.state.settings
-            )
+            file = await SqliteFileStorage(session).read_metadata(artifact.file_id)
+            if file is None or not file.has_content:
+                raise HTTPException(503, "Artifact storage is unavailable")
+            await check_storage_quota(session, owner, file.size_bytes, request.app.state.settings)
             artifact.user_id, artifact.company_id = owner_user, owner_company
         for name, value in values.items():
             setattr(route, name, value)
@@ -254,24 +271,18 @@ async def binding_revisions(
                     CIRouteRevision.revision == row.revision - 1,
                 )
             )
-            before = previous.configuration if previous else {}
+            before = visible_configuration(previous.configuration) if previous else {}
+            after = visible_configuration(row.configuration)
             result.append(
                 {
                     **public(row),
+                    "configuration": after,
                     "changes": [
                         {"field": name, "before": before.get(name), "after": value}
-                        for name, value in row.configuration.items()
+                        for name, value in after.items()
                         if name not in before or before[name] != value
                     ],
-                    "actor": {
-                        "id": actor.id,
-                        "avatar_version": actor.avatar_version,
-                        "first_name": actor.first_name,
-                        "last_name": actor.last_name,
-                        "nickname": actor.nickname,
-                    }
-                    if actor
-                    else None,
+                    "actor": actor_summary(actor),
                 }
             )
         return {"total_count": total, "revisions": result}

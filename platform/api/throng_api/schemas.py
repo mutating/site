@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from throng_api.permissions import Permission
+from throng_api.serialization import VisibleUUIDs
 from throng_api.workload_images import IMAGE_ALIASES, POWERCELL_GUESTS, RUNNER_IMAGE
 
 Scope = Literal["read", "manage", "execute"]
@@ -23,6 +24,7 @@ Role = Literal["creator", "admin", "user"]
 Positive = Annotated[int, Field(gt=0, le=2**60)]
 Password = Annotated[str, StringConstraints(strip_whitespace=False)]
 PaginationOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
+ComputerSort = Literal["id", "online"]
 ProtocolVersion = Annotated[int, Field(strict=True, ge=1, le=1)]
 
 
@@ -285,7 +287,7 @@ class TaskComplete(Input):
     error: str | None = Field(default=None, max_length=8192)
 
 
-class UserOut(BaseModel):
+class UserOut(VisibleUUIDs):
     model_config = ConfigDict(from_attributes=True)
     id: str
     email: str

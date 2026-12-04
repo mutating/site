@@ -69,11 +69,21 @@ async def test_agent_session_rejects_key_retired_during_authentication(
         assert (await client.get("/agent/v1/session", headers=agent)).status_code == 200
 
 
-@pytest.mark.parametrize("route", ["/users", "/users/me", "/users/{user_id}"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "/users",
+        "/users/me",
+        "/users/{user_id}",
+        "/invitations",
+        "/organization-directory",
+        "/api-tokens?user_id={user_id}",
+    ],
+)
 async def test_user_deletion_between_authentication_and_profile_read_returns_401(
     api, user, paused_profile_lookup, route
 ):
-    """Each profile endpoint must retain the token_invalid 401 contract if its issuer disappears after authentication, rather than returning 500 or an uncoded authentication error."""
+    """Each endpoint reading the issuer profile must retain the token_invalid 401 contract instead of returning 500."""
     entered, resume = paused_profile_lookup
     path = "/v1" + route.format(user_id=user["id"])
     pending = asyncio.create_task(api.get(path))
@@ -86,6 +96,28 @@ async def test_user_deletion_between_authentication_and_profile_read_returns_401
         response = await asyncio.wait_for(pending, timeout=5)
     assert response.status_code == 401, response.text
     assert response.json() == {"detail": "Invalid token issuer", "code": "token_invalid"}
+
+
+async def test_invitation_link_read_uses_a_consistent_snapshot(
+    api, other_api, user, paused_profile_lookup
+):
+    """A link read that started before deletion finishes from its snapshot without a 500."""
+    other_company = (await other_api.post("/v1/companies", json={"name": "Other company"})).json()
+    link = (
+        await other_api.post("/v1/invitations", json={"company_id": other_company["id"]})
+    ).json()
+    entered, resume = paused_profile_lookup
+    pending = asyncio.create_task(api.get(f"/v1/invitations/link/{link['token']}"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        # The read started in a snapshot, so the in-flight view stays consistent;
+        # deletion commits independently and affects only later requests.
+        response = await api.delete(f"/v1/users/{user['id']}")
+        assert response.status_code == 204, response.text
+    finally:
+        resume.set()
+        response = await asyncio.wait_for(pending, timeout=5)
+    assert response.status_code == 200, response.text
 
 
 @pytest.mark.parametrize("limit, offset", [(1, 0), (2, 1), (2, 3)])

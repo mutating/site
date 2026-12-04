@@ -47,7 +47,6 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
 
     @asynccontextmanager
     async def lifespan(app):
-        settings.storage_path.mkdir(parents=True, exist_ok=True)
         app.state.db = Database(settings.database_url)
         task = None
         ci_task = None

@@ -4,12 +4,19 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import and_, case, func, or_, select
 
 from throng_api import outputs as out
+from throng_api.accounts import profile_user
 from throng_api.invitations import invitation_view, recipient_condition
-from throng_api.models import Company, CompanyInvitation, ComputerOwnership, Membership, User
+from throng_api.models import Company, CompanyInvitation, ComputerOwnership, Membership
 from throng_api.organization_names import normalize_name
 from throng_api.permissions import effective_permissions
 from throng_api.schemas import PaginationOffset
-from throng_api.security import access_token_scheme, authenticate, personal
+from throng_api.security import (
+    access_token_scheme,
+    authenticate,
+    owner_key_sql,
+    personal,
+    uuid_key_sql,
+)
 from throng_api.serialization import public
 
 router = APIRouter(
@@ -21,36 +28,47 @@ router = APIRouter(
 async def directory(
     request: Request,
     response: Response,
-    q: str = Query("", max_length=200),
+    q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"),
     limit: int = Query(20, ge=1, le=200),
     offset: PaginationOffset = 0,
 ):
     async with request.app.state.db.read() as session:
         principal = await authenticate(session, request)
         user_id = personal(principal)
-        user = await session.get(User, user_id)
+        user = await profile_user(session, user_id)
         now = request.app.state.clock()
-        # Pick one valid addressed invitation per company, never open links.
-        invitation_id = (
-            select(CompanyInvitation.id)
+        # Rank the recipient's active invitations once. A correlated lookup
+        # would scan the invitation table for every normalized company key.
+        company_key = uuid_key_sql(CompanyInvitation.company_id)
+        pending_invitations = (
+            select(
+                CompanyInvitation.id,
+                company_key.label("company_key"),
+                func.row_number()
+                .over(partition_by=company_key, order_by=CompanyInvitation.id)
+                .label("position"),
+            )
             .where(
-                CompanyInvitation.company_id == Company.id,
                 recipient_condition(user),
                 CompanyInvitation.status == "pending",
                 CompanyInvitation.expires_at > now,
             )
-            .order_by(CompanyInvitation.id)
-            .limit(1)
-            .correlate(Company)
-            .scalar_subquery()
+            .subquery()
         )
-        visible = or_(Membership.id.is_not(None), invitation_id.is_not(None))
+        invitation_id = pending_invitations.c.id
         base = (
             select(Company, Membership)
             .outerjoin(
                 Membership, and_(Membership.company_id == Company.id, Membership.user_id == user_id)
             )
-            .where(visible)
+            .outerjoin(
+                pending_invitations,
+                and_(
+                    pending_invitations.c.company_key == owner_key_sql(Company),
+                    pending_invitations.c.position == 1,
+                ),
+            )
+            .where(or_(Membership.id.is_not(None), invitation_id.is_not(None)))
         )
         total_all = await session.scalar(select(func.count()).select_from(base.subquery()))
         normalized = normalize_name(q.strip())

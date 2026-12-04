@@ -2,7 +2,7 @@
 
 import re
 
-from throng_api.models import CIRouteRevision
+from throng_api.models import CIRouteRevision, visible_uuid
 
 WORKFLOW = r"^(?=.{1,250}$)\.github/workflows/[^/\\\x00-\x1f\x7f-\x9f\u2028\u2029]+\.ya?ml$"
 CONFIGURATION_FIELDS = (
@@ -40,12 +40,22 @@ def authorizer(route):
     return getattr(route, "authorized_by", None) or route.created_by
 
 
-def snapshot(route):
+def visible_configuration(configuration):
+    """Normalize legacy owner UUID spellings inside an audit configuration."""
     return {
-        name: getattr(route, name)
-        for name in CONFIGURATION_FIELDS
-        if route.workflow_paths is None or name not in {"workflow_path", "job_key"}
+        key: visible_uuid(value) if key in {"company_id", "user_id"} else value
+        for key, value in configuration.items()
     }
+
+
+def snapshot(route):
+    return visible_configuration(
+        {
+            name: getattr(route, name)
+            for name in CONFIGURATION_FIELDS
+            if route.workflow_paths is None or name not in {"workflow_path", "job_key"}
+        }
+    )
 
 
 def record_revision(session, route, actor, action, now, *, advance=True):

@@ -1,6 +1,7 @@
 import {
   API,
   addComputer,
+  effectivelyVisible,
   expect,
   headers,
   makeAccount,
@@ -14,41 +15,8 @@ import { GiB, historyNow, reserve, seedHistory, useHistoricalPersonalCapacity } 
 import { resolve } from "node:path";
 import { openLanguages } from "./header-controls";
 import { openOrganizationMember } from "./organization-controls";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import type { Computer, ConnectedComputerPage, Membership } from "../../../../platform/web/src/lib/types";
-
-/** Effective visibility includes ancestor opacity and filter-based hiding. */
-async function effectivelyVisible(locator: Locator) {
-  return locator.evaluate((element) => {
-    const transparent = (value: string) => {
-      if (value === "transparent") return true;
-      const match = /rgba?\(([^)]+)\)/.exec(value);
-      if (!match) return false;
-      const parts = match[1].split(",").map(Number);
-      return parts.length === 4 && parts[3] === 0;
-    };
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const style = getComputedStyle(node);
-      if (
-        style.display === "none" ||
-        style.visibility === "hidden" ||
-        Number(style.opacity) === 0
-      )
-        return false;
-      const match = /opacity\(\s*([0-9.]+)(%?)\s*\)/.exec(style.filter);
-      if (match && Number(match[1]) / (match[2] ? 100 : 1) === 0)
-        return false;
-      if (
-        transparent(style.color) ||
-        transparent(style.getPropertyValue("-webkit-text-fill-color"))
-      )
-        return false;
-      if (style.clipPath !== "none") return false;
-    }
-    const rect = element.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  });
-}
 
 /** Owner and issuer context, permission choices and a full-length safe secret must stay legible in every theme and viewport. */
 test("owner-aware API token registry and issuance dialog", async ({ page, request, account }, info) => {
@@ -489,8 +457,34 @@ test("auth, every product page, populated and empty pools, and confirmation dial
   await screenshot("computer-benchmark-history");
   await page.goto(`compute/computers/${mini.id}?user_id=${account.id}`);
   await screenshot("computer-benchmarks-empty");
+  const peer = await makeAccount(request, "Владелец приглашения");
+  const invitedCompanyResponse = await request.post(`${API}/companies`, {
+    headers: headers(peer),
+    data: { name: "Лаборатория приглашений" },
+  });
+  expect(invitedCompanyResponse.status()).toBe(201);
+  const invitedCompany = await invitedCompanyResponse.json();
+  const pendingInvitation = await request.post(`${API}/invitations`, {
+    headers: headers(peer),
+    data: {
+      company_id: invitedCompany.id,
+      identifier: account.email,
+      role: "admin",
+      expires_in_seconds: 86400,
+    },
+  });
+  expect(pendingInvitation.status()).toBe(201);
   await page.goto("organizations");
   await expect(page.getByRole("heading", { name: company.name })).toBeVisible();
+  await expect(
+    page
+      .getByRole("article", { name: invitedCompany.name, exact: true })
+      .getByTestId("organization-subtitle"),
+  ).toHaveText(
+    language === "ru"
+      ? "Приглашение на роль: Администратор"
+      : "Invitation to the Administrator role",
+  );
   await screenshot("organizations");
   await page
     .getByRole("button", {
@@ -536,18 +530,19 @@ test("auth, every product page, populated and empty pools, and confirmation dial
   // Keep the week and the chart shapes stable when CI runs on a different date.
   const poolPoints = [
     [1, 2000, 4, 1500, 2.5], [3, 4000, 12, 2500, 8], [5, 4000, 12, 0, 0],
-    [6, 4000, 12, 4000, 12], [8, 4000, 12, 4000, 12],
-  ].map(([day, cpu, memory, freeCpu, freeMemory]) => ({
+    [6, 4000, 12, 0, 0], [8, 4000, 12, 0, 0],
+  ].map(([day, cpu, memory, occupiedCpu, occupiedMemory]) => ({
     at: new Date(Date.UTC(2026, 0, day)).toISOString(),
-    cpu_total_millis: cpu,
-    memory_total_bytes: memory * GiB,
-    cpu_free_millis: freeCpu,
-    memory_free_bytes: freeMemory * GiB,
+    cpu_millis: cpu,
+    memory_bytes: memory * GiB,
+    cpu_occupied_millis: occupiedCpu,
+    memory_occupied_bytes: occupiedMemory * GiB,
   }));
   await page.route(`**/v1/companies/${company.id}/resources/pool-history`, (route) => route.fulfill({ json: {
     from_time: poolPoints[0].at,
     to_time: historyNow.toISOString(),
     points: poolPoints,
+    sampled: false,
   } }));
   await page.goto(`organizations/${company.id}`);
   await expect(page.locator(".member-row")).toHaveCount(5);

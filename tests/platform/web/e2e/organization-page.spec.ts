@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { addComputer, API, expect, headers, makeAccount, markAccountComputer, pauseMutation, startSession, test, type Account } from "./fixtures";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
+import { GiB, reserve } from "./resources";
 
 async function createCompany(request: APIRequestContext, account: Account, name = "Северная лаборатория") {
   const response = await request.post(`${API}/companies`, { headers: headers(account), data: { name } });
@@ -50,14 +51,15 @@ test("organization overview has registry tabs, separate charts and direct comput
   await expect(cpu.getByRole("img")).toBeVisible();
   await expect(memory.getByRole("img")).toBeVisible();
   const series = cpu.locator("svg[role=img] path");
-  expect(await series.evaluateAll((paths) => paths.map((path) => path.getAttribute("class")))).toEqual(["free", "total"]);
+  expect(await series.evaluateAll((paths) => paths.map((path) => path.getAttribute("class")))).toEqual(["occupied", "capacity"]);
   await page.route(`**/companies/${company}/resources/pool-history`, async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), sampled: true } });
   });
   const online = page.locator(".organization-computer-card").filter({ hasText: "mac-studio" });
   await expect(online.locator(".organization-computer-status")).toHaveText("Онлайн");
-  await page.route(`**/companies/${company}/resources/pool-overview`, async (route) => {
+  await expect(page.locator(".organization-computer-card").first()).toContainText("mac-studio");
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/pool-overview`, async (route) => {
     const response = await route.fetch();
     const snapshot = await response.json();
     const computers = snapshot.computers.map((computer: { name: string }) =>
@@ -87,6 +89,112 @@ test("organization overview has registry tabs, separate charts and direct comput
   await expect(page).toHaveURL(new RegExp(`/compute/computers/${offline.id}\\?company_id=${company}`));
   await expect(page.getByRole("heading", { name: "runner-03." })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("organization charts show available capacity and active reservations", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Организация с занятой мощностью");
+  await addComputer(request, account, "mac-studio", company, true);
+  await reserve(request, account, 1000, GiB, company);
+  await startSession(page, account);
+  await page.goto(`organizations/${company}`);
+  const cpu = page.getByRole("region", { name: "История CPU", exact: true });
+  const memory = page.getByRole("region", { name: "История ОЗУ", exact: true });
+  const cpuLegend = cpu.locator("figcaption span");
+  const memoryLegend = memory.locator("figcaption span");
+  await expect(cpuLegend.nth(0)).toContainText("Мощность");
+  await expect(cpuLegend.nth(0).locator("strong")).toHaveText("8 ядер");
+  await expect(cpuLegend.nth(1)).toContainText("Занято");
+  await expect(cpuLegend.nth(1).locator("strong")).toHaveText("1 ядро");
+  await expect(memoryLegend.nth(0)).toContainText("Мощность");
+  await expect(memoryLegend.nth(0).locator("strong")).toHaveText("8 GiB");
+  await expect(memoryLegend.nth(1)).toContainText("Занято");
+  await expect(memoryLegend.nth(1).locator("strong")).toHaveText("1 GiB");
+});
+
+test("the organization computer preview requests online-first sorting and keeps the full inventory linked", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Пул сортировки");
+  const offline = [];
+  for (let index = 0; index < 2; index++) {
+    offline.push(await addComputer(request, account, `offline-${index}`, company, false));
+  }
+  const online = [];
+  for (let index = 0; index < 2; index++) {
+    online.push(await addComputer(request, account, `online-${index}`, company, true));
+  }
+  await startSession(page, account);
+  const sorted = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === `/v1/companies/${company}/resources/pool-overview` &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.goto(`organizations/${company}`);
+  await sorted;
+  const cards = page.locator(".organization-computer-card");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(0).locator(".organization-computer-status")).toHaveText("Онлайн");
+  await expect(cards.nth(1).locator(".organization-computer-status")).toHaveText("Онлайн");
+  await expect(cards.nth(2).locator(".organization-computer-status")).toHaveText("Офлайн");
+  const names = await cards.locator(".organization-computer-identity strong").allTextContents();
+  expect(new Set(names.slice(0, 2))).toEqual(new Set(online.map((computer) => computer.name)));
+  expect(offline.map((computer) => computer.name)).toContain(names[2]);
+  const inventory = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
+  await inventory;
+  const rows = page.locator(".computer-table tbody tr");
+  await expect(rows).toHaveCount(4);
+  const listedNames = await rows.locator(".computer-identity strong").allTextContents();
+  expect(new Set(listedNames.slice(0, 2))).toEqual(new Set(online.map((computer) => computer.name)));
+  expect(offline.map((computer) => computer.name)).toContain(listedNames[2]);
+});
+
+test("the organization inventory keeps online sorting across cards, details and pagination", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Пул со страницами");
+  for (let index = 0; index < 3; index++) {
+    await addComputer(request, account, `online-${index}`, company, true);
+  }
+  for (let index = 0; index < 9; index++) {
+    await addComputer(request, account, `offline-${index}`, company, false);
+  }
+  await startSession(page, account);
+  await page.goto(`organizations/${company}`);
+  const cards = page.locator(".organization-computer-card");
+  await expect(cards).toHaveCount(3);
+  for (let index = 0; index < 3; index++) {
+    await expect(cards.nth(index).locator(".organization-computer-status")).toHaveText("Онлайн");
+  }
+  const href = await cards.first().getAttribute("href");
+  expect(new URL(href!, page.url()).searchParams.get("sort")).toBe("online");
+  await cards.first().click();
+  const back = page.getByRole("link", { name: "← К списку компьютеров", exact: true });
+  expect(new URL((await back.getAttribute("href"))!, page.url()).searchParams.get("sort")).toBe("online");
+  const firstPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("offset") === "0" &&
+      url.searchParams.get("sort") === "online";
+  });
+  await back.click();
+  await firstPage;
+  const rows = page.locator(".computer-table tbody tr");
+  await expect(rows).toHaveCount(10);
+  const secondPage = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === "/v1/computers" &&
+      url.searchParams.get("company_id") === company &&
+      url.searchParams.get("offset") === "10" &&
+      url.searchParams.get("sort") === "online";
+  });
+  await page.getByRole("navigation", { name: "Страница" })
+    .getByRole("button", { name: "Далее →", exact: true }).click();
+  await secondPage;
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator(".status-badge:visible")).toHaveText("Офлайн");
 });
 
 test("an organization without computers shows the connect placeholder", async ({ page, request, account }) => {
@@ -126,8 +234,8 @@ test("chart cards open in an expanded dialog and close from the backdrop or clos
   await page.mouse.move(plotBox.x + plotBox.width * 0.55, plotBox.y + plotBox.height * 0.5);
   const tooltip = cpuDialog.locator(".organization-chart-tooltip");
   await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText("всего");
-  await expect(tooltip).toContainText("свободно");
+  await expect(tooltip).toContainText("Мощность");
+  await expect(tooltip).toContainText("Занято");
   await expect(cpuDialog.locator(".chart-cursor")).toHaveCount(1);
   await cpuDialog.getByRole("button", { name: "Закрыть диалог", exact: true }).click();
   await expect(cpuDialog).toHaveCount(0);
@@ -698,12 +806,18 @@ for (const field of ["name", "background"] as const) {
       await background.setInputFiles({ name: "background.png", mimeType: "image/png", buffer: png });
     }
     await expect(settings.getByRole("alert")).toBeVisible();
+    await expect(settings.getByRole("tablist")).toHaveCount(0);
+    await expect(settings.getByRole("alert")).toBeVisible();
     await expect(name).toHaveCount(0);
     await expect(background).toHaveCount(0);
+    const leave = settings.getByRole("button", { name: "Выйти из организации", exact: true });
+    await expect(leave).toBeVisible();
     await settings.getByRole("button", { name: "Закрыть диалог" }).click();
     await openOrganizationSettings(page);
+    await expect(settings.getByRole("tablist")).toHaveCount(0);
     await expect(name).toHaveCount(0);
     await expect(background).toHaveCount(0);
+    await expect(leave).toBeVisible();
   });
 }
 
@@ -878,7 +992,7 @@ test("organization token registry refreshes permissions after denied creation", 
   const owner = await makeAccount(request);
   const company = await createCompany(request, owner);
   const granted = await request.post(`${API}/memberships`, { headers: headers(owner), data: {
-    company_id: company, user_id: account.id, role: "user", permissions: ["tokens.read", "tokens.manage"],
+    company_id: company, user_id: account.id, role: "user", permissions: ["company.manage", "tokens.read", "tokens.manage"],
   } });
   expect(granted.status()).toBe(201);
   const member = await granted.json();
@@ -895,7 +1009,7 @@ test("organization token registry refreshes permissions after denied creation", 
   const create = page.getByRole("dialog", { name: "Создать токен" });
   await create.getByLabel("Название токена").fill("Не выданный ключ");
   const updated = await request.patch(`${API}/memberships/${member.id}`, {
-    headers: headers(owner), data: { permissions: ["tokens.read"] },
+    headers: headers(owner), data: { permissions: ["company.manage", "tokens.read"] },
   });
   expect(updated.status()).toBe(200);
   await create.getByRole("button", { name: /Создать токен организации/ }).click();

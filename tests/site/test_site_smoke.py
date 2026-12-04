@@ -4167,23 +4167,23 @@ def test_mobile_language_list_is_the_first_separated_menu_section(
           const summaryRect = element.querySelector(
             ":scope > summary",
           ).getBoundingClientRect();
-          const listRect = element.querySelector(
-            ":scope > .tmc-language-switcher__list",
-          ).getBoundingClientRect();
           const list = element.querySelector(
             ":scope > .tmc-language-switcher__list",
           );
+          const listRect = list.getBoundingClientRect();
+          const probe = document.createElement("span");
+          probe.style.backgroundColor = "var(--surface)";
+          document.body.append(probe);
+          const surface = getComputedStyle(probe).backgroundColor;
+          probe.remove();
+
           return {
             summaryBottom: summaryRect.bottom,
             summaryWidth: summaryRect.width,
             listTop: listRect.top,
             listWidth: listRect.width,
             listBackground: getComputedStyle(list).backgroundColor,
-            menuBackground: getComputedStyle(
-              element.closest(".tmc-mobile-menu").querySelector(
-                ":scope > nav",
-              ),
-            ).backgroundColor,
+            surface,
           };
         }
         """
@@ -4196,7 +4196,8 @@ def test_mobile_language_list_is_the_first_separated_menu_section(
         attachment["summaryWidth"],
         abs=0.5,
     )
-    assert attachment["listBackground"] == attachment["menuBackground"]
+    assert attachment["listBackground"] == attachment["surface"]
+    expect(language_list).to_have_css("backdrop-filter", "none")
 
 
 def test_russian_device_language_and_manual_choice_control_routing(
