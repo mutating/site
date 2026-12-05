@@ -173,17 +173,17 @@ security:
     label: SOURCE
     title: Only your network
     text: Your commands run only on your computers or your organization’s. Nothing leaks to other machines, and commands from other people’s machines never reach yours.
-    icon: shield
+    image: compute-security-network.webp
   - number: '02'
     label: BOUNDARY
     title: Untrusted runtime
     text: The code gets no access to your applications, files, or network.
-    icon: cube
+    image: compute-security-sandbox.webp
   - number: '03'
     label: LIFETIME
     title: Disposable VM
     text: A clean environment for one job. Nothing remains after it.
-    icon: trash
+    image: compute-security-vm.webp
 benchmarks:
   index: 04 / PERFORMANCE
   heading: Built-in benchmarks

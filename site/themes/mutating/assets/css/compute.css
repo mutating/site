@@ -411,12 +411,12 @@
   content: "";
   filter: blur(6px);
 }
-.compute .compute-security__art {
+.compute-security__art {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  overflow: visible;
+  object-fit: contain;
   filter: drop-shadow(0 12px 22px color-mix(in srgb, var(--hot) 11%, transparent));
 }
 .compute-security__card h3 {

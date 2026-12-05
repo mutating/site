@@ -174,17 +174,17 @@ security:
     label: ИСТОЧНИК
     title: Только ваша сеть
     text: Ваши команды выполняются только на ваших компьютерах или компьютерах организации. Данные не уходят на чужие машины, а чужие команды не попадают на ваши.
-    icon: shield
+    image: compute-security-network.webp
   - number: '02'
     label: ГРАНИЦА
     title: Недоверенная среда
     text: Код не получает доступ к приложениям, файлам и сети компьютера.
-    icon: cube
+    image: compute-security-sandbox.webp
   - number: '03'
     label: ВРЕМЯ ЖИЗНИ
     title: Одноразовая VM
     text: Чистое окружение под одну задачу. После неё не остаётся ничего.
-    icon: trash
+    image: compute-security-vm.webp
 benchmarks:
   index: 04 / ПРОИЗВОДИТЕЛЬНОСТЬ
   heading: Встроенные бенчмарки

@@ -90,7 +90,9 @@
       {{ range $c.security.points }}
       <article class="compute-security__card">
         <div class="compute-security__card-top"><span>{{ .number }} / {{ .label }}</span></div>
-        <div class="compute-security__visual" aria-hidden="true">{{ partial "compute/security-art.html" . }}</div>
+        <div class="compute-security__visual" aria-hidden="true">
+          <img class="compute-security__art" src="{{ .image | relURL }}" width="768" height="647" alt="" loading="lazy" decoding="async">
+        </div>
         <h3>{{ .title }}</h3>
         <p>{{ .text }}</p>
       </article>
