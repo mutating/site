@@ -15,6 +15,7 @@
 {{- $viewY := add (mul $x (math.Sin $tilt)) (mul $pitchedY (math.Cos $tilt)) -}}
 {{- return (dict
   "surface" (printf "%.8f,%.8f,%.8f" $x $y $z)
+  "captionSide" (cond (le $viewX 0) "right" "left")
   "position" (printf "left:%.4f%%;top:%.4f%%" (add 50 (mul 42 $viewX)) (add 50 (mul 42 $viewY)))
   "rear" (lt $depth 0)
 ) -}}

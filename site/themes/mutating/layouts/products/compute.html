@@ -2,19 +2,6 @@
   {{- $styles := resources.Get "css/compute.css" | minify | fingerprint -}}
   <link rel="stylesheet" href="{{ $styles.RelPermalink }}" integrity="{{ $styles.Data.Integrity }}" crossorigin="anonymous">
   <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-gelatin.webp" | relURL }}">
-  {{- if .Params.pinPreview }}
-  <meta name="robots" content="noindex, nofollow">
-  {{- $skins := slice (resources.Get "css/compute-pin-lab.css") -}}
-  {{- range resources.Match "css/pin-lab/*.css" -}}{{ $skins = $skins | append . }}{{- end -}}
-  {{- $pinStyles := $skins | resources.Concat "css/compute-pin-preview.css" | minify | fingerprint -}}
-  <link rel="stylesheet" href="{{ $pinStyles.RelPermalink }}">
-  <script>
-    (() => {
-      const theme = new URLSearchParams(location.search).get('theme');
-      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-    })();
-  </script>
-  {{- end }}
 {{ end }}
 {{ define "page-scripts" }}
   {{- $script := resources.Get "js/compute.js" | js.Build (dict "target" "es2020" "format" "iife") | minify | fingerprint -}}
@@ -23,15 +10,6 @@
 {{ define "main" }}
 {{- $c := index hugo.Data.compute site.Language.Lang | default hugo.Data.compute.en -}}
 {{- $rates := hugo.Data.compute.runners -}}
-{{- $pinStyles := slice -}}
-{{- if .Params.pinPreview -}}
-  {{- range (site.GetPage "/compute-pin-lab").Params.series -}}
-    {{- $first := .first -}}
-    {{- range $i, $_ := .variants -}}
-      {{- $pinStyles = $pinStyles | append (printf "%02d" (add $first $i)) -}}
-    {{- end -}}
-  {{- end -}}
-{{- end -}}
 <div class="compute" data-compute>
   <section class="compute-hero" aria-labelledby="compute-title">
     <div class="section-shell compute-hero__body">
@@ -46,23 +24,10 @@
           <a class="text-link compute-text-link" href="#applications">{{ $c.hero.secondary }}<span aria-hidden="true">↓</span></a>
         </div>
       </div>
-      <div class="compute-hero__visual{{ if .Params.pinPreview }} pin-site-preview{{ end }}"{{ if .Params.pinPreview }} data-pin-style="{{ index $pinStyles 0 }}"{{ end }} role="group" aria-label="{{ $c.hero.visual }}">
-        {{ partial "compute/hero-globe.html" (dict "hero" $c.hero "lab" .Params.pinPreview) }}
+      <div class="compute-hero__visual" role="group" aria-label="{{ $c.hero.visual }}">
+        {{ partial "compute/hero-globe.html" $c.hero }}
       </div>
     </div>
-    {{- if .Params.pinPreview }}
-    <div class="section-shell"><a data-pin-preview-back class="section-index" href="{{ "ru/compute-pin-lab/" | relURL }}#v{{ index $pinStyles 0 }}">← К вариантам</a></div>
-    <script>
-      (() => {
-        const requested = new URLSearchParams(location.search).get('variant');
-        const styles = {{ $pinStyles }};
-        if (styles.includes(requested)) {
-          document.querySelector('.pin-site-preview').dataset.pinStyle = requested;
-          document.querySelector('[data-pin-preview-back]').hash = 'v' + requested;
-        }
-      })();
-    </script>
-    {{- end }}
   </section>
 
   <section class="compute-section section-shell compute-network" id="network" aria-label="{{ $c.network.label }}">

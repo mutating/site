@@ -1,7 +1,7 @@
 import { initGelatinMaterial, projectGelatinPoint } from './compute-gelatin.js';
 
 const TAU = Math.PI * 2;
-const RADIUS = 126;
+const GLOBE_RADIUS = .42;
 const PRESS_DEPTH = .046;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -31,84 +31,6 @@ function trackballRotation(a, b) {
   return axisAngle(...cross.map((v) => v / length), Math.atan2(length, dot));
 }
 
-// Each curve is sampled on the unit sphere, then split at the visible horizon.
-const circle = (point) => Array.from({ length: 73 }, (_, i) => point(i / 72 * TAU));
-const mesh = [
-  ...Array.from({ length: 6 }, (_, i) => {
-    const angle = i * Math.PI / 6;
-    return circle((t) => [Math.cos(angle) * Math.sin(t), Math.cos(t), Math.sin(angle) * Math.sin(t)]);
-  }),
-  ...[-.83, -.5, 0, .5, .83].map((y) => {
-    const r = Math.sqrt(1 - y*y);
-    return circle((t) => [r * Math.cos(t), y, r * Math.sin(t)]);
-  }),
-];
-const pointText = (p) => `${pixel(150 + p[0] * RADIUS)},${pixel(150 + p[1] * RADIUS)}`;
-function projectMesh(rotate) {
-  const paths = ['', ''];
-  for (const curve of mesh) {
-    let last = rotate(curve[0]);
-    let side = Number(last[2] >= 0);
-    paths[side] += `M${pointText(last)}`;
-    for (let i = 1; i < curve.length; i++) {
-      const point = rotate(curve[i]);
-      const next = Number(point[2] >= 0);
-      if (next !== side) {
-        const t = last[2] / (last[2] - point[2]);
-        const rim = pointText([mix(last[0], point[0], t), mix(last[1], point[1], t)]);
-        paths[side] += `L${rim}`;
-        paths[next] += `M${rim}`;
-        side = next;
-      }
-      paths[side] += `L${pointText(point)}`;
-      last = point;
-    }
-  }
-  return paths;
-}
-
-// The SVG is local to its label, so it inherits the same depth and collision fade.
-function captionLeader(node, shape) {
-  const x = node.x - node.label.x, y = node.y - node.label.y;
-  const cx = node.w / 2, cy = node.h / 2;
-  const dx = x - cx, dy = y - cy;
-  const edge = Math.max(Math.abs(dx) / cx, Math.abs(dy) / cy);
-  if (edge <= 1) return '';
-  let ex = cx + dx / edge, ey = cy + dy / edge;
-  if (shape !== 'line') {
-    const side = node.labelOnRight ? 0 : node.w;
-    // Follow the side to the top/bottom edge when the frame pushes a caption
-    // over its pin. The port stays at mid-height for an unobstructed callout.
-    const overhang = (x - side) * (node.labelOnRight ? 1 : -1);
-    const corner = clamp(overhang / 12, 0, 1);
-    ex = clamp(side + (node.labelOnRight ? 1 : -1) * Math.max(0, overhang - 12), 0, node.w);
-    ey = mix(cy, y < cy ? 0 : node.h, corner);
-  }
-  const mid = (x + ex) / 2;
-  let firstX = ex, firstY = ey;
-  const direct = `L${pixel(ex)},${pixel(ey)}`;
-  let rest = direct;
-  if (shape === 'elbow' || shape === 'curve') {
-    firstX = x;
-    rest = shape === 'elbow' ? `V${pixel(ey)} H${pixel(ex)}` : `Q${pixel(x)},${pixel(ey)} ${pixel(ex)},${pixel(ey)}`;
-  } else if (shape === 'step') {
-    firstX = mid;
-    firstY = y;
-    rest = `H${pixel(mid)} V${pixel(ey)} H${pixel(ex)}`;
-  }
-  // Stop at the marker's rim, including when a small viewport straightens a bend.
-  let vx = firstX - x, vy = firstY - y, length = Math.hypot(vx, vy);
-  if (length <= node.pinRadius && rest !== direct) {
-    vx = ex - x;
-    vy = ey - y;
-    length = Math.hypot(vx, vy);
-    rest = direct;
-  }
-  if (length <= node.pinRadius) return '';
-  const trim = node.pinRadius / length;
-  return `M${pixel(x + vx * trim)},${pixel(y + vy * trim)} ${rest}`;
-}
-
 function setCaptionSide(node, onRight) {
   if (node.captionOnRight === onRight) return;
   node.captionOnRight = onRight;
@@ -121,48 +43,31 @@ export function initComputeGlobe(root, motion) {
   const grid = root.querySelector('[data-hero-grid]');
   if (!grid) return;
   const planet = grid.querySelector('.compute-hero__planet');
-  const pinStyle = grid.closest('[data-pin-style]');
   const grip = planet.querySelector('[data-globe-grip]');
   const paintGelatin = initGelatinMaterial(planet, schedule);
-  const front = planet.querySelector('[data-globe-front]');
-  const back = planet.querySelector('[data-globe-back]');
+  if (!paintGelatin) return;
   const svg = grid.querySelector('[data-hero-routes]');
   const pulse = svg.querySelector('[data-hero-pulse]');
   const [pulseHalo, pulseTrail] = pulse.querySelectorAll('path');
   const pulseHead = pulse.querySelector('circle');
   const degrees = Math.PI / 180;
-  const tilt = paintGelatin ? Number(planet.dataset.globeTilt) * degrees : -Math.PI / 10;
-  const pitch = paintGelatin ? Number(planet.dataset.globePitch) * degrees : .19;
+  const tilt = Number(planet.dataset.globeTilt) * degrees;
+  const pitch = Number(planet.dataset.globePitch) * degrees;
   const initial = multiply(axisAngle(0, 0, 1, tilt), axisAngle(1, 0, 0, pitch));
   const restRotation = rotation(initial);
-  const inverseInitial = rotation([-initial[0], -initial[1], -initial[2], initial[3]]);
-  const labelOffsets = { A: [-6, 29], B: [12, 29], C: [12, -29], D: [paintGelatin ? -30 : -12, 29], E: [-12, -29], F: [0, -29], G: [8, -29] };
   let orientation = initial;
-  function surfacePoint(pin) {
-    if (pin.dataset.globePoint) return pin.dataset.globePoint.split(',').map(Number);
-    // The schematic globes in the design lab use screen positions on a wireframe.
-    const style = getComputedStyle(pin);
-    const size = planet.getBoundingClientRect().width;
-    const x = (parseFloat(style.left) / size - .5) * 300 / RADIUS;
-    const y = (parseFloat(style.top) / size - .5) * 300 / RADIUS;
-    const hemisphere = pin.hasAttribute('data-hero-rear') ? -1 : 1;
-    return inverseInitial([x, y, hemisphere * Math.sqrt(1 - x*x - y*y)]);
-  }
   const nodes = [...grid.querySelectorAll('[data-hero-pin]')].map((pin) => {
     const key = pin.dataset.heroPin;
-    const surface = surfacePoint(pin);
     const card = grid.querySelector(`[data-hero-device="${key}"]`);
-    const labelOnRight = pinStyle && restRotation(surface)[0] <= 0;
     return {
-      key, pin, card, surface, labelOnRight, offset: labelOffsets[key] || [0, 29],
-      connector: pinStyle && card.querySelector('.p-connector path'),
+      key, pin, card, surface: pin.dataset.globePoint.split(',').map(Number),
       leader: svg.querySelector(`[data-hero-leader="${key}"]`),
       route: svg.querySelector(`[data-hero-route="${key}"]`),
       job: grid.querySelector(`[data-hero-job="${pin.dataset.heroJobKey}"]`),
     };
   });
   for (const node of nodes) {
-    if (pinStyle) setCaptionSide(node, node.labelOnRight);
+    setCaptionSide(node, node.pin.dataset.captionSide === 'right');
     node.pin.style.left = "0";
     node.pin.style.top = "0";
   }
@@ -183,31 +88,14 @@ export function initComputeGlobe(root, motion) {
       if (!r) return { x: 0, y: 0, w: 0, h: 0 };
       return { x: r.left - bounds.left, y: r.top - bounds.top, w: r.width, h: r.height };
     };
-    const sourceBounds = relative(source);
-    const pinCSS = pinStyle && getComputedStyle(grid);
-    const leaderShape = pinCSS?.getPropertyValue('--globe-leader').trim();
     frame = {
-      globe: relative(planet), w: bounds.width, h: bounds.height,
-      sourceBottom: sourceBounds.h ? sourceBounds.y + sourceBounds.h + 7 : null,
-      inlineGap: parseFloat(pinCSS?.getPropertyValue('--globe-inline-gap')) || 0,
-      joined: pinCSS?.getPropertyValue('--globe-joined').trim() === '1',
-      leaderShape,
-      leaderSpan: leaderShape ? parseFloat(pinCSS.getPropertyValue('--globe-leader-span')) : 0,
-      leaderRise: leaderShape ? parseFloat(pinCSS.getPropertyValue('--globe-leader-rise')) : 0,
+      globe: relative(planet), w: bounds.width,
+      inlineGap: parseFloat(getComputedStyle(grid).getPropertyValue('--globe-inline-gap')) || 9,
       routesVisible: getComputedStyle(svg).display !== 'none',
     };
-    if (pinStyle) {
-      grid.toggleAttribute('data-globe-leaders', Boolean(leaderShape));
-      grid.toggleAttribute('data-globe-joined', frame.joined);
-    }
     for (const node of nodes) {
       node.w = node.card.offsetWidth;
       node.h = node.card.offsetHeight;
-      if (pinStyle && !frame.joined) setCaptionSide(node, node.labelOnRight);
-      if (leaderShape) {
-        const mark = node.pin.firstElementChild;
-        node.pinRadius = Math.min(mark.offsetWidth, mark.offsetHeight) / 2;
-      }
       if (node.job) {
         const job = relative(node.job);
         node.origin = { x: job.x + job.w / 2, y: job.y + job.h };
@@ -220,68 +108,45 @@ export function initComputeGlobe(root, motion) {
     const { globe } = frame;
     const rotate = rotation(orientation);
     if (contact) shape.contact = rotate(contact);
-    const rendered = paintGelatin?.(rotate, shape, globe.w, frameMs) ?? false;
-    if (paintGelatin) {
-      if (materialVisible !== rendered) {
-        materialVisible = rendered;
-        planet.toggleAttribute('data-globe-rendered', rendered);
-        grip.hidden = !rendered;
-      }
-    } else {
-      const [rear, near] = projectMesh(rotate);
-      back.setAttribute('d', rear);
-      front.setAttribute('d', near);
+    const rendered = paintGelatin(rotate, shape, globe.w, frameMs);
+    if (materialVisible !== rendered) {
+      materialVisible = rendered;
+      planet.toggleAttribute('data-globe-rendered', rendered);
+      grip.hidden = !rendered;
     }
     // A static poster keeps its original pin positions until its material is ready.
-    const project = rendered ? point => projectGelatinPoint(point, rotate, shape)
-      : paintGelatin ? restRotation : rotate;
+    const project = rendered ? point => projectGelatinPoint(point, rotate, shape) : restRotation;
     for (const node of nodes) {
       const [x, y, z] = project(node.surface);
-      const pinX = .5 + x * RADIUS / 300, pinY = .5 + y * RADIUS / 300;
+      const pinX = .5 + x * GLOBE_RADIUS, pinY = .5 + y * GLOBE_RADIUS;
       node.x = globe.x + globe.w * pinX;
       node.y = globe.y + globe.h * pinY;
       // A city disappears at the Earth's horizon so it cannot show through
       // an ocean or another continent on the facing hemisphere.
-      const light = paintGelatin ? clamp((z - .03) / .27, 0, 1) : clamp((z + .32) / .55, 0, 1);
+      const light = clamp((z - .03) / .27, 0, 1);
       const depth = light * light * (3 - 2 * light);
-      node.light = paintGelatin ? depth : mix(.26, 1, depth);
+      node.light = depth;
       node.card.style.setProperty('--globe-label-light', depth);
-      node.labelOpacity = paintGelatin ? depth : mix(.18, 1, depth);
+      node.labelOpacity = depth;
       node.card.style.zIndex = String(2 + Math.round((z + 1) * 4));
       node.pin.style.transform = `translate3d(${pixel(pinX * globe.w)}px, ${pixel(pinY * globe.h)}px, 0) translate(-50%, -50%)`;
       node.pin.style.opacity = node.light;
       node.pin.style.zIndex = String(4 + Math.round((z + 1) * 4));
 
-      // Keep the vertical offset at the poles, even on a small globe.
-      // Only the layouts with a source card need a vertical exclusion zone.
-      let labelX = node.x + x * 8 + node.offset[0] - node.w / 2;
-      let labelY = node.y + node.offset[1] - node.h / 2;
-      let labelWidth = node.w;
-      const gap = frame.leaderSpan || frame.inlineGap;
-      if (frame.joined) {
-        const left = node.x - gap - 5, right = frame.w - 5 - node.x - gap;
-        const room = node.captionOnRight ? right : left;
-        const other = node.captionOnRight ? left : right;
-        if (room < node.w && (other >= node.w || other > room + 6)) {
-          setCaptionSide(node, !node.captionOnRight);
-        }
-        // On the narrowest screens a long name can exceed either half of the
-        // globe. Fit it to the larger side without breaking the joined edge.
-        labelWidth = Math.min(node.w, node.captionOnRight ? right : left);
-        labelX = node.captionOnRight ? node.x + gap : node.x - gap - labelWidth;
-        labelY = node.y - node.h / 2;
-      } else if (gap) {
-        labelX = node.labelOnRight ? node.x + gap : node.x - gap - node.w;
-        // Raise or lower an inline caption before the frame edge would push it over its pin.
-        const clearance = node.labelOnRight ? frame.w - 5 - node.w - labelX : labelX - 5;
-        const lift = clamp(1 - clearance / 28, 0, 1) * (node.h / 2 + 16);
-        labelY = node.y - node.h / 2 + Math.sign(node.offset[1]) * Math.max(frame.leaderRise || 0, lift);
+      // Face inward when the current side has too little room for the joined label.
+      const gap = frame.inlineGap;
+      const left = node.x - gap - 5, right = frame.w - 5 - node.x - gap;
+      const room = node.captionOnRight ? right : left;
+      const other = node.captionOnRight ? left : right;
+      if (room < node.w && (other >= node.w || other > room + 6)) {
+        setCaptionSide(node, !node.captionOnRight);
       }
-      const top = frame.sourceBottom ?? (frame.leaderShape ? 5 : null);
+      // A long name can exceed either half of a narrow globe.
+      const labelWidth = Math.max(0, Math.min(node.w, node.captionOnRight ? right : left));
+      const labelX = node.captionOnRight ? node.x + gap : node.x - gap - labelWidth;
       const label = {
         x: clamp(labelX, 5, frame.w - labelWidth - 5),
-        y: top === null ? labelY : clamp(labelY, top, frame.h - node.h - 5),
-        w: labelWidth, h: node.h,
+        y: node.y - node.h / 2, w: labelWidth, h: node.h,
       };
       node.label = label;
       const scale = labelWidth < node.w ? ` scaleX(${labelWidth / node.w})` : '';
@@ -295,32 +160,26 @@ export function initComputeGlobe(root, motion) {
       node.leader.setAttribute('d', `M${pixel(px)},${pixel(py)} L${pixel(lx)},${pixel(ly)}`);
       node.leader.style.opacity = depth * .16;
     }
-    // Keep labels attached to their points. Fade overlapping names instead of
-    // moving them to a different side as the globe turns.
+    // Fade overlapping names while keeping the device positions visible.
     const placed = [];
-    const fadeWidth = paintGelatin ? 6 : 10;
     for (const node of nodes) {
       const a = node.label;
-      if (paintGelatin) {
-        // A device's land marker takes precedence over a neighbouring caption.
-        for (const pin of nodes) {
-          if (pin === node || !pin.light) continue;
-          const gap = Math.max(a.x - pin.x, pin.x - a.x - a.w, a.y - pin.y, pin.y - a.y - a.h);
-          const overlap = clamp((18 - gap) / 4, 0, 1); // 14px pin radius plus a 4px fade.
-          node.labelOpacity *= 1 - overlap * Math.min(1, 2 * pin.light);
-        }
+      // A device's land marker takes precedence over a neighbouring caption.
+      for (const pin of nodes) {
+        if (pin === node || !pin.light) continue;
+        const gap = Math.max(a.x - pin.x, pin.x - a.x - a.w, a.y - pin.y, pin.y - a.y - a.h);
+        const overlap = clamp((18 - gap) / 4, 0, 1); // Keep some space around each cap.
+        node.labelOpacity *= 1 - overlap * Math.min(1, 2 * pin.light);
       }
       for (const other of placed) {
         const b = other.label;
         const x = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
         const y = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-        const overlap = clamp((x + 4) / fadeWidth, 0, 1) * clamp((y + 4) / fadeWidth, 0, 1);
-        const prominence = paintGelatin ? Math.min(1, 2 * other.labelOpacity)
-          : .92 * clamp((other.labelOpacity - .18) / .82, 0, 1);
+        const overlap = clamp((x + 4) / 6, 0, 1) * clamp((y + 4) / 6, 0, 1);
+        const prominence = Math.min(1, 2 * other.labelOpacity);
         node.labelOpacity *= 1 - overlap * prominence;
       }
       node.card.style.opacity = node.labelOpacity;
-      if (frame.leaderShape && node.labelOpacity) node.connector.setAttribute('d', captionLeader(node, frame.leaderShape));
       placed.push(node);
     }
     // Hidden routes only need their initial geometry and updated layout bounds.
@@ -402,7 +261,7 @@ export function initComputeGlobe(root, motion) {
       time += dt;
       // Bound spring catch-up after a long stall. Rotation and route timing
       // use elapsed time so a slow renderer does not change their speed.
-      if (paintGelatin) updateGelatin(Math.min(dt, .2), now);
+      updateGelatin(Math.min(dt, .2), now);
       if (!drag) {
         const speed = Math.hypot(...momentum);
         const decay = Math.exp(-1.7 * dt);
@@ -452,14 +311,12 @@ export function initComputeGlobe(root, motion) {
     drag = { id: event.pointerId, rect, point: pointerVector(event, rect),
       x: event.clientX, y: event.clientY, time: event.timeStamp, movedAt: performance.now(),
       pullX: 0, pullY: 0, active: event.pointerType !== 'touch' };
-    if (paintGelatin) {
-      const [x, y, z, w] = orientation;
-      contact = rotation([-x, -y, -z, w])(pointerVector(event, rect, true));
-      if (drag.active && !motion.matches) {
-        // A quick click may start and end between two frames. Give it a
-        // bounded impulse immediately, even if the held state is never drawn.
-        velocity.press = Math.max(velocity.press, (PRESS_DEPTH - shape.press) * 25);
-      }
+    const [x, y, z, w] = orientation;
+    contact = rotation([-x, -y, -z, w])(pointerVector(event, rect, true));
+    if (drag.active && !motion.matches) {
+      // A quick click may start and end between two frames. Give it a
+      // bounded impulse immediately, even if the held state is never drawn.
+      velocity.press = Math.max(velocity.press, (PRESS_DEPTH - shape.press) * 25);
     }
     grip.setPointerCapture(event.pointerId);
     if (drag.active) grip.dataset.dragging = '';
@@ -512,15 +369,13 @@ export function initComputeGlobe(root, motion) {
   });
 
   grid.dataset.globeReady = '';
-  planet.querySelector('[data-globe-fallback]')?.setAttribute('display', 'none');
-  grip.hidden = Boolean(paintGelatin);
+  grip.hidden = true;
   grip.tabIndex = 0;
   grip.setAttribute('role', 'group');
   function relayout() {
     needsLayout = true;
     schedule();
   }
-  if (pinStyle) new MutationObserver(relayout).observe(pinStyle, { attributes: true, attributeFilter: ['data-pin-style'] });
   if ('ResizeObserver' in window) {
     const observer = new ResizeObserver(relayout);
     for (const element of [grid, source, ...nodes.map((node) => node.card)]) observer.observe(element);

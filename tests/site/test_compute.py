@@ -89,7 +89,7 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
               if (box.height > 30) problems.push('Device label obscures too much of the globe');
               for (const pin of root.querySelectorAll('[data-hero-pin]')) {
                 if (Number(getComputedStyle(pin).opacity) < .5) continue;
-                const point = pin.getBoundingClientRect();
+                const point = pin.querySelector('.p-pin').getBoundingClientRect();
                 if (Math.min(box.right, point.right) - Math.max(box.left, point.left) > 2 &&
                     Math.min(box.bottom, point.bottom) - Math.max(box.top, point.top) > 2)
                   problems.push(`Device label covers visible node ${pin.dataset.heroPin}`);
@@ -114,6 +114,10 @@ def test_compute_globe_labels_follow_nodes_and_disappear_on_the_far_side(driver:
     expect(grip).to_be_visible()
     pin = page.locator('[data-hero-pin="A"]')
     card = page.locator('[data-hero-device="A"]')
+    expect(pin.locator(".p-glyph")).to_be_visible()
+    cap_color = pin.locator(".p-pin").evaluate("el => getComputedStyle(el).backgroundColor")
+    assert cap_color != "rgba(0, 0, 0, 0)"
+    expect(card.locator(".p-tag")).to_have_css("background-color", cap_color)
     initial_pin = pin.bounding_box()
     initial_card = card.bounding_box()
     assert initial_pin and initial_card
@@ -161,22 +165,30 @@ def test_compute_globe_labels_stay_attached_after_resizing_while_scrolled(driver
       return [pin.dataset.heroPin, (label.top + label.height / 2) - (box.top + box.height / 2)];
     })""")
     for key, vertical_offset in offsets:
-        assert abs(vertical_offset) < 40, f"Caption {key} drifted {vertical_offset:.1f}px from its pin"
+        assert abs(vertical_offset) < 1, f"Caption {key} drifted {vertical_offset:.1f}px from its pin"
 
 
 @pytest.mark.parametrize("width", [280, 390, 1440])
-def test_compute_globe_labels_do_not_jump_between_sides(driver: DriverFactory, width: int) -> None:
+def test_compute_globe_labels_stay_joined_and_turn_inward_at_the_edge(driver: DriverFactory, width: int) -> None:
     page = driver(initial_path="/products/compute/", viewport=(width, 1000), reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     grip = page.locator('[data-globe-grip]')
     grip.focus()
     positions = """() => [...document.querySelectorAll('[data-hero-pin]')].map(pin => {
       const card = document.querySelector(`[data-hero-device="${pin.dataset.heroPin}"]`);
-      const point = pin.getBoundingClientRect(), label = card.getBoundingClientRect();
+      const point = pin.querySelector('.p-glyph').getBoundingClientRect();
+      const cap = pin.querySelector('.p-pin').getBoundingClientRect();
+      const label = card.getBoundingClientRect();
+      const frame = pin.closest('[data-hero-grid]').getBoundingClientRect();
+      const onRight = label.left >= point.right;
       return {
         key: pin.dataset.heroPin,
+        onRight,
+        seam: onRight ? label.left - cap.right : cap.left - label.right,
+        roomOnOtherSide: onRight ? cap.left - frame.left : frame.right - cap.right,
+        naturalWidth: card.offsetWidth,
         pin: [point.x + point.width / 2, point.y + point.height / 2],
-        pinRect: [point.x, point.y, point.width, point.height],
+        pinRect: [cap.x, cap.y, cap.width, cap.height],
         pinVisible: Number(getComputedStyle(pin).opacity) >= .5,
         label: [label.x + label.width / 2, label.y + label.height / 2],
         rect: [label.x, label.y, label.width, label.height],
@@ -191,7 +203,13 @@ def test_compute_globe_labels_do_not_jump_between_sides(driver: DriverFactory, w
         for before, after in zip(previous, current):
             pin_movement = math.dist(before["pin"], after["pin"])
             label_movement = math.dist(before["label"], after["label"])
-            assert label_movement <= pin_movement * 1.25 + .5
+            if before["onRight"] == after["onRight"]:
+                assert label_movement <= pin_movement * 1.25 + .5
+            else:
+                # The old side would clip a full-width caption at the frame edge.
+                assert after["roomOnOtherSide"] < after["naturalWidth"] + 6
+            assert -2 <= after["seam"] <= 1
+            assert abs(after["label"][1] - after["pin"][1]) <= 1
         readable = [node for node in current if node["readable"]]
         for index, a in enumerate(readable):
             ax, ay, aw, ah = a["rect"]
@@ -789,5 +807,14 @@ def test_compute_content_and_all_prices_work_without_javascript(
         page.keyboard.press("Enter")
         expect(question.locator('.compute-faq__answer')).to_be_visible()
         expect(page.locator('.compute-faq__item[open]')).to_have_count(1)
+
+        pin = page.locator('[data-hero-pin="A"]')
+        name = pin.get_attribute("data-device-name")
+        assert name
+        assert name in pin.evaluate("el => getComputedStyle(el, '::after').content")
+        page.set_viewport_size({"width": 320, "height": 800})
+        compact_name = page.locator('[data-hero-device="A"] .p-name')
+        expect(compact_name).to_be_visible()
+        expect(compact_name).to_have_text(name)
     finally:
         context.close()

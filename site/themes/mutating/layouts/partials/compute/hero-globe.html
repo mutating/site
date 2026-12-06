@@ -1,4 +1,4 @@
-{{- $hero := .hero -}}
+{{- $hero := . -}}
 {{- $globe := hugo.Data.compute.globe -}}
 {{- $locations := dict -}}
 {{- range $key, $location := $globe.locations -}}
@@ -29,8 +29,8 @@
     {{ range $hero.machines }}
     {{- $location := index $locations .key }}
     <span class="compute-grid-pin{{ if .busy }} compute-grid-pin--busy{{ end }}" data-hero-pin="{{ .key }}" data-hero-job-key="{{ .job_key }}"
-          data-globe-point="{{ $location.surface }}" data-device-name="{{ .name }}" style="{{ $location.position | safeCSS }}"{{ if $location.rear }} data-hero-rear{{ end }} aria-hidden="true">
-      {{- if $.lab -}}{{ partial "compute/lab-pin.html" . }}{{- else -}}{{ .key }}{{- end -}}
+          data-globe-point="{{ $location.surface }}" data-device-name="{{ .name }}" data-caption-side="{{ $location.captionSide }}" style="{{ $location.position | safeCSS }}"{{ if $location.rear }} data-hero-rear{{ end }} aria-hidden="true">
+      <span class="p-pin"><b class="p-glyph">{{ .key }}</b></span>
     </span>
     {{- end }}
     <div class="compute-globe-grip" data-globe-grip aria-label="{{ $hero.rotate }}" hidden></div>
@@ -38,13 +38,8 @@
   <div class="compute-grid-devices">
     {{ range $hero.machines }}
       <div class="compute-grid-device compute-grid-device--{{ .key }}{{ if .busy }} compute-grid-device--busy{{ end }}" data-hero-device="{{ .key }}" data-hero-job-key="{{ .job_key }}"{{ if (index $locations .key).rear }} data-hero-rear{{ end }} aria-hidden="true">
-        {{ if $.lab }}
-          <span class="p-tag"><b class="p-key">{{ .key }}</b>{{ partial "compute/icon.html" .icon }}<span class="p-name">{{ .name }}</span></span>
-          <svg class="p-connector" aria-hidden="true"><path/></svg>
-        {{ else }}
-          <div class="compute-grid-device__heading"><span>{{ .key }}</span>{{ partial "compute/icon.html" .icon }}<strong>{{ .name }}</strong></div>
-          {{ if .busy }}<p>{{ $hero.busy }}</p>{{ else }}<p>{{ $hero.runs }} <strong>{{ .job }}</strong></p>{{ end }}
-        {{ end }}
+        <span class="p-tag"><b class="p-key">{{ .key }}</b><span class="p-name">{{ .name }}</span></span>
+        {{ if .busy }}<p>{{ $hero.busy }}</p>{{ else }}<p>{{ $hero.runs }} <strong>{{ .job }}</strong></p>{{ end }}
       </div>
     {{ end }}
   </div>
