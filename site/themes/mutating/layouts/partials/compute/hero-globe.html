@@ -1,0 +1,46 @@
+{{- $hero := . -}}
+{{- $globe := hugo.Data.compute.globe -}}
+{{- $locations := dict -}}
+{{- range $key, $location := $globe.locations -}}
+  {{- $locations = merge $locations (dict $key (partial "compute/globe-location.html" (dict "globe" $globe "location" $location))) -}}
+{{- end -}}
+<div class="compute-grid" data-hero-grid>
+  <svg class="compute-grid__routes" data-hero-routes fill="none" aria-hidden="true">
+    <defs>
+      {{ range $hero.machines }}{{ if not .busy }}
+        <marker id="compute-grid-arrow-{{ .key }}" data-hero-job-key="{{ .job_key }}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1 7 4 1 7"/></marker>
+      {{ end }}{{ end }}
+    </defs>
+    {{ range $hero.machines }}
+      <path class="compute-grid__leader" data-hero-leader="{{ .key }}"/>
+      {{ if not .busy }}<path class="compute-grid__route" data-hero-route="{{ .key }}" data-hero-job-key="{{ .job_key }}" marker-end="url(#compute-grid-arrow-{{ .key }})"/>{{ end }}
+    {{ end }}
+    <g class="compute-grid__pulse" data-hero-pulse visibility="hidden"><path class="compute-grid__pulse-halo"/><path class="compute-grid__pulse-trail"/><circle r="3"/></g>
+  </svg>
+  <div class="compute-grid-source" data-hero-source aria-hidden="true">
+    <div>{{ partial "compute/icon.html" "github" }}<strong>GitHub Actions</strong></div>
+    <p>{{ $hero.source }}</p>
+    <div class="compute-grid-source__jobs">{{ range $hero.jobs }}<span data-hero-job="{{ .key }}">{{ .label }}</span>{{ end }}</div>
+  </div>
+  <div class="compute-ci-router__mark compute-ci-planet compute-hero__planet" data-globe-tilt="{{ $globe.tilt }}" data-globe-pitch="{{ $globe.pitch }}">
+    <span class="compute-ci-planet__halo"></span>
+    <img class="compute-globe-jelly__poster" src="{{ "compute-globe-gelatin.webp" | relURL }}" width="960" height="960" alt="">
+    <canvas class="compute-globe-jelly__material" data-globe-material data-globe-atlas="{{ "compute-globe-gelatin-surface.webp" | relURL }}" aria-hidden="true"></canvas>
+    {{ range $hero.machines }}
+    {{- $location := index $locations .key }}
+    <span class="compute-grid-pin{{ if .busy }} compute-grid-pin--busy{{ end }}" data-hero-pin="{{ .key }}" data-hero-job-key="{{ .job_key }}"
+          data-globe-point="{{ $location.surface }}" data-device-name="{{ .name }}" data-caption-side="{{ $location.captionSide }}" style="{{ $location.position | safeCSS }}"{{ if $location.rear }} data-hero-rear{{ end }} aria-hidden="true">
+      <span class="p-pin"><b class="p-glyph">{{ .key }}</b></span>
+    </span>
+    {{- end }}
+    <div class="compute-globe-grip" data-globe-grip aria-label="{{ $hero.rotate }}" hidden></div>
+  </div>
+  <div class="compute-grid-devices">
+    {{ range $hero.machines }}
+      <div class="compute-grid-device compute-grid-device--{{ .key }}{{ if .busy }} compute-grid-device--busy{{ end }}" data-hero-device="{{ .key }}" data-hero-job-key="{{ .job_key }}"{{ if (index $locations .key).rear }} data-hero-rear{{ end }} aria-hidden="true">
+        <span class="p-tag"><b class="p-key">{{ .key }}</b><span class="p-name">{{ .name }}</span></span>
+        {{ if .busy }}<p>{{ $hero.busy }}</p>{{ else }}<p>{{ $hero.runs }} <strong>{{ .job }}</strong></p>{{ end }}
+      </div>
+    {{ end }}
+  </div>
+</div>

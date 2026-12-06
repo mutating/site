@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+from io import BytesIO
 
 import pytest
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import Browser, expect
 
 from conftest import DriverFactory
@@ -65,8 +67,8 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
                 problems.push('A CI connection crosses the busy laptop');
             }
           }
-          const heroLabels = [...root.querySelectorAll(
-            '.compute-grid-source,.compute-grid-device')];
+          const heroLabels = [...root.querySelectorAll('.compute-grid-source,.compute-grid-device')]
+            .filter(el => el.getClientRects().length && Number(getComputedStyle(el).opacity) > 0);
           for (const route of root.querySelectorAll('[data-hero-route]')) {
             const length = route.getTotalLength();
             const start = route.getPointAtLength(0), end = route.getPointAtLength(length);
@@ -87,7 +89,7 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
               if (box.height > 30) problems.push('Device label obscures too much of the globe');
               for (const pin of root.querySelectorAll('[data-hero-pin]')) {
                 if (Number(getComputedStyle(pin).opacity) < .5) continue;
-                const point = pin.getBoundingClientRect();
+                const point = pin.querySelector('.p-pin').getBoundingClientRect();
                 if (Math.min(box.right, point.right) - Math.max(box.left, point.left) > 2 &&
                     Math.min(box.bottom, point.bottom) - Math.max(box.top, point.top) > 2)
                   problems.push(`Device label covers visible node ${pin.dataset.heroPin}`);
@@ -105,13 +107,17 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
         assert not problems, f"{language}/{theme}/{width}px: {problems}"
 
 
-def test_compute_globe_labels_follow_nodes_and_dim_on_the_far_side(driver: DriverFactory) -> None:
+def test_compute_globe_labels_follow_nodes_and_disappear_on_the_far_side(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     grip = page.locator('[data-globe-grip]')
     expect(grip).to_be_visible()
     pin = page.locator('[data-hero-pin="A"]')
     card = page.locator('[data-hero-device="A"]')
+    expect(pin.locator(".p-glyph")).to_be_visible()
+    cap_color = pin.locator(".p-pin").evaluate("el => getComputedStyle(el).backgroundColor")
+    assert cap_color != "rgba(0, 0, 0, 0)"
+    expect(card.locator(".p-tag")).to_have_css("background-color", cap_color)
     initial_pin = pin.bounding_box()
     initial_card = card.bounding_box()
     assert initial_pin and initial_card
@@ -119,13 +125,16 @@ def test_compute_globe_labels_follow_nodes_and_dim_on_the_far_side(driver: Drive
     rear_pins = page.locator('[data-hero-pin][data-hero-rear]')
     expect(rear_pins).to_have_count(2)
     for rear_pin in rear_pins.all():
-        expect(rear_pin).to_have_css("opacity", "0.26")
+        expect(rear_pin).to_have_css("opacity", "0")
+        key = rear_pin.get_attribute("data-hero-pin")
+        expect(page.locator(f'[data-hero-device="{key}"]')).to_have_css("opacity", "0")
 
     grip.focus()
-    for _ in range(12):
+    # At 165° both rear cities have cleared the limb.
+    for _ in range(11):
         page.keyboard.press("ArrowRight")
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    page.wait_for_function("getComputedStyle(document.querySelector('[data-hero-pin=A]')).opacity < .4")
+    expect(pin).to_have_css("opacity", "0")
     far_pin = pin.bounding_box()
     far_card = card.bounding_box()
     assert far_pin and far_card
@@ -133,25 +142,54 @@ def test_compute_globe_labels_follow_nodes_and_dim_on_the_far_side(driver: Drive
     assert abs(far_card["x"] - initial_card["x"]) > 20
     assert abs((far_card["x"] - initial_card["x"]) - (far_pin["x"] - initial_pin["x"])) < 20
     assert card.evaluate("el => getComputedStyle(el).color") != initial_color
-    assert float(card.evaluate("el => getComputedStyle(el).opacity")) < .3
+    expect(card).to_have_css("opacity", "0")
     for rear_pin in rear_pins.all():
         expect(rear_pin).to_have_css("opacity", "1")
     assert card.evaluate("el => { const t = new DOMMatrix(getComputedStyle(el).transform); return t.is2D && t.a === 1 && t.b === 0 && t.c === 0 && t.d === 1; }")
     expect(page.locator('[data-hero-pulse]')).to_have_attribute("visibility", "hidden")
 
 
-@pytest.mark.parametrize("width", [280, 1440])
-def test_compute_globe_labels_do_not_jump_between_sides(driver: DriverFactory, width: int) -> None:
+@pytest.mark.parametrize("width", [320, 1200])
+def test_compute_globe_labels_stay_attached_after_resizing_while_scrolled(driver: DriverFactory, width: int) -> None:
+    page = driver(initial_path="/ru/products/compute/", viewport=(1440, 900), reduced_motion="reduce")
+    expect(page.locator("[data-globe-rendered]")).to_be_visible()
+    page.evaluate("() => document.fonts.ready")
+    page.evaluate("window.scrollTo({top: 1100, behavior: 'instant'})")
+    page.set_viewport_size({"width": width, "height": 900})
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+
+    offsets = page.locator("[data-hero-pin]").evaluate_all("""pins => pins.map(pin => {
+      const box = pin.getBoundingClientRect();
+      const label = document.querySelector(`[data-hero-device="${pin.dataset.heroPin}"]`).getBoundingClientRect();
+      return [pin.dataset.heroPin, (label.top + label.height / 2) - (box.top + box.height / 2)];
+    })""")
+    for key, vertical_offset in offsets:
+        assert abs(vertical_offset) < 1, f"Caption {key} drifted {vertical_offset:.1f}px from its pin"
+
+
+@pytest.mark.parametrize("width", [280, 390, 1440])
+def test_compute_globe_labels_stay_joined_and_turn_inward_at_the_edge(driver: DriverFactory, width: int) -> None:
     page = driver(initial_path="/products/compute/", viewport=(width, 1000), reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     grip = page.locator('[data-globe-grip]')
     grip.focus()
     positions = """() => [...document.querySelectorAll('[data-hero-pin]')].map(pin => {
       const card = document.querySelector(`[data-hero-device="${pin.dataset.heroPin}"]`);
-      const point = pin.getBoundingClientRect(), label = card.getBoundingClientRect();
+      const point = pin.querySelector('.p-glyph').getBoundingClientRect();
+      const cap = pin.querySelector('.p-pin').getBoundingClientRect();
+      const label = card.getBoundingClientRect();
+      const frame = pin.closest('[data-hero-grid]').getBoundingClientRect();
+      const onRight = label.left >= point.right;
       return {
         key: pin.dataset.heroPin,
+        onRight,
+        seam: onRight ? label.left - cap.right : cap.left - label.right,
+        roomOnOtherSide: onRight ? cap.left - frame.left : frame.right - cap.right,
+        naturalWidth: card.offsetWidth,
         pin: [point.x + point.width / 2, point.y + point.height / 2],
+        pinRect: [cap.x, cap.y, cap.width, cap.height],
+        pinVisible: Number(getComputedStyle(pin).opacity) >= .5,
         label: [label.x + label.width / 2, label.y + label.height / 2],
         rect: [label.x, label.y, label.width, label.height],
         readable: Number(getComputedStyle(card).opacity) > .65,
@@ -165,11 +203,22 @@ def test_compute_globe_labels_do_not_jump_between_sides(driver: DriverFactory, w
         for before, after in zip(previous, current):
             pin_movement = math.dist(before["pin"], after["pin"])
             label_movement = math.dist(before["label"], after["label"])
-            assert label_movement <= pin_movement * 1.25 + .5
+            if before["onRight"] == after["onRight"]:
+                assert label_movement <= pin_movement * 1.25 + .5
+            else:
+                # The old side would clip a full-width caption at the frame edge.
+                assert after["roomOnOtherSide"] < after["naturalWidth"] + 6
+            assert -2 <= after["seam"] <= 1
+            assert abs(after["label"][1] - after["pin"][1]) <= 1
         readable = [node for node in current if node["readable"]]
         for index, a in enumerate(readable):
+            ax, ay, aw, ah = a["rect"]
+            for pin in (node for node in current if node["pinVisible"]):
+                px, py, pw, ph = pin["pinRect"]
+                covers_pin = (min(ax + aw, px + pw) - max(ax, px) > 2 and
+                              min(ay + ah, py + ph) - max(ay, py) > 2)
+                assert not covers_pin, f"Globe label {a['key']} covers device {pin['key']}"
             for b in readable[index + 1:]:
-                ax, ay, aw, ah = a["rect"]
                 bx, by, bw, bh = b["rect"]
                 overlaps = (min(ax + aw, bx + bw) - max(ax, bx) > 4 and
                             min(ay + ah, by + bh) - max(ay, by) > 4)
@@ -177,24 +226,94 @@ def test_compute_globe_labels_do_not_jump_between_sides(driver: DriverFactory, w
         previous = current
 
 
+def test_compute_globe_uses_canvas_when_webgl_reports_a_software_renderer(driver: DriverFactory) -> None:
+    # Some Chromium builds accept the performance-caveat flag on SwiftShader.
+    page = driver(initial_path="/products/compute/", reduced_motion="reduce", init_scripts=("""(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, ...options) {
+        if (type === 'webgl' && this.hasAttribute('data-globe-material')) {
+          return {
+            getExtension: name => name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null,
+            getParameter: key => key === 0x9246 ? 'ANGLE (Google, Vulkan, SwiftShader Device)' : null,
+          };
+        }
+        return getContext.call(this, type, ...options);
+      };
+    })()""",))
+    material = page.locator("[data-globe-rendered] [data-globe-material]")
+    expect(material).to_be_visible()
+    assert material.evaluate("canvas => !!canvas.getContext('2d')")
+
+
+def test_compute_jelly_surface_rotates_and_returns_to_its_original_view(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/", viewport=(1200, 900), reduced_motion="reduce")
+    material = page.locator("[data-globe-rendered] [data-globe-material]:visible")
+    expect(material).to_be_visible()
+    grip = page.locator("[data-globe-grip]")
+    grip.focus()
+
+    def surface() -> Image.Image:
+        # Sample the interior, with DOM markers and focus ring out of the way.
+        frame = material.screenshot(style="""
+            [data-hero-pin], [data-hero-device] { visibility: hidden !important }
+            [data-globe-grip] { outline: 0 !important }
+        """)
+        image = Image.open(BytesIO(frame)).convert("RGB")
+        w, h = image.size
+        return image.crop((w // 4, h // 4, w * 3 // 4, h * 3 // 4))
+
+    initial = surface()
+    for _ in range(6):
+        grip.press("ArrowRight")
+    turned = surface()
+    diff = ImageChops.difference(initial, turned)
+    assert max(ImageStat.Stat(diff).mean) > 8, "The material stayed fixed while the globe turned"
+    for _ in range(6):
+        grip.press("ArrowLeft")
+    diff = ImageChops.difference(initial, surface())
+    assert max(ImageStat.Stat(diff).mean) < 1, "Reversing the turn should restore the same folds"
+
+
+def test_compute_globe_rebounds_after_a_click_between_frames(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
+    expect(page.locator("[data-globe-rendered]")).to_be_visible()
+    pin = page.locator('[data-hero-pin="A"]')
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
+    page.emulate_media(reduced_motion="no-preference")
+    page.clock.run_for(32)
+    before = pin.bounding_box()
+    assert before
+    # The clock stays paused through both button events. This land marker
+    # below the equator visibly follows the indentation, then springs back.
+    page.mouse.click(before["x"] + before["width"] / 2, before["y"] + before["height"] / 2)
+    page.clock.run_for(64)
+    pressed = pin.bounding_box()
+    page.clock.run_for(144)
+    rebound = pin.bounding_box()
+    assert pressed and rebound
+    assert pressed["y"] < before["y"] - 2
+    assert rebound["y"] > before["y"] + .3
+
+
 def test_compute_globe_spins_after_drag_and_pulses_only_to_available_devices(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/", viewport=(1440, 1000))
     grip = page.locator('[data-globe-grip]')
     expect(grip).to_be_visible()
-    mesh = page.locator('[data-globe-front]')
+    pin = page.locator('[data-hero-pin="A"]')
     box = grip.bounding_box()
     assert box
     cx = box["x"] + box["width"] / 2
     cy = box["y"] + box["height"] / 2
     page.mouse.move(cx - 65, cy)
     page.mouse.down()
-    before = mesh.get_attribute("d")
+    before = pin.get_attribute("style")
     page.mouse.move(cx + 70, cy + 35, steps=10)
-    expect(mesh).not_to_have_attribute("d", before or "")
+    expect(pin).not_to_have_attribute("style", before or "")
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    dragged = mesh.get_attribute("d")
+    dragged = pin.get_attribute("style")
     page.mouse.up()
-    expect(mesh).not_to_have_attribute("d", dragged or "")
+    expect(pin).not_to_have_attribute("style", dragged or "")
     destinations = page.evaluate("""() => new Promise(resolve => {
       const pulse = document.querySelector('[data-hero-pulse]'), targets = new Set();
       const read = () => {
@@ -234,7 +353,9 @@ def test_compute_globe_flick_keeps_moving_and_loses_momentum(driver: DriverFacto
     cy = box["y"] + box["height"] / 2
     page.mouse.move(cx - 70, cy)
     page.mouse.down()
-    page.mouse.move(cx + 70, cy + 25, steps=10)
+    # Send the flick in one sweep. Ten frame-paced moves can take over a
+    # second on software WebGL, turning the gesture into a slow drag.
+    page.mouse.move(cx + 70, cy + 25)
     page.mouse.up()
     distances = page.evaluate("""async () => {
       const pins = [...document.querySelectorAll('[data-hero-pin]')];
@@ -260,9 +381,10 @@ def test_compute_globe_flick_keeps_moving_and_loses_momentum(driver: DriverFacto
 
     page.emulate_media(reduced_motion="reduce")
     page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-    mesh = page.locator('[data-globe-front]').get_attribute("d")
+    pin = page.locator('[data-hero-pin="A"]')
+    stopped = pin.get_attribute("style")
     page.wait_for_timeout(150)
-    expect(page.locator('[data-globe-front]')).to_have_attribute("d", mesh or "")
+    expect(pin).to_have_attribute("style", stopped or "")
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -685,5 +807,14 @@ def test_compute_content_and_all_prices_work_without_javascript(
         page.keyboard.press("Enter")
         expect(question.locator('.compute-faq__answer')).to_be_visible()
         expect(page.locator('.compute-faq__item[open]')).to_have_count(1)
+
+        pin = page.locator('[data-hero-pin="A"]')
+        name = pin.get_attribute("data-device-name")
+        assert name
+        assert name in pin.evaluate("el => getComputedStyle(el, '::after').content")
+        page.set_viewport_size({"width": 320, "height": 800})
+        compact_name = page.locator('[data-hero-device="A"] .p-name')
+        expect(compact_name).to_be_visible()
+        expect(compact_name).to_have_text(name)
     finally:
         context.close()
