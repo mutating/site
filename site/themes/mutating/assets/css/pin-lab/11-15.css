@@ -1,0 +1,235 @@
+/* 11 — Пломба */
+[data-pin-style="11"] .p-pin {
+  width: 26px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  color: #fff0d3;
+  filter: drop-shadow(0 1px 1px #3c102990);
+}
+[data-pin-style="11"] .p-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 44% 52% 39% 48% / 47% 38% 54% 44%;
+  background: radial-gradient(ellipse at 32% 19%, #ffb3ac, transparent 48%),
+    linear-gradient(139deg, var(--pin-accent), #70202d 65%, #dd837d);
+  box-shadow: inset 1px 1px 0 #ffe1bca8, inset -1px -2px 0 #661525;
+}
+[data-pin-style="11"] .p-glyph {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid #722435;
+  border-radius: 50%;
+  background: #721b3380;
+  box-shadow: inset 0 1px 1px #4d102c, 0 1px 0 #ffccaa86;
+  font: italic 700 12px/1 "Spectral", Georgia, serif;
+  text-shadow: 0 1px #59202e;
+}
+[data-pin-style="11"] .p-tag {
+  align-items: center;
+  min-height: 21px;
+  padding: 2px 10px;
+  color: #422a21;
+  background: linear-gradient(174deg, #fff8e4, #f4dfb7);
+  box-shadow: inset 0 1px #fff9e8, inset 0 -2px #d9b98d;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 50%, 100% 100%, 0 100%, 3px 50%);
+  font: 700 13px/1.15 "Spectral", Georgia, serif;
+  white-space: nowrap;
+}
+[data-pin-style="11"] .p-tag svg { display: none; }
+
+/* 12 — Пиксель */
+[data-pin-style="12"] .p-pin {
+  width: 23px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  filter: drop-shadow(1px 2px 0 #251437);
+}
+[data-pin-style="12"] .p-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(130deg, #623a86, #211731 75%);
+  clip-path: polygon(0 4px, 4px 4px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 4px,
+    100% 4px, 100% 16px, calc(100% - 4px) 16px, calc(100% - 4px) 20px,
+    14px 20px, 14px 24px, 9px 24px, 9px 20px, 4px 20px, 4px 16px, 0 16px);
+}
+[data-pin-style="12"] .p-glyph {
+  position: relative;
+  align-self: flex-start;
+  margin-top: 4px;
+  color: #ceff98;
+  font: 800 12px/1 var(--font-geist-mono, monospace), monospace;
+}
+[data-pin-style="12"] .p-tag {
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px;
+  border: 2px solid #2b1b39;
+  color: #221b30;
+  background: #d9f4b4;
+  box-shadow: 2px 2px 0 #36263e;
+  font: 650 11px/1.1 var(--font-geist-mono, monospace), monospace;
+  white-space: nowrap;
+}
+[data-pin-style="12"] .p-tag svg { display: none; }
+[data-pin-style="12"] .p-tag::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  clip-path: polygon(0 0, 3px 0, 3px 2px, 5px 2px, 5px 4px, 3px 4px, 3px 6px, 0 6px);
+}
+
+/* 13 — Пилюля */
+[data-pin-style="13"] .p-pin {
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+}
+[data-pin-style="13"] .p-pin::before {
+  content: "";
+  position: absolute;
+  width: 23px;
+  height: 12px;
+  transform: rotate(-40deg);
+  border: 1px solid #513346;
+  border-radius: 9px;
+  background: linear-gradient(175deg, #ffffff96, transparent 50%, #39253938),
+    linear-gradient(90deg, #fff9df 49%, #9b727c 49% 53%, var(--pin-accent) 53%);
+  box-shadow: 0 1px 2px #49213c94, inset 0 1px #ffffffa6;
+}
+[data-pin-style="13"] .p-glyph {
+  position: relative;
+  transform: translate(-4px, 3px) rotate(-40deg);
+  color: #4d3150;
+  font: 750 8px/1 var(--font-geist-mono, monospace), monospace;
+}
+[data-pin-style="13"] .p-tag {
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid #633b50;
+  border-radius: 3px 9px 9px 3px;
+  color: #382837;
+  background: #fff9ed;
+  box-shadow: 0 1px 2px #49213c55;
+  gap: 0;
+  white-space: nowrap;
+}
+[data-pin-style="13"] .p-key {
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  padding: 0 3px;
+  border-right: 1px solid #512b42;
+  color: white;
+  background: color-mix(in srgb, var(--pin-accent) 60%, #462343);
+  font: 650 10px/1 var(--font-geist-mono, monospace), monospace;
+}
+[data-pin-style="13"] .p-tag svg { display: none; }
+[data-pin-style="13"] .p-name { padding: 4px 7px 4px 5px; font-size: 12px; font-weight: 650; line-height: 1; }
+
+/* 14 — Флюгер */
+[data-pin-style="14"] .p-pin {
+  width: 25px;
+  height: 27px;
+  color: #302620;
+  filter: drop-shadow(0 1px 1px #2f182a99);
+}
+[data-pin-style="14"] .p-pin::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 1px;
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  background: #342127;
+  box-shadow: -1px 0 #ffedc7;
+}
+[data-pin-style="14"] .p-glyph {
+  position: absolute;
+  top: 2px;
+  left: 9px;
+  width: 16px;
+  height: 11px;
+  box-sizing: border-box;
+  padding-left: 2px;
+  color: #37252a;
+  background: #ffe28a;
+  clip-path: polygon(0 0, 100% 22%, 0 100%);
+  font: 800 7px/9px var(--font-geist-mono, monospace), monospace;
+  text-align: left;
+}
+[data-pin-style="14"] .p-pin::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 20px;
+  width: 5px;
+  height: 3px;
+  border-radius: 50%;
+  background: #402329;
+}
+[data-pin-style="14"] .p-tag {
+  align-items: center;
+  padding: 3px 11px 3px 6px;
+  border-left: 2px solid #553531;
+  background: linear-gradient(100deg, #ffdf7d 0%, #fff2c4 86%, #ffdd8e);
+  color: #3d2822;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 50%, 100% 100%, 0 100%);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+[data-pin-style="14"] .p-tag svg { display: none; }
+
+/* 15 — Фокус */
+[data-pin-style="15"] .p-pin {
+  --corner: linear-gradient(#fff8eb, #fff8eb);
+  width: 23px;
+  height: 23px;
+  align-items: center;
+  justify-content: center;
+  background:
+    left top / 7px 2px var(--corner), left top / 2px 7px var(--corner),
+    right top / 7px 2px var(--corner), right top / 2px 7px var(--corner),
+    left bottom / 7px 2px var(--corner), left bottom / 2px 7px var(--corner),
+    right bottom / 7px 2px var(--corner), right bottom / 2px 7px var(--corner);
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 1px 1px #221921);
+}
+[data-pin-style="15"] .p-glyph {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px #2e1b25;
+  font-size: 0;
+}
+[data-pin-style="15"] .p-tag {
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  color: #fff9e9;
+  background: #211924f2;
+  box-shadow: inset 0 1px #fff7, inset 0 -1px #fff3;
+  font: 500 11px/1.15 var(--font-geist-mono, monospace), monospace;
+  white-space: nowrap;
+}
+[data-pin-style="15"] .p-key {
+  display: inline;
+  color: #bef5c6;
+  padding-right: 4px;
+  border-right: 1px solid #c5c8bf7d;
+  font-weight: 700;
+}
+[data-pin-style="15"] .p-tag svg { display: none; }

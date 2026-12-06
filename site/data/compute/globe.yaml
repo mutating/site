@@ -1,0 +1,13 @@
+# Initial view of the map, in degrees, shared by the poster pins and the trackball.
+tilt: -18
+pitch: -16.04281826
+
+# Illustrative device locations, keyed by the same IDs in both translations.
+locations:
+  A: {latitude: -15.794, longitude: -47.883}  # Brasília
+  B: {latitude: -26.204, longitude: 28.047}   # Johannesburg
+  C: {latitude: 51.169, longitude: 71.449}    # Astana
+  D: {latitude: 9.08, longitude: 7.40}        # Abuja
+  E: {latitude: 40.417, longitude: -3.704}    # Madrid
+  F: {latitude: -23.70, longitude: 133.88}    # Alice Springs
+  G: {latitude: 43.62, longitude: -116.20}    # Boise

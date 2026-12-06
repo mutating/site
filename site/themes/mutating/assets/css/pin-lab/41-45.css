@@ -1,0 +1,150 @@
+/* The pin stays at the projected coordinate. Mirror only the join when the
+   caption sits on its left. The small catalogue samples read left to right. */
+:is([data-pin-style="41"], [data-pin-style="42"], [data-pin-style="43"], [data-pin-style="44"], [data-pin-style="45"]) { --globe-joined: 1; }
+:is([data-pin-style="41"], [data-pin-style="42"], [data-pin-style="43"], [data-pin-style="44"], [data-pin-style="45"]) .lab-sample {
+  flex-direction: row;
+  gap: 0;
+}
+:is([data-pin-style="41"], [data-pin-style="42"], [data-pin-style="43"], [data-pin-style="44"], [data-pin-style="45"]) .lab-sample .p-pin { z-index: 1; }
+:is([data-pin-style="41"], [data-pin-style="42"], [data-pin-style="43"], [data-pin-style="44"], [data-pin-style="45"]) .p-tag > svg { display: none; }
+
+/* 41. A single high-contrast lozenge with the location in its end cap. */
+[data-pin-style="41"] { --globe-inline-gap: 9px; }
+[data-pin-style="41"] :is(.p-pin, .p-tag) {
+  height: 20px;
+  color: var(--pin-paper);
+  background: var(--pin-ink);
+}
+[data-pin-style="41"] .p-pin { width: 20px; border-radius: 10px 2px 2px 10px; }
+[data-pin-style="41"] [data-caption-side="left"] .p-pin { border-radius: 2px 10px 10px 2px; }
+[data-pin-style="41"] .p-glyph {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--pin-paper);
+  border-radius: 50%;
+  font-size: 0;
+  background: var(--pin-accent);
+}
+[data-pin-style="41"] .p-tag {
+  padding: 0 8px 0 2px;
+  border-radius: 0 10px 10px 0;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+[data-pin-style="41"] [data-caption-side="left"] .p-tag {
+  padding-inline: 8px 2px;
+  border-radius: 10px 0 0 10px;
+}
+[data-pin-style="41"] .lab-sample .p-tag { margin-left: -1px; }
+
+/* 42. Match the scale change between the cost calculator's figure and unit. */
+[data-pin-style="42"] { --globe-inline-gap: 11px; }
+[data-pin-style="42"] :is(.p-pin, .p-tag) { height: 24px; background: var(--pin-paper); }
+[data-pin-style="42"] .p-pin {
+  width: 24px;
+  border-radius: 4px 0 0 4px;
+  color: color-mix(in srgb, var(--pin-accent) 78%, var(--pin-ink));
+  font: 780 22px/1 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.06em;
+}
+[data-pin-style="42"] [data-caption-side="left"] .p-pin { border-radius: 0 4px 4px 0; }
+[data-pin-style="42"] .p-tag {
+  align-items: end;
+  padding: 0 6px 4px 3px;
+  border-radius: 0 4px 4px 0;
+  color: var(--pin-ink);
+  font-weight: 680;
+  letter-spacing: -.04em;
+}
+[data-pin-style="42"] [data-caption-side="left"] .p-tag {
+  padding-inline: 6px 3px;
+  border-radius: 4px 0 0 4px;
+}
+[data-pin-style="42"] .lab-sample .p-tag { margin-left: -1px; }
+
+/* 43. Let the map show through a narrow curved opening around the device. */
+[data-pin-style="43"] { --globe-inline-gap: 1px; }
+[data-pin-style="43"] .p-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--pin-paper);
+  background: var(--pin-ink);
+}
+[data-pin-style="43"] .p-glyph { display: none; }
+[data-pin-style="43"] .p-pin > .p-device-icon { display: grid; place-items: center; }
+[data-pin-style="43"] .p-device-icon > svg { display: block; width: 15px; height: 15px; }
+[data-pin-style="43"] .p-tag {
+  height: 20px;
+  border-radius: 0 6px 6px 0;
+  padding: 0 7px 0 15px;
+  background: var(--pin-paper);
+  mask-image: radial-gradient(circle at -1px 50%, transparent 12px, black 13px);
+  font-weight: 620;
+  letter-spacing: -.025em;
+}
+[data-pin-style="43"] [data-caption-side="left"] .p-tag {
+  padding-inline: 7px 15px;
+  border-radius: 6px 0 0 6px;
+  mask-image: radial-gradient(circle at calc(100% + 1px) 50%, transparent 12px, black 13px);
+}
+[data-pin-style="43"] .lab-sample .p-tag { margin-left: -10px; }
+
+/* 44. The map point drops onto the shared typographic baseline. */
+[data-pin-style="44"] { --globe-inline-gap: 5px; }
+[data-pin-style="44"] :is(.p-pin, .p-tag) { height: 18px; }
+[data-pin-style="44"] .p-pin {
+  width: 12px;
+  background:
+    linear-gradient(var(--pin-ink), var(--pin-ink)) 50% 100% / 1px 50% no-repeat,
+    linear-gradient(var(--pin-ink), var(--pin-ink)) 100% 100% / 50% 1px no-repeat;
+}
+[data-pin-style="44"] [data-caption-side="left"] .p-pin { background-position: 50% 100%, 0 100%; }
+[data-pin-style="44"] .p-glyph {
+  width: 7px;
+  height: 7px;
+  font-size: 0;
+  background: var(--pin-ink);
+  box-shadow: 0 0 0 1px var(--pin-paper);
+}
+[data-pin-style="44"] .p-tag {
+  padding-inline: 2px;
+  border-bottom: 1px solid var(--pin-ink);
+  color: var(--pin-ink);
+  font-size: 12px;
+  font-weight: 630;
+  letter-spacing: -.025em;
+}
+[data-pin-style="44"] .p-name {
+  padding-inline: 2px;
+  background: color-mix(in srgb, var(--pin-paper) 94%, transparent);
+}
+[data-pin-style="44"] .lab-sample .p-tag { margin-left: -1px; }
+
+/* 45. The diagonal separator of a section index cuts across the entire join. */
+[data-pin-style="45"] { --globe-inline-gap: 8px; }
+[data-pin-style="45"] :is(.p-pin, .p-tag) { height: 20px; }
+[data-pin-style="45"] .p-pin {
+  width: 24px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--pin-accent) 85%, #271521);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  color: #fff7fb;
+  font: 650 12px/1 var(--lab-mono);
+}
+[data-pin-style="45"] [data-caption-side="left"] .p-pin {
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%);
+}
+[data-pin-style="45"] .p-tag {
+  padding-inline: 8px 6px;
+  border-radius: 3px;
+  background: var(--pin-paper);
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%);
+  font-weight: 630;
+  letter-spacing: -.03em;
+}
+[data-pin-style="45"] [data-caption-side="left"] .p-tag {
+  padding-inline: 6px 8px;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+[data-pin-style="45"] .lab-sample .p-tag { margin-left: -4px; }

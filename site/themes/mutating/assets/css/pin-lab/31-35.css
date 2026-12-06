@@ -1,0 +1,167 @@
+/* 31 · Host status dot and the quiet type beside it. */
+[data-pin-style="31"] .p-pin {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--pin-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 35%, transparent);
+}
+[data-pin-style="31"] .p-glyph,
+[data-pin-style="31"] .p-tag > svg { display: none; }
+[data-pin-style="31"] .p-tag {
+  padding: 2px 7px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  background: linear-gradient(to right, transparent, var(--surface) 6px,
+    var(--surface) calc(100% - 6px), transparent);
+}
+
+/* 32 · Thumb and track from the compute budget slider. */
+[data-pin-style="32"] .p-pin {
+  width: 26px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--pin-accent) 50%, var(--ink-muted) 50%);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+[data-pin-style="32"] .p-glyph {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--pin-accent);
+  font-size: 0;
+}
+[data-pin-style="32"] .p-tag {
+  gap: 8px;
+  padding: 3px 6px 4px;
+  border-bottom: 2px solid var(--pin-accent);
+  border-radius: 2px 2px 0 0;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+[data-pin-style="32"] .p-key {
+  display: inline;
+  color: var(--ink-muted);
+  font: 500 10px/1 var(--lab-mono);
+}
+[data-pin-style="32"] .p-tag > svg { display: none; }
+
+/* 33 · The resource ring paired with its chart legend. */
+[data-pin-style="33"] .p-pin {
+  width: 25px;
+  height: 25px;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+  background: conic-gradient(var(--pin-accent) 0 90deg, var(--line) 90deg);
+}
+[data-pin-style="33"] .p-glyph {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  font: 700 9px/1 var(--lab-mono);
+}
+[data-pin-style="33"] .p-tag {
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 720;
+  letter-spacing: -.045em;
+}
+[data-pin-style="33"] .p-tag::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pin-accent);
+}
+[data-pin-style="33"] .p-tag > svg { display: none; }
+
+/* 34 · The paired surfaces of the Compute pricing segment. */
+[data-pin-style="34"] .p-pin {
+  width: 24px;
+  height: 16px;
+  justify-content: flex-start;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+[data-pin-style="34"] .p-glyph {
+  display: grid;
+  place-items: center;
+  width: 11px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--bg);
+  font: 650 8px/1 var(--lab-mono);
+}
+[data-pin-style="34"] .p-pin::after {
+  content: "";
+  width: 3px;
+  height: 3px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--pin-accent);
+}
+[data-pin-style="34"] .p-tag {
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+}
+[data-pin-style="34"] .p-tag > svg {
+  width: 13px;
+  height: 13px;
+  margin-inline: 2px 1px;
+  color: var(--ink-muted);
+}
+[data-pin-style="34"] .p-name {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 11.5px;
+  font-weight: 680;
+  line-height: 1.15;
+}
+
+/* 35 · Featured plan surface and accent headline. */
+[data-pin-style="35"] .p-pin,
+[data-pin-style="35"] .p-tag {
+  border: 1px solid var(--pin-accent);
+  background: color-mix(in srgb, var(--pin-accent) 6%, var(--surface));
+}
+[data-pin-style="35"] .p-pin {
+  width: 24px;
+  height: 26px;
+  border-radius: 7px;
+}
+[data-pin-style="35"] .p-glyph {
+  color: color-mix(in srgb, var(--pin-accent) 65%, var(--ink));
+  font: 720 19px/1 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.06em;
+}
+[data-pin-style="35"] .p-tag {
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+[data-pin-style="35"] .p-tag > svg { color: var(--pin-muted); }

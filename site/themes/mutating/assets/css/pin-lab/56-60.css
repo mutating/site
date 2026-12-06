@@ -1,0 +1,192 @@
+/* The homepage ticker uses a tilted strip and a four-point separator. */
+[data-pin-style="56"] {
+  --globe-inline-gap: 14px;
+  --ticker-ink: #201018;
+  --ticker-star: polygon(50% 0, 57% 30%, 68% 42%, 100% 50%, 68% 58%, 57% 70%, 50% 100%, 43% 70%, 32% 58%, 0 50%, 32% 42%, 43% 30%);
+}
+[data-pin-style="56"] .p-pin { width: 24px; height: 24px; }
+[data-pin-style="56"] .p-pin::before,
+[data-pin-style="56"] .p-pin::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: var(--ticker-star);
+  background: #fff4f9;
+}
+[data-pin-style="56"] .p-pin::after { inset: 3px; background: var(--ticker-ink); }
+[data-pin-style="56"] .p-glyph,
+[data-pin-style="56"] .p-tag > svg { display: none; }
+[data-pin-style="56"] .p-tag {
+  gap: 6px;
+  padding: 3px 7px;
+  transform: rotate(-2deg);
+  background: var(--hot);
+  color: var(--ticker-ink);
+  font: 700 11px/1.15 var(--lab-mono);
+  letter-spacing: -.015em;
+}
+[data-pin-style="56"] .p-tag::after { content: "✦"; font-size: 9px; }
+
+/* A freestanding device and a centered figure caption, as on the mascot plate. */
+[data-pin-style="57"] .p-pin {
+  width: 25px;
+  height: 25px;
+  align-items: flex-start;
+  isolation: isolate;
+}
+[data-pin-style="57"] .p-glyph,
+[data-pin-style="57"] .p-tag > svg { display: none; }
+[data-pin-style="57"] .p-pin::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: 1px;
+  width: 24px;
+  height: 7px;
+  border: 1px solid var(--pin-ink);
+  border-radius: 50%;
+  background: var(--pin-soft);
+  box-shadow: 0 1px var(--pin-ink);
+}
+[data-pin-style="57"] .p-pin > .p-device-icon,
+[data-pin-style="57"] .p-device-icon svg { display: block; width: 21px; height: 21px; }
+[data-pin-style="57"] .p-device-icon svg {
+  color: var(--pin-ink);
+  fill: var(--pin-paper);
+  stroke-width: 2.2;
+}
+[data-pin-style="57"] .p-tag {
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 5px;
+  font: 650 11px/1.12 var(--lab-mono);
+  letter-spacing: .025em;
+  text-transform: uppercase;
+  color: var(--pin-ink);
+  background: var(--pin-paper);
+}
+[data-pin-style="57"] .p-tag::after {
+  content: "";
+  width: 12px;
+  height: 2px;
+  background: var(--pin-accent);
+}
+
+/* The equality sign between the terms of the containment formula. */
+[data-pin-style="58"] .p-pin {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--pin-ink);
+  border-radius: 5px;
+  color: var(--pin-ink);
+  background: var(--pin-paper);
+  font: 640 14px/1 var(--lab-mono);
+}
+[data-pin-style="58"] .p-tag {
+  gap: 4px;
+  padding: 2px;
+  border-radius: 2px;
+  background: var(--pin-paper);
+  color: var(--pin-ink);
+  font: 570 12px/1.1 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.025em;
+}
+[data-pin-style="58"] .p-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 3px;
+  font: 580 11px/1 var(--lab-mono);
+}
+[data-pin-style="58"] .p-key::after {
+  content: "=";
+  color: color-mix(in srgb, var(--pin-accent) 58%, var(--pin-ink));
+  font: 750 14px/1 var(--lab-mono);
+}
+[data-pin-style="58"] .p-name {
+  padding: 2px 4px;
+  border-radius: 2px;
+  background: var(--pin-soft);
+}
+[data-pin-style="58"] .p-tag > svg { display: none; }
+
+/* Opposing arrows from the two-sided human / robot panel. */
+[data-pin-style="59"] { --globe-inline-gap: 15px; }
+[data-pin-style="59"] .p-pin { width: 25px; height: 20px; }
+[data-pin-style="59"] .p-glyph { display: none; }
+[data-pin-style="59"] .p-pin::before,
+[data-pin-style="59"] .p-pin::after {
+  content: "";
+  position: absolute;
+  width: 22px;
+  height: 11px;
+  clip-path: polygon(0 22%, 69% 22%, 69% 0, 100% 50%, 69% 100%, 69% 78%, 0 78%);
+}
+[data-pin-style="59"] .p-pin::before { top: 0; right: 0; background: var(--pin-ink); }
+[data-pin-style="59"] .p-pin::after { bottom: 0; left: 0; transform: rotate(180deg); background: var(--pin-paper); }
+[data-pin-style="59"] .p-tag {
+  gap: 5px;
+  padding: 3px 5px 3px 6px;
+  border: 1px solid var(--pin-paper);
+  border-radius: 5px;
+  background: var(--pin-ink);
+  color: var(--pin-paper);
+  font: 700 12px/1 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.035em;
+}
+[data-pin-style="59"] .p-name { order: -1; }
+[data-pin-style="59"] .p-tag::before {
+  content: "⇄";
+  color: color-mix(in srgb, var(--hot) 68%, var(--pin-paper));
+  font: 650 15px/.82 var(--font-geist-sans), sans-serif;
+}
+[data-pin-style="59"] .p-tag > svg { width: 13px; height: 13px; stroke-width: 2; }
+
+/* One sample of the complexity graph, with a point on the actual curve. */
+[data-pin-style="60"] {
+  --globe-inline-gap: 15px;
+  --sample-curve: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 22'%3E%3Cpath d='M1 20C7 20 8 11 14 11S23 9 27 2' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+[data-pin-style="60"] .p-pin { width: 28px; height: 22px; }
+[data-pin-style="60"] .p-pin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--pin-accent) 7%, #fff5fa);
+  mask: var(--sample-curve) center / contain no-repeat;
+}
+[data-pin-style="60"] .p-pin::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--pin-paper);
+  border-radius: 50%;
+  background: var(--pin-accent);
+  box-shadow: 0 0 0 1px var(--pin-ink);
+}
+[data-pin-style="60"] .p-glyph,
+[data-pin-style="60"] .p-tag > svg { display: none; }
+[data-pin-style="60"] .p-tag {
+  padding: 1px 3px;
+  color: var(--pin-ink);
+  font: 620 11.5px/1.2 var(--lab-mono);
+  letter-spacing: -.035em;
+  isolation: isolate;
+}
+[data-pin-style="60"] .p-name {
+  color: color-mix(in srgb, var(--pin-accent) 45%, var(--pin-ink));
+  background: var(--pin-paper);
+  box-shadow: 2px 0 var(--pin-paper), -2px 0 var(--pin-paper);
+}
+[data-pin-style="60"] .p-tag::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 2px;
+  width: 24px;
+  height: 4px;
+  border-block-end: 1.5px solid var(--pin-ink);
+  border-inline-end: 1.5px solid var(--pin-ink);
+  border-radius: 0 0 100% 0;
+  box-shadow: 0 1px var(--pin-paper);
+}

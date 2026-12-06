@@ -1,0 +1,20 @@
+{{- /* The atlas has north at the top and Greenwich at its centre. */ -}}
+{{- $radians := div math.Pi 180.0 -}}
+{{- $lat := mul .location.latitude $radians -}}
+{{- $lon := mul .location.longitude $radians -}}
+{{- $x := mul (math.Cos $lat) (math.Sin $lon) -}}
+{{- $y := mul -1 (math.Sin $lat) -}}
+{{- $z := mul (math.Cos $lat) (math.Cos $lon) -}}
+
+{{- /* Project the same surface point onto the still frame before JS starts. */ -}}
+{{- $pitch := mul .globe.pitch $radians -}}
+{{- $tilt := mul .globe.tilt $radians -}}
+{{- $pitchedY := sub (mul $y (math.Cos $pitch)) (mul $z (math.Sin $pitch)) -}}
+{{- $depth := add (mul $y (math.Sin $pitch)) (mul $z (math.Cos $pitch)) -}}
+{{- $viewX := sub (mul $x (math.Cos $tilt)) (mul $pitchedY (math.Sin $tilt)) -}}
+{{- $viewY := add (mul $x (math.Sin $tilt)) (mul $pitchedY (math.Cos $tilt)) -}}
+{{- return (dict
+  "surface" (printf "%.8f,%.8f,%.8f" $x $y $z)
+  "position" (printf "left:%.4f%%;top:%.4f%%" (add 50 (mul 42 $viewX)) (add 50 (mul 42 $viewY)))
+  "rear" (lt $depth 0)
+) -}}

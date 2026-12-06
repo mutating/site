@@ -1,0 +1,179 @@
+/* 21. Section index from the Compute security cards. */
+[data-pin-style="21"] .p-pin {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--pin-paper);
+  border-radius: 50%;
+  background: var(--pin-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pin-paper) 46%, transparent);
+}
+[data-pin-style="21"] .p-pin::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--pin-paper);
+}
+[data-pin-style="21"] .p-glyph,
+[data-pin-style="21"] .p-tag > svg { display: none; }
+[data-pin-style="21"] .p-tag {
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: var(--pin-paper);
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+[data-pin-style="21"] .p-key {
+  display: inline;
+  font: 650 10px/1 var(--lab-mono);
+  letter-spacing: .09em;
+  color: color-mix(in srgb, var(--pin-accent) 78%, var(--ink));
+}
+[data-pin-style="21"] .p-key::after { content: " /"; }
+
+/* 22. Display typography of the two-line hero heading. */
+[data-pin-style="22"] .p-pin {
+  width: 27px;
+  height: 27px;
+  font: 790 26px/.96 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.075em;
+}
+[data-pin-style="22"] .p-glyph,
+[data-pin-style="22"] .p-name {
+  color: var(--ink);
+  -webkit-text-stroke: 2.4px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="22"] .p-tag {
+  gap: 2px;
+  align-items: baseline;
+  padding-inline: 1px;
+  font: 720 13px/1.12 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.045em;
+}
+[data-pin-style="22"] .p-tag::after {
+  content: "";
+  width: 3px;
+  height: 3px;
+  background: var(--hot);
+  box-shadow: 0 0 0 1px var(--bg);
+}
+[data-pin-style="22"] .p-tag > svg { display: none; }
+
+/* 23. An inline superscript and a compact footnote. */
+[data-pin-style="23"] .p-pin { width: 22px; height: 22px; }
+[data-pin-style="23"] .p-pin::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 1.25px var(--bg);
+}
+[data-pin-style="23"] .p-glyph {
+  position: absolute;
+  left: 14px;
+  bottom: 13px;
+  font: 650 10px/1 var(--lab-mono);
+  -webkit-text-stroke: 2px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="23"] .p-tag {
+  gap: 2px;
+  padding: 3px 6px 2px 4px;
+  background: color-mix(in srgb, var(--bg) 95%, transparent);
+  border-top: 1px solid var(--ink);
+  font-weight: 510;
+  font-size: 11.5px;
+}
+[data-pin-style="23"] .p-key {
+  display: block;
+  align-self: flex-start;
+  font: 650 9px/1 var(--lab-mono);
+  color: color-mix(in srgb, var(--pin-accent) 72%, var(--ink));
+}
+[data-pin-style="23"] .p-tag > svg { display: none; }
+
+/* 24. The underlined secondary action next to Compute’s primary button. */
+[data-pin-style="24"] .p-pin { width: 24px; height: 24px; }
+[data-pin-style="24"] .p-glyph,
+[data-pin-style="24"] .p-tag > svg { display: none; }
+[data-pin-style="24"] .p-pin::before {
+  content: "↘";
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  color: var(--ink);
+  font: 700 21px/1 var(--font-geist-sans), sans-serif;
+  -webkit-text-stroke: 2.5px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="24"] .p-tag {
+  gap: 5px;
+  padding: 1px 2px;
+  font-weight: 680;
+  letter-spacing: -.025em;
+  -webkit-text-stroke: 2px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="24"] .p-name {
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--ink);
+  box-shadow: 0 1px var(--bg);
+}
+[data-pin-style="24"] .p-tag::after { content: "→"; color: color-mix(in srgb, var(--pin-accent) 76%, var(--ink)); }
+
+/* 25. The marginal folio and fine divider of an editorial item. */
+[data-pin-style="25"] .p-pin {
+  width: 22px;
+  height: 15px;
+  border-block-end: 1px solid var(--ink);
+  justify-content: flex-end;
+  box-shadow: 0 1px var(--bg);
+}
+[data-pin-style="25"] .p-pin::before {
+  content: "";
+  position: absolute;
+  bottom: -2px;
+  left: 5px;
+  width: 3px;
+  height: 6px;
+  background: var(--ink);
+  outline: 1px solid var(--bg);
+}
+[data-pin-style="25"] .p-glyph {
+  align-self: flex-start;
+  font: 550 10px/1 var(--lab-mono);
+  -webkit-text-stroke: 2px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="25"] .p-tag {
+  display: grid;
+  grid-template: 8px 14px / auto 1fr;
+  align-items: center;
+  gap: 1px 4px;
+  font: 600 12px/1.2 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.03em;
+}
+[data-pin-style="25"] .p-key {
+  display: block;
+  grid-area: 1 / 1;
+  color: var(--ink);
+  font: 550 9px/1 var(--lab-mono);
+  -webkit-text-stroke: 2px var(--bg);
+  paint-order: stroke fill;
+}
+[data-pin-style="25"] .p-tag::after {
+  content: "";
+  grid-area: 1 / 2;
+  height: 1px;
+  background: var(--ink);
+  box-shadow: 0 1px var(--bg);
+}
+[data-pin-style="25"] .p-name {
+  grid-area: 2 / 1 / 3 / -1;
+  padding-inline: 3px;
+  background: var(--surface);
+}
+[data-pin-style="25"] .p-tag > svg { display: none; }

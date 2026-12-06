@@ -1,0 +1,210 @@
+/* Catalog samples use the same anchor, run and caption as the live callouts. */
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) {
+  --globe-leader-stroke: var(--ink);
+}
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) .lab-sample {
+  --sample-run: clamp(10px, 1.3vw, 20px);
+  flex-direction: row;
+  gap: 0;
+}
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) .lab-sample::before {
+  content: "";
+  order: 1;
+  flex: 0 1 var(--sample-run);
+  min-width: 7px;
+  color: var(--globe-leader-stroke);
+}
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) .lab-sample .p-pin { top: 4px; }
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) .lab-sample .p-tag { top: -4px; order: 2; }
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="49"], [data-pin-style="50"]) .p-glyph,
+:is([data-pin-style="46"], [data-pin-style="47"], [data-pin-style="48"], [data-pin-style="50"]) .p-tag > svg { display: none; }
+
+/* 46. A double slash and a narrow line with the same cut at the outer end. */
+[data-pin-style="46"] {
+  --globe-leader: line;
+  --globe-leader-span: 21px;
+  --globe-leader-rise: 16px;
+}
+[data-pin-style="46"] .p-pin {
+  width: 14px;
+  height: 15px;
+  gap: 2px;
+  transform: skewX(-21deg);
+}
+[data-pin-style="46"] .p-pin::before,
+[data-pin-style="46"] .p-pin::after {
+  content: "";
+  width: 4px;
+  height: 100%;
+  background: var(--pin-ink);
+  outline: 1px solid var(--pin-paper);
+}
+[data-pin-style="46"] .p-pin::after { height: 9px; background: var(--pin-soft); align-self: flex-end; }
+[data-pin-style="46"] .p-tag {
+  padding: 3px 8px;
+  color: var(--pin-paper);
+  font-weight: 680;
+  letter-spacing: -.035em;
+}
+[data-pin-style="46"] .p-tag::before {
+  content: "";
+  position: absolute;
+  inset: 0 2px;
+  transform: skewX(-21deg);
+  background: var(--pin-ink);
+}
+[data-pin-style="46"] .p-name { position: relative; }
+[data-pin-style="46"] .lab-sample::before { border-top: 1px solid; transform: skewY(-23deg); }
+
+/* 47. Two registration corners frame a small, open-ended device record. */
+[data-pin-style="47"] {
+  --globe-leader: elbow;
+  --globe-leader-span: 22px;
+  --globe-leader-rise: 22px;
+}
+[data-pin-style="47"] .p-pin {
+  width: 15px;
+  height: 15px;
+  background:
+    linear-gradient(var(--pin-ink), var(--pin-ink)) left bottom / 100% 4px no-repeat,
+    linear-gradient(var(--pin-ink), var(--pin-ink)) left bottom / 4px 100% no-repeat;
+  filter: drop-shadow(0 1px 0 var(--pin-paper)) drop-shadow(1px -1px 0 var(--pin-paper));
+}
+[data-pin-style="47"] .p-pin::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  background: var(--pin-ink);
+}
+[data-pin-style="47"] .p-tag {
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--pin-paper) 94%, transparent);
+  font: 580 10.5px/1.1 var(--lab-mono);
+  letter-spacing: .02em;
+  text-transform: uppercase;
+}
+[data-pin-style="47"] .p-tag::before,
+[data-pin-style="47"] .p-tag::after {
+  content: "";
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border: solid var(--pin-ink);
+}
+[data-pin-style="47"] .p-tag::before { left: 0; bottom: 0; border-width: 0 0 1.5px 1.5px; }
+[data-pin-style="47"] .p-tag::after { right: 0; top: 0; border-width: 1.5px 1.5px 0 0; }
+[data-pin-style="47"] .lab-sample::before { height: 8px; border-top: 1px solid; border-left: 1px solid; }
+
+/* 48. The nine printer's dots open out into the callout's dotted rule. */
+[data-pin-style="48"] {
+  --globe-leader: line;
+  --globe-leader-span: 26px;
+  --globe-leader-rise: 10px;
+  --globe-leader-width: 2px;
+  --globe-leader-dash: 0.1 3.8;
+}
+[data-pin-style="48"] .p-pin {
+  width: 17px;
+  height: 17px;
+  background: radial-gradient(circle, var(--pin-ink) 0 1.5px, transparent 1.8px) 1px 1px / 5px 5px;
+  filter: drop-shadow(0 1px 0 var(--pin-paper));
+}
+[data-pin-style="48"] .p-tag {
+  padding: 1px 3px;
+  font: 720 13px/1.2 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.048em;
+  background: color-mix(in srgb, var(--pin-paper) 92%, transparent);
+}
+[data-pin-style="48"] .p-name { border-bottom: 2px dotted var(--pin-accent); }
+[data-pin-style="48"] .lab-sample::before { border-top: 2px dotted; transform: skewY(-23deg); }
+
+/* 49. A circular sweep and the icon at the rounded end of its caption. */
+[data-pin-style="49"] {
+  --globe-leader: curve;
+  --globe-leader-span: 25px;
+  --globe-leader-rise: 24px;
+  --globe-leader-width: 1.5px;
+}
+[data-pin-style="49"] .p-pin {
+  width: 19px;
+  height: 19px;
+  border: 2px solid var(--pin-ink);
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-35deg);
+  filter: drop-shadow(0 1px 0 var(--pin-paper));
+}
+[data-pin-style="49"] .p-pin::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pin-paper);
+  outline: 1px solid var(--pin-ink);
+}
+[data-pin-style="49"] .p-tag {
+  gap: 5px;
+  padding: 2px 3px 2px 7px;
+  border-radius: 2px 17px 17px 2px;
+  background: var(--pin-ink);
+  color: var(--pin-paper);
+  font-size: 12px;
+  font-weight: 520;
+  letter-spacing: -.015em;
+}
+[data-pin-style="49"] .p-tag > svg {
+  order: 1;
+  width: 16px;
+  height: 16px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--pin-soft);
+  color: var(--pin-ink);
+  stroke-width: 2;
+}
+[data-pin-style="49"] .lab-sample::before {
+  height: 8px;
+  border-top: 1.5px solid;
+  border-left: 1.5px solid;
+  border-top-left-radius: 100%;
+}
+
+/* 50. Two offset type blocks follow the levels of the benchmark mark. */
+[data-pin-style="50"] {
+  --globe-leader: step;
+  --globe-leader-span: 24px;
+  --globe-leader-rise: 20px;
+  --globe-leader-width: 1.5px;
+}
+[data-pin-style="50"] .p-pin {
+  width: 18px;
+  height: 15px;
+  background:
+    linear-gradient(var(--pin-ink), var(--pin-ink)) left bottom / 5px 5px no-repeat,
+    linear-gradient(var(--pin-ink), var(--pin-ink)) center bottom / 5px 10px no-repeat,
+    linear-gradient(var(--pin-ink), var(--pin-ink)) right bottom / 5px 15px no-repeat;
+  filter: drop-shadow(0 1px 0 var(--pin-paper)) drop-shadow(1px -1px 0 var(--pin-paper));
+}
+[data-pin-style="50"] .p-tag { gap: 0; align-items: center; padding-block: 2px; }
+[data-pin-style="50"] .p-key {
+  display: block;
+  transform: translateY(4px);
+  padding: 3px;
+  background: var(--pin-ink);
+  color: var(--pin-paper);
+  font: 600 9px/1 var(--lab-mono);
+}
+[data-pin-style="50"] .p-name {
+  padding: 3px 5px 4px;
+  background: var(--pin-paper);
+  color: var(--pin-ink);
+  font-weight: 700;
+  letter-spacing: -.04em;
+}
+[data-pin-style="50"] .lab-sample::before {
+  height: 9px;
+  background:
+    linear-gradient(currentColor, currentColor) left bottom / 52% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) right top / 52% 1.5px no-repeat;
+}
