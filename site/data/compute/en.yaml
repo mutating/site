@@ -6,8 +6,6 @@ hero:
   purpose: Connect your computers in a private compute network.
   description: Mutating Compute distributes jobs across your devices and your colleagues’ computers. For example, it
     can run builds and tests from GitHub Actions.
-  primary: Explore the platform
-  secondary: CI with GitHub Actions
   source: CI on your hardware
   pool: Your compute network
   rotate: Rotate the globe by dragging or using the arrow keys.
@@ -138,8 +136,6 @@ network:
     title: Spare capacity goes to the network.
   - number: '03'
     title: The command runs on a free machine.
-  - number: '04'
-    title: Pay for devices, not minutes.
 control:
   index: 03 / RESOURCE LIMITS
   heading: Resource limits
