@@ -13,7 +13,7 @@ async def test_actual_swift_rust_measurements_upload_and_replay(api, server, use
     """The real Swift binding executes Rust benchmarks, uploads each result through HTTP, and replays it with a stable database identity."""
     executable = os.environ.get("POWER_CELL_BENCHMARK_CLI")
     if not executable:
-        pytest.skip("Set POWER_CELL_BENCHMARK_CLI to the macOS powercell-dev executable")
+        pytest.skip("Set POWER_CELL_BENCHMARK_CLI to the macOS mutating-compute-dev executable")
     assert await asyncio.to_thread(Path(executable).is_file), (
         "Configured Swift benchmark client does not exist"
     )
@@ -58,6 +58,9 @@ async def test_actual_swift_rust_measurements_upload_and_replay(api, server, use
     assert process.returncode == 0, stderr.decode()
     assert b"Benchmark end-to-end check passed" in stdout
     rows = (await api.get(f"/v1/computers/{computer['id']}/benchmark-results")).json()
-    assert {"single_core", "multi_core"} <= {row["benchmark_name"] for row in rows}
+    assert {row["benchmark_name"] for row in rows} == {
+        "single_core", "multi_core", "memory_bandwidth", "memory_latency",
+    }
     assert len({row["id"] for row in rows}) == len(rows)
-    assert all(row["number"] > 0 and row["benchmarker_version"] for row in rows)
+    assert {row["benchmarker_version"] for row in rows} == {"0.0.10"}
+    assert all(row["number"] > 0 for row in rows)
