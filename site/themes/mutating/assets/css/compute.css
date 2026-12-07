@@ -60,18 +60,9 @@
 .compute-hero h1 em { margin-top: 5px; font-size: clamp(60px, 6.4vw, 104px); }
 :where(:lang(ru)) .compute-hero h1 { font-size: clamp(66px, 6.3vw, 104px); }
 :where(:lang(ru)) .compute-hero h1 em { font-size: inherit; }
-.compute-hero__purpose {
-  max-width: 620px;
-  margin: 24px 0 0;
-  font-size: clamp(20px, 1.62vw, 26px);
-  line-height: 1.28;
-  letter-spacing: -.035em;
-  font-weight: 690;
-  text-wrap: balance;
-}
 .compute-hero__lede {
   max-width: 560px;
-  margin: 14px 0 0;
+  margin: 24px 0 0;
   color: color-mix(in srgb, var(--ink-muted) 76%, var(--ink));
   font-size: clamp(16.5px, 1.15vw, 19px);
   line-height: 1.55;
@@ -748,7 +739,6 @@
     font-size: min(60px, 12cqi);
   }
   .compute-hero h1 em { margin-top: 3px; font-size: inherit; }
-  .compute-hero__purpose { font-size: clamp(20px, 2.4vw, 24px); }
   .compute-hero__lede { max-width: 650px; font-size: 16.5px; }
   .compute-hero__visual {
     width: calc(100% + 12px);
@@ -762,8 +752,7 @@
 @media (max-width: 560px) {
   .compute-hero { padding-top: 26px; }
   .compute-hero__body { gap: 24px; }
-  .compute-hero__purpose { margin-top: 20px; }
-  .compute-hero__lede { margin-top: 12px; }
+  .compute-hero__lede { margin-top: 20px; }
   .compute-hero__visual { margin-top: 6px; }
   .compute-grid-source { padding: 12px; }
 }
