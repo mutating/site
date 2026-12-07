@@ -1,27 +1,39 @@
 # Power Cell connection protocol
 
-The Mac creates a local UUIDv4 and uses it as the computer ID on each API.
+The agent creates a local UUIDv4 and uses it as the computer ID on each API.
 The computer ID identifies the scheduler entry. The agent bearer authorizes
 the agent, and `X-Agent-Session` identifies the session used by an operation.
 
-The API advertises `powercell.connection.v1` in `GET /v1/agent-capabilities`.
-During initial setup, the app checks this capability before signing in.
+`GET /v1/agent-capabilities` advertises `powercell.connection.v1` for existing
+bindings and `powercell.connection.v2` for registration with host inventory.
+The app checks for a connection marker before signing in and requires
+`powercell.connection.v2` before registration.
+The account request uses `protocol_version: 1` for the agent protocol.
+Registration requests missing both host fields receive
+`400 computer_host_inventory_required` so an older agent can keep its saved attempt.
 
 ## Connection
 
 Sign in with `POST /v1/auth/login`. Send an account-authorized
 `PUT /v1/computers/{computer_id}/connection` with `protocol_version: 1`,
 `expected_revision`, the inventory and the lowercase SHA-256 `credential_hash`.
-The Mac saves its random `agt_` bearer and the request before sending the PUT.
+The agent saves its random `agt_` bearer and the request before sending the PUT.
 Revision zero is the first connection. Use a read of `GET .../connection` to
 obtain the revision and connected status during reconnection or recovery.
 A computer counts as connected if it has an agent key or a password
 registration awaiting a pool. A management entry can still be available
 for connection.
 
+The inventory requires `host_os` and `host_architecture` for the device running
+the agent, and `os`, `architecture` and `runtime` for the task environment.
+For example, a Mac sends `macos` and `arm64` for the host and `linux`, `arm64`
+and `powercell-ubuntu-arm64-v1` for the bundled guest. The server keeps the host
+fields in the database. The server can fill both fields when a retry acknowledges
+a connection that was committed before the host inventory migration.
+
 The API commits the inventory, pool and key together and returns
 `{"computer_id":"…"}`. A retry with the same account, key and original revision
-returns that acknowledgment and leaves the saved inventory and pool intact.
+returns that acknowledgment and preserves the recorded inventory and pool.
 Inventory edits and pool moves use their management endpoints. Replacing an
 existing key requires owner recovery at the current revision from the conflict
 response or the connection endpoint.
@@ -85,7 +97,7 @@ measurements.
 
 ## Deployment
 
-Apply `throng-api migrate` through revision `0033` with the API stopped and
-a database backup. Check that the API advertises `powercell.connection.v1`.
+Apply `throng-api migrate` through revision `0037` with the API stopped and
+a database backup. Check that the API advertises `powercell.connection.v2`.
 Connect a Mac, run a task from its chosen pool, then unbind and reconnect it
 using the same installation UUID.

@@ -374,6 +374,9 @@ class Computer(Identity, Base):
     os: Mapped[str] = mapped_column(String(40))
     architecture: Mapped[str] = mapped_column(String(40))
     runtime: Mapped[str] = mapped_column(String(80))
+    # Registrations from before the host inventory was collected have unknown values.
+    host_os: Mapped[str | None] = mapped_column(String(40))
+    host_architecture: Mapped[str | None] = mapped_column(String(40))
     disk_bytes: Mapped[int] = mapped_column(BigInteger)
     reserved_disk: Mapped[int] = mapped_column(BigInteger, default=0)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

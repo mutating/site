@@ -57,6 +57,8 @@ HIDDEN = {
     "session_hash",
     "refresh_nonce",
     "unassigned_pool_revision",
+    "host_os",
+    "host_architecture",
 }
 
 

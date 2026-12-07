@@ -8,7 +8,7 @@ import pytest
 from fastapi import Request
 from sqlalchemy import select
 
-from throng_api import connections, powercell_schemas, workload_images
+from throng_api import connections, powercell_schemas
 from throng_api.models import (
     AgentCredential,
     AgentTask,
@@ -112,11 +112,9 @@ async def test_current_capacity_reports_require_the_image_inventory(
 
 
 async def test_connection_version_is_required(api, client):
-    """Advertise one connection format and reject other formats before reserving a UUID."""
+    """Advertise the existing connection lifecycle and the required inventory format."""
     capabilities = (await client.get("/v1/agent-capabilities")).json()["extensions"]
-    assert [name for name in capabilities if name.startswith("powercell.connection.")] == [
-        "powercell.connection.v1"
-    ]
+    assert {"powercell.connection.v1", "powercell.connection.v2"} <= set(capabilities)
     path = f"/v1/computers/{uuid4()}/connection"
     body = connection_payload(f"agt_{uuid4().hex}")
     version = body.pop("protocol_version")
@@ -130,19 +128,39 @@ async def test_connection_version_is_required(api, client):
     assert attached.status_code == 200, attached.text
 
 
-async def test_connection_keeps_the_advertised_guest_profile(api, client):
-    """Keep the default guest and its public schema aligned with capabilities.
+async def test_outdated_registration_format_preserves_an_existing_connection(api):
+    """Reject an outdated retry without triggering the old client's HTTP 422 cleanup."""
+    path = f"/v1/computers/{uuid4()}/connection"
+    body = connection_payload(f"agt_{uuid4().hex}")
+    attached = await api.put(path, json=body)
+    assert attached.status_code == 200, attached.text
 
-    An unsupported runtime, OS or architecture must fail validation without
-    reserving the UUID, and omitting all three fields still connects Ubuntu ARM64.
-    """
+    legacy_body = {
+        key: value for key, value in body.items() if key not in {"host_os", "host_architecture"}
+    }
+    legacy = await api.put(path, json=legacy_body)
+    assert legacy.status_code == 400, legacy.text
+    assert legacy.json()["code"] == "computer_host_inventory_required"
+    assert (await api.get(path)).json() == {"revision": 1, "connected": True}
+
+
+async def test_connection_requires_guest_and_host_metadata(api, client, app):
+    """Validate the complete inventory before reserving the UUID and persist both platforms."""
     guest = {"os": "linux", "architecture": "arm64", "runtime": "powercell-ubuntu-arm64-v1"}
+    host = {"host_os": "windows", "host_architecture": "x86_64"}
     capabilities = (await client.get("/v1/agent-capabilities")).json()
     assert capabilities["runtime"] == guest["runtime"]
 
     computer_id = str(uuid4())
     path = f"/v1/computers/{computer_id}/connection"
-    body = connection_payload(f"agt_{uuid4().hex}")
+    body = connection_payload(f"agt_{uuid4().hex}", **guest, **host)
+    for field in (*guest, *host):
+        rejected = await api.put(
+            path, json={key: value for key, value in body.items() if key != field}
+        )
+        assert rejected.status_code == 422, rejected.text
+        assert [error["loc"] for error in rejected.json()["detail"]] == [["body", field]]
+
     for field, unsupported in {
         "os": "windows",
         "architecture": "amd64",
@@ -150,19 +168,33 @@ async def test_connection_keeps_the_advertised_guest_profile(api, client):
     }.items():
         rejected = await api.put(path, json={**body, field: unsupported})
         assert rejected.status_code == 422, rejected.text
-        body.pop(field, None)
+    for field in host:
+        for invalid in (None, "", "  ", 42, "a" * 41):
+            rejected = await api.put(path, json={**body, field: invalid})
+            assert rejected.status_code == 422, rejected.text
+            assert [error["loc"] for error in rejected.json()["detail"]] == [["body", field]]
     assert (await api.get(path)).json() == {"revision": 0, "connected": False}
+    async with app.state.db.read() as session:
+        assert await session.get(Computer, computer_id) is None
 
     attached = await api.put(path, json=body)
     assert attached.status_code == 200, attached.text
+    assert attached.json() == {"computer_id": computer_id}
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, computer_id)
+        assert {field: getattr(row, field) for field in (*guest, *host)} == {**guest, **host}
+
     inventory = (await api.get(f"/v1/computers/{computer_id}")).json()
-    properties = (await client.get("/openapi.json")).json()["components"]["schemas"][
+    assert set(host).isdisjoint(inventory)
+    roster = (await api.get("/v1/connected-computers")).json()
+    assert [item["id"] for item in roster["items"]] == [computer_id]
+    assert set(host).isdisjoint(roster["items"][0])
+    schema = (await client.get("/openapi.json")).json()["components"]["schemas"][
         "ComputerConnection"
-    ]["properties"]
+    ]
+    assert set(guest) | set(host) <= set(schema["required"])
     for field, value in guest.items():
-        assert (
-            inventory[field] == properties[field]["default"] == properties[field]["const"] == value
-        )
+        assert inventory[field] == schema["properties"][field]["const"] == value
 
 
 async def test_connection_preserves_another_registered_guest(api, app, monkeypatch):
@@ -174,15 +206,15 @@ async def test_connection_preserves_another_registered_guest(api, app, monkeypat
     guest = {"runtime": "fixture-runtime", "os": "fixture-os", "architecture": "fixture-arch"}
     profile = GuestProfile(**guest)
     monkeypatch.setitem(POWERCELL_GUESTS, profile.runtime, profile)
-    monkeypatch.setattr(workload_images, "DEFAULT_POWERCELL_GUEST", profile)
     monkeypatch.setattr(connections, "DEFAULT_POWERCELL_GUEST", profile)
     schema = run_path(powercell_schemas.__file__)["ComputerConnection"]
     validated = schema.model_validate(connection_payload(f"agt_{uuid4().hex}", **guest))
-    fields = schema.model_json_schema()["properties"]
-    for field, value in guest.items():
+    definition = schema.model_json_schema()
+    fields = definition["properties"]
+    assert set(guest) <= set(definition["required"])
+    for field in guest:
         registered = {getattr(profile, field) for profile in POWERCELL_GUESTS.values()}
         assert set(fields[field]["enum"]) == registered
-        assert fields[field]["default"] == value
     capabilities = await api.get("/v1/agent-capabilities")
     assert capabilities.json()["runtime"] == profile.runtime
 
@@ -349,6 +381,8 @@ async def test_a_powercell_key_can_only_be_created_by_its_client(
         json={
             "os": guest.os,
             "architecture": guest.architecture,
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": guest.runtime,
             "cpu_millis": 2000,
             "memory_bytes": 4096,
@@ -640,7 +674,27 @@ async def test_task_history_follows_issuing_credential_across_agent_sessions(
     assert denied.status_code == 404, denied.text
 
 
-async def test_connection_replay_and_reattachment(client, api):
+async def test_connection_replay_saves_previously_unknown_host_inventory(api, app, bound_device):
+    """Finish an unacknowledged pre-migration connection with the newly reported host inventory."""
+    computer_id = bound_device.binding["computer_id"]
+    async with app.state.db.write() as session:
+        computer = await session.get(Computer, computer_id)
+        original_name = computer.name
+        computer.host_os = computer.host_architecture = None
+
+    host = {"host_os": "android", "host_architecture": "x86_64"}
+    payload = connection_payload(bound_device.binding["credential"], name="Retry name", **host)
+    response = await api.put(bound_device.path, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"computer_id": computer_id}
+    assert (await api.get(bound_device.path)).json() == {"revision": 1, "connected": True}
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, computer_id)
+        assert {field: getattr(row, field) for field in host} == host
+        assert row.name == original_name
+
+
+async def test_connection_replay_and_reattachment(client, api, app):
     """A lost reply, a change of key and a delayed request share one computer ID.
 
     Replaying the first connection must match the persisted binding. Unbind must
@@ -658,11 +712,19 @@ async def test_connection_replay_and_reattachment(client, api):
     replay = await api.put(path, json=original)
     assert replay.status_code == 200, replay.text
     assert replay.json() == first.json()
-    changed_retry = await api.put(path, json={**original, "name": "Different computer name"})
+    new_host = {"host_os": "android", "host_architecture": "x86_64"}
+    changed_retry = await api.put(
+        path, json={**original, **new_host, "name": "Different computer name"}
+    )
     assert changed_retry.status_code == 200, changed_retry.text
     assert changed_retry.json() == first.json()
     inventory = await api.get(f"/v1/computers/{computer_id}")
     assert inventory.json()["name"] == original["name"]
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, computer_id)
+        assert {field: getattr(row, field) for field in new_host} == {
+            field: original[field] for field in new_host
+        }
     conflict = await api.put(path, json=connection_payload(next_key))
     assert conflict.status_code == 409
     agent = {"Authorization": f"Bearer {first_key}"}
@@ -682,10 +744,13 @@ async def test_connection_replay_and_reattachment(client, api):
     assert revision.status_code == 200, revision.text
     assert revision.json() == {"revision": 2, "connected": False}
     reattached = await api.put(
-        path, json=connection_payload(next_key, revision=revision.json()["revision"])
+        path, json=connection_payload(next_key, revision=revision.json()["revision"], **new_host)
     )
     assert reattached.status_code == 200, reattached.text
     assert reattached.json()["computer_id"] == computer_id
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, computer_id)
+        assert {field: getattr(row, field) for field in new_host} == new_host
     assert (await client.get("/agent/v1/session", headers=agent)).status_code == 401
     roster = await api.get("/v1/connected-computers")
     assert [item["id"] for item in roster.json()["items"]] == [computer_id]

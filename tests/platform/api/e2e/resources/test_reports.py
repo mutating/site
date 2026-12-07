@@ -62,6 +62,8 @@ async def test_current_totals_keep_personal_and_company_pools_separate(
         json={
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 1500,
             "memory_bytes": 1024,

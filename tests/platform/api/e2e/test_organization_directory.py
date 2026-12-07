@@ -11,6 +11,8 @@ async def add_computer(api, company_id=None):
         "name": "Directory node",
         "os": "linux",
         "architecture": "amd64",
+        "host_os": "linux",
+        "host_architecture": "x86_64",
         "runtime": "oci",
         "cpu_millis": 1000,
         "memory_bytes": 1024**3,

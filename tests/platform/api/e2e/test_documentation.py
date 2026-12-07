@@ -24,7 +24,7 @@ def test_deployment_runbook_retains_rollback_and_operations():
         "Данные и управление": "/var/lib/throng/throng.db",
         "Диагностика публичного доступа": "infra/playbooks/diagnose-server-access.yml",
         "GitHub App через Ansible": "infra/playbooks/setup-github-actions.yml",
-        "Обновление Power Cell": "powercell.connection.v1",
+        "Обновление Power Cell": "powercell.connection.v2",
     }
     for title, entry_point in sections.items():
         _, heading, section = runbook.partition(f"\n## {title}\n")
@@ -64,11 +64,13 @@ def test_powercell_guide_documents_replay_and_reconnection():
     path = Path(__file__).resolve().parents[4] / "platform/api/docs/powercell.md"
     guide = path.read_text()
     rollout = " ".join(guide.rsplit("\n## ", 1)[1].split())
-    assert "powercell.connection.v1" in rollout
+    assert "powercell.connection.v2" in rollout
+    assert "revision `0037`" in rollout
     assert "using the same installation UUID" in rollout
     content = " ".join(guide.split())
     assert "A retry with the same account, key and original revision" in content
-    assert "During initial setup, the app checks this capability before signing in" in content
+    assert "The app checks for a connection marker before signing in" in content
+    assert "`powercell.connection.v2` before registration" in content
     assert "`DELETE /v1/computers/{computer_id}` removes the current inventory entry" in content
     assert "Owner unbind targets a specific connection revision" in content
 
@@ -86,6 +88,7 @@ def test_powercell_rollout_explains_which_computers_and_ci_routes_need_attention
     receipts, and unresolved CI selections need an administrator choice.
     """
     rollout = powercell_rollout()
+    assert "миграция `0037` применена" in rollout
     assert "миграция `0033` следует за опубликованной ревизией `0029`" in rollout
     assert "сохранённая привязка уже использует установочный UUID как ID компьютера" in rollout
     assert "поддерживаемую ревизию подключения" in rollout

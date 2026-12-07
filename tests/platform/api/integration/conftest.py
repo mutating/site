@@ -227,6 +227,8 @@ async def legacy_occupied_database(
                 "company_id": company_id,
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 3000,
                 "memory_bytes": 4096,

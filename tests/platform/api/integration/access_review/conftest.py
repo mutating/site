@@ -110,6 +110,8 @@ async def paginated_review_computers(api):
                 "name": f"pagination-{index}",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 2000 + index,
                 "memory_bytes": 2048 + index,

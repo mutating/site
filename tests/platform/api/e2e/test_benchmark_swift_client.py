@@ -23,6 +23,8 @@ async def test_actual_swift_rust_measurements_upload_and_replay(api, server, use
             "name": "Native benchset integration",
             "os": "macos",
             "architecture": "arm64",
+            "host_os": "macos",
+            "host_architecture": "arm64",
             "runtime": "powercell-dev-benchmark",
             "cpu_millis": 1000,
             "memory_bytes": 1024,
