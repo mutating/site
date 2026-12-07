@@ -71,13 +71,6 @@ test("allocated limits minus actual reservations are correct in both pools and c
   await reserve(request, account, 1250, 2 * GiB);
   await reserve(request, account, 500, 3.25 * GiB, company.id);
   await login(page, account);
-  // The home page must present the same organization's available/idle capacity.
-  await metrics(
-    page.getByRole("region", { name: company.name }),
-    ["3,5", "8,75"],
-    ["4", "12"],
-    "1",
-  );
   await page.goto(`compute/pools/${company.id}`);
   await metrics(
     page.getByRole("region", { name: company.name }),

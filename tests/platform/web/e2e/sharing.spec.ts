@@ -818,6 +818,7 @@ test("restricted manager sees current rights, cannot grant more, and sees capaci
     ).status(),
   ).toBe(201);
   await login(page, bob);
+  await page.goto(`compute/pools/${company.id}`);
   await expect(page.getByRole("region", { name: company.name })).toContainText(
     "нет права просматривать мощности",
   );

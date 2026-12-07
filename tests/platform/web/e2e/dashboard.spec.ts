@@ -18,6 +18,12 @@ test("root routes keep navigation and sessions while account URLs are absent", a
   request,
   account,
 }) => {
+  const companyName = "Организация из каталога";
+  const company = await request.post(`${API}/companies`, {
+    headers: headers(account),
+    data: { name: companyName },
+  });
+  expect(company.status()).toBe(201);
   await login(page, account);
   for (const path of [
     "/account",
@@ -42,11 +48,14 @@ test("root routes keep navigation and sessions while account URLs are absent", a
   await expect(page).toHaveURL(
     new RegExp(`/compute/computers\\?user_id=${account.id}&page=1$`),
   );
-  await page
-    .getByRole("navigation")
-    .getByRole("link", { name: "Обзор" })
-    .click();
+  const navigation = page.getByRole("navigation");
+  await navigation.getByRole("link", { name: "Обзор", exact: true }).click();
   await expect(page).toHaveURL("http://127.0.0.1:18101/");
+  await expect(
+    page.getByRole("main").getByRole("heading", { name: "Организации", exact: true }),
+  ).toHaveCount(0);
+  await navigation.getByRole("link", { name: "Организации", exact: true }).click();
+  await expect(page.getByRole("heading", { name: companyName, exact: true })).toBeVisible();
 });
 
 /** The token shortcut is a deliberate third menu entry; profile/logout must still stay out of the sidebar. */
