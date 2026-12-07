@@ -286,8 +286,12 @@ def test_compute_jelly_surface_rotates_and_returns_to_its_original_view(driver: 
     assert max(ImageStat.Stat(diff).mean) < 1, "Reversing the turn should restore the same folds"
 
 
-def test_compute_globe_rebounds_after_a_click_between_frames(driver: DriverFactory) -> None:
-    page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
+@pytest.mark.parametrize("has_touch", [False, True])
+def test_compute_globe_rebounds_after_a_press_between_frames(driver: DriverFactory, has_touch: bool) -> None:
+    page = driver(
+        initial_path="/products/compute/", viewport=(1440, 1000),
+        reduced_motion="reduce", has_touch=has_touch,
+    )
     expect(page.locator("[data-globe-rendered]")).to_be_visible()
     pin = page.locator('[data-hero-pin="A"]')
     page.clock.install(time=0)
@@ -296,9 +300,14 @@ def test_compute_globe_rebounds_after_a_click_between_frames(driver: DriverFacto
     page.clock.run_for(32)
     before = pin.bounding_box()
     assert before
-    # The clock stays paused through both button events. This land marker
+    # The clock stays paused through both pointer events. This land marker
     # below the equator visibly follows the indentation, then springs back.
-    page.mouse.click(before["x"] + before["width"] / 2, before["y"] + before["height"] / 2)
+    x = before["x"] + before["width"] / 2
+    y = before["y"] + before["height"] / 2
+    if has_touch:
+        page.touchscreen.tap(x, y)
+    else:
+        page.mouse.click(x, y)
     page.clock.run_for(64)
     pressed = pin.bounding_box()
     page.clock.run_for(144)
@@ -306,6 +315,40 @@ def test_compute_globe_rebounds_after_a_click_between_frames(driver: DriverFacto
     assert pressed and rebound
     assert pressed["y"] < before["y"] - 2
     assert rebound["y"] > before["y"] + .3
+
+
+def test_compute_globe_keeps_a_vertical_touch_drag_from_scrolling_the_page(driver: DriverFactory) -> None:
+    page = driver(
+        initial_path="/products/compute/", viewport=(390, 844),
+        reduced_motion="reduce", has_touch=True,
+    )
+    grip = page.locator("[data-globe-grip]")
+    expect(grip).to_be_visible()
+    page.evaluate("() => document.fonts.ready")
+    grip.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+    box = grip.bounding_box()
+    assert box
+    x = box["x"] + box["width"] / 2
+    touch = page.context.new_cdp_session(page)
+
+    def swipe(start_y: float, end_y: float) -> None:
+        touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": start_y}]})
+        for step in range(1, 7):
+            y = start_y + (end_y - start_y) * step / 6
+            touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]})
+        touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    pin = page.locator('[data-hero-pin="A"]')
+    initial_transform = pin.evaluate("el => getComputedStyle(el).transform")
+    initial_scroll = page.evaluate("scrollY")
+    swipe(box["y"] + box["height"] / 2, box["y"] - 16)
+    assert abs(page.evaluate("scrollY") - initial_scroll) <= 1
+    expect(pin).not_to_have_css("transform", initial_transform)
+    expect(grip).not_to_have_attribute("data-dragging", "")
+
+    # A new gesture above the globe should still scroll the page.
+    swipe(box["y"] - 20, box["y"] - 116)
+    page.wait_for_function("y => scrollY > y + 20", arg=initial_scroll)
 
 
 def test_compute_globe_spins_after_drag_and_pulses_only_to_available_devices(driver: DriverFactory) -> None:

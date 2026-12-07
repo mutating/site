@@ -191,7 +191,7 @@
     inset-inline: auto calc(50% + var(--globe-inline-gap));
   }
 }
-.compute-globe-grip { position: absolute; inset: 8%; z-index: 13; border-radius: 50%; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; }
+.compute-globe-grip { position: absolute; inset: 8%; z-index: 13; border-radius: 50%; cursor: grab; touch-action: none; user-select: none; }
 .compute-globe-grip[data-dragging] { cursor: grabbing; }
 .compute-globe-grip:focus-visible { outline: 2px solid var(--compute-accent); outline-offset: 5px; }
 .compute-grid__pulse { --pulse-color: var(--compute-accent); stroke-linecap: round; stroke-linejoin: round; }

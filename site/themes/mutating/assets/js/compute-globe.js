@@ -231,7 +231,7 @@ export function initComputeGlobe(root, motion) {
   }
 
   function updateGelatin(dt, now) {
-    const held = drag?.active;
+    const held = Boolean(drag);
     // A moving grip pulls the surrounding gel. Holding it still leaves only
     // the indentation under the pointer. A released surface settles by inertia.
     const pull = held ? Math.exp(-Math.max(0, now - drag.movedAt) / 55) : 0;
@@ -310,26 +310,20 @@ export function initComputeGlobe(root, motion) {
     const rect = grip.getBoundingClientRect();
     drag = { id: event.pointerId, rect, point: pointerVector(event, rect),
       x: event.clientX, y: event.clientY, time: event.timeStamp, movedAt: performance.now(),
-      pullX: 0, pullY: 0, active: event.pointerType !== 'touch' };
+      pullX: 0, pullY: 0 };
     const [x, y, z, w] = orientation;
     contact = rotation([-x, -y, -z, w])(pointerVector(event, rect, true));
-    if (drag.active && !motion.matches) {
-      // A quick click may start and end between two frames. Give it a
+    if (!motion.matches) {
+      // A quick press may start and end between two frames. Give it a
       // bounded impulse immediately, even if the held state is never drawn.
       velocity.press = Math.max(velocity.press, (PRESS_DEPTH - shape.press) * 25);
     }
     grip.setPointerCapture(event.pointerId);
-    if (drag.active) grip.dataset.dragging = '';
+    grip.dataset.dragging = '';
     schedule();
   });
   grip.addEventListener('pointermove', (event) => {
     if (drag?.id !== event.pointerId) return;
-    if (!drag.active) {
-      const dx = Math.abs(event.clientX - drag.x), dy = Math.abs(event.clientY - drag.y);
-      if (dx < 8 || dx < dy) return;
-      drag.active = true;
-      grip.dataset.dragging = '';
-    }
     const point = pointerVector(event, drag.rect);
     const turn = trackballRotation(drag.point, point);
     orientation = multiply(turn, orientation);
@@ -349,7 +343,7 @@ export function initComputeGlobe(root, motion) {
   });
   function endDrag(event) {
     if (drag?.id !== event.pointerId) return;
-    const decay = event.type === 'pointerup' && drag.active && !motion.matches
+    const decay = event.type === 'pointerup' && !motion.matches
       ? Math.exp(-8 * Math.max(0, event.timeStamp - drag.time) / 1000) : 0;
     momentum = momentum.map((v) => v * decay);
     drag = undefined;
