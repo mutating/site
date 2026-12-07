@@ -11,6 +11,8 @@ for registration and credential provisioning. Its session flow starts at step 3.
 1. An owner registers the computer using `POST /v1/computers`. CPU, memory and
    disk describe capacity the owner permits the service to consume, not necessarily
    the whole machine. OS, architecture and runtime are exact-match capabilities.
+   The request also requires `host_os` and `host_architecture` for the device
+   running the agent. The server stores them with the inventory.
 2. An owner calls `POST /v1/computers/{id}/credentials`. The returned random
    token is shown once. Store it in the agent's private configuration, never in
    an isolate. Rotating it revokes the old credential, invalidates its session and

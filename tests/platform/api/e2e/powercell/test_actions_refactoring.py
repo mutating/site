@@ -126,6 +126,8 @@ async def test_computer_validation_is_identical_for_create_edit_defaults_and_pro
             "name": "foreign",
             "os": "linux",
             "architecture": "arm64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 2000,
             "memory_bytes": 2048,

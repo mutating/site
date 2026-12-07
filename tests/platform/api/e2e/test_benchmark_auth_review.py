@@ -109,6 +109,8 @@ async def test_company_token_cannot_use_issuers_personal_or_other_company_benchm
             "company_id": second_company["id"],
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 2000,
             "memory_bytes": 2048,

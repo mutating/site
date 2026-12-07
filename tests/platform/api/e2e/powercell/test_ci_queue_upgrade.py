@@ -59,6 +59,8 @@ async def test_connection_upgrade_preserves_explicit_ci_computer_selection(
                 "name": "occupied worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 2000,
                 "memory_bytes": 2048,

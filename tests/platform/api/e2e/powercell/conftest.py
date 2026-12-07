@@ -12,6 +12,11 @@ def connection_payload(key, *, revision=0, **overrides):
     """Build the account request from the client's locally stored bearer."""
     return {
         "name": "My Mac",
+        "os": "linux",
+        "architecture": "arm64",
+        "runtime": "powercell-ubuntu-arm64-v1",
+        "host_os": "macos",
+        "host_architecture": "arm64",
         "cpu_millis": 2000,
         "memory_bytes": 4096,
         "disk_bytes": 8192,

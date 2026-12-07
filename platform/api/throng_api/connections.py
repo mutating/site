@@ -44,7 +44,8 @@ async def capabilities():
     return {
         "protocol_version": 1,
         "extensions": [
-            "powercell.connection.v1",
+            "powercell.connection.v1",  # Existing bindings and agent sessions.
+            "powercell.connection.v2",
             "powercell.capacity.v1",
             "powercell.eviction.v1",
             "powercell.diagnostics.v1",
@@ -168,6 +169,9 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
             and credential.token_hash == data.credential_hash
             and state.revision == data.expected_revision + 1
         ):
+            if computer.host_os is None and computer.host_architecture is None:
+                computer.host_os = data.host_os
+                computer.host_architecture = data.host_architecture
             return {"computer_id": identifier}
         if data.expected_revision != state.revision:
             raise ProtocolError("computer_connection_changed", "Computer connection has changed")

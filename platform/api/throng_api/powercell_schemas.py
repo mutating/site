@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, model_validator
 
 from throng_api.schemas import ComputerCreate, Input, ProtocolVersion
-from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, POWERCELL_GUESTS
+from throng_api.workload_images import POWERCELL_GUESTS
 
 Budget = Annotated[int, Field(ge=0, le=2**60, strict=True)]
 Isolation = Literal["vm", "shared"]
@@ -43,9 +43,9 @@ class ConnectionAttempt(Input):
 class ComputerConnection(ComputerCreate, ConnectionAttempt):
     credential_hash: CredentialHash
     assign_pool: bool = False
-    os: GuestOS = DEFAULT_POWERCELL_GUEST.os
-    architecture: GuestArchitecture = DEFAULT_POWERCELL_GUEST.architecture
-    runtime: GuestRuntime = DEFAULT_POWERCELL_GUEST.runtime
+    os: GuestOS
+    architecture: GuestArchitecture
+    runtime: GuestRuntime
     isolation_modes: list[Isolation] = Field(min_length=1, max_length=2)
 
     @model_validator(mode="after")

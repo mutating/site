@@ -23,6 +23,8 @@ async def space(api, name, computers=0):
                 "company_id": company["id"],
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,

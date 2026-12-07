@@ -28,6 +28,8 @@ async def create_computer(api, name, *, company_id=None):
         "name": name,
         "os": "linux",
         "architecture": "amd64",
+        "host_os": "linux",
+        "host_architecture": "x86_64",
         "runtime": "oci",
         "cpu_millis": 2000,
         "memory_bytes": 2048,

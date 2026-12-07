@@ -12,11 +12,11 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_capabilities_advertise_the_connection_contract(client, api):
-    """Advertise only the current contract and reject requests to retired registration routes."""
+    """Advertise the current registration contract and reject retired registration routes."""
     response = await client.get("/v1/agent-capabilities")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert "powercell.connection.v1" in body["extensions"]
+    assert "powercell.connection.v2" in body["extensions"]
     assert "attestation_required" not in body
     assert "powercell.enrollment.v1" not in body["extensions"]
     assert (await api.post("/v1/agent-enrollments", json={})).status_code == 404
@@ -455,6 +455,8 @@ async def test_powercell_runtime_requires_the_agent_registration_path(api):
         json={
             "os": "linux",
             "architecture": "arm64",
+            "host_os": "macos",
+            "host_architecture": "arm64",
             "runtime": "powercell-ubuntu-arm64-v1",
             "cpu_millis": 1000,
             "memory_bytes": 1024,
@@ -462,6 +464,7 @@ async def test_powercell_runtime_requires_the_agent_registration_path(api):
         },
     )
     assert response.status_code == 422
+    assert response.json()["detail"] == "Use the connection endpoint for Power Cell computers"
 
 
 async def test_target_free_capacity_and_available_summary(

@@ -13,6 +13,8 @@ from powercell.conftest import connect_device
 from throng_api.workload_images import DEFAULT_POWERCELL_GUEST
 
 pytestmark = pytest.mark.anyio
+FULL_BENCHMARK_PROCESS_TIMEOUT = 440
+FULL_BENCHMARK_TEST_TIMEOUT = pytest.mark.timeout(FULL_BENCHMARK_PROCESS_TIMEOUT + 40)
 
 
 class BenchmarkFaultProxy:
@@ -107,18 +109,23 @@ async def mac_benchmark(api, user, server, tmp_path, request):
     Settings and retry scenarios start with the current UUID connection
     and use the revision returned by its normal API.
     """
-    executable = os.environ.get("POWER_CELL_BENCHMARK_XCTEST")
-    library = os.environ.get("POWER_CELL_TEST_RUST_LIBRARY")
+    current = bool(os.environ.get("MUTATING_COMPUTE_BENCHMARK_XCTEST"))
+    prefix = "MUTATING_COMPUTE" if current else "POWER_CELL"
+    module = "MutatingComputeCoreTests" if current else "PowerCellCoreTests"
+    executable = os.environ.get(f"{prefix}_BENCHMARK_XCTEST")
+    library = os.environ.get(f"{prefix}_TEST_RUST_LIBRARY")
     if not executable or not library:
-        pytest.skip("Configure the macOS XCTest executable and pc-agent-host dylib")
+        pytest.skip("Configure MUTATING_COMPUTE_BENCHMARK_XCTEST and MUTATING_COMPUTE_TEST_RUST_LIBRARY")
     assert await asyncio.to_thread(Path(executable).is_file), (
         "Configured macOS application test executable is missing"
     )
     assert await asyncio.to_thread(Path(library).is_file), (
-        "Configured pc-agent-host dylib is missing"
+        "Configured mc-agent-host dylib is missing"
     )
     parameters = getattr(request.node, "callspec", None)
     scenario = parameters.params.get("scenario", "") if parameters else ""
+    if not current and scenario in {"onboarding-fail-bandwidth", "onboarding-full", "settings-cancel-latency"}:
+        pytest.skip("This scenario requires the current macOS XCTest executable")
     computer_id = uuid4()
     computer = {"id": str(computer_id)}
     credential = revision = ""
@@ -135,15 +142,15 @@ async def mac_benchmark(api, user, server, tmp_path, request):
         revision = str(status["revision"])
     environment = {
         **os.environ,
-        "POWER_CELL_E2E_DIRECTORY": str(tmp_path / "mac-application"),
-        "POWER_CELL_E2E_LOGIN": user["email"],
-        "POWER_CELL_E2E_PASSWORD": user["password"],
-        "POWER_CELL_TEST_BENCHMARK_CREDENTIAL": credential,
-        "POWER_CELL_TEST_BENCHMARK_REVISION": revision,
-        "POWER_CELL_TEST_BENCHMARK_ACCOUNT_TOKEN": user["login"]["access_token"],
-        "POWER_CELL_TEST_BENCHMARK_ACCOUNT_ID": user["login"]["token"]["user_id"],
-        "POWER_CELL_TEST_BENCHMARK_SETUP_ID": user["login"]["token"]["id"],
-        "POWER_CELL_TEST_BENCHMARK_COMPUTER_ID": computer["id"],
+        f"{prefix}_E2E_DIRECTORY": str(tmp_path / "mac-application"),
+        f"{prefix}_E2E_LOGIN": user["email"],
+        f"{prefix}_E2E_PASSWORD": user["password"],
+        f"{prefix}_TEST_BENCHMARK_CREDENTIAL": credential,
+        f"{prefix}_TEST_BENCHMARK_REVISION": revision,
+        f"{prefix}_TEST_BENCHMARK_ACCOUNT_TOKEN": user["login"]["access_token"],
+        f"{prefix}_TEST_BENCHMARK_ACCOUNT_ID": user["login"]["token"]["user_id"],
+        f"{prefix}_TEST_BENCHMARK_SETUP_ID": user["login"]["token"]["id"],
+        f"{prefix}_TEST_BENCHMARK_COMPUTER_ID": computer["id"],
     }
 
     async def run(scenario, proxy):
@@ -151,22 +158,22 @@ async def mac_benchmark(api, user, server, tmp_path, request):
             "/usr/bin/xcrun",
             "xctest",
             "-XCTest",
-            "PowerCellCoreTests.BenchmarkEndToEndTests/testApplicationBenchmarkAgainstLiveAPI",
+            f"{module}.BenchmarkEndToEndTests/testApplicationBenchmarkAgainstLiveAPI",
             str(Path(executable).parents[2]),
             env={
                 **environment,
                 "DEVELOPER_DIR": os.environ.get(
                     "DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer"
                 ),
-                "POWER_CELL_E2E_SERVER": proxy.url,
-                "POWER_CELL_E2E_SCENARIO": scenario,
+                f"{prefix}_E2E_SERVER": proxy.url,
+                f"{prefix}_E2E_SCENARIO": scenario,
             },
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
             if scenario == "network-crash":
-                marker = Path(environment["POWER_CELL_E2E_DIRECTORY"]) / "ready-to-crash"
+                marker = Path(environment[f"{prefix}_E2E_DIRECTORY"]) / "ready-to-crash"
                 async with asyncio.timeout(20):
                     while not await asyncio.to_thread(marker.exists):
                         assert process.returncode is None, (
@@ -174,7 +181,9 @@ async def mac_benchmark(api, user, server, tmp_path, request):
                         )
                         await asyncio.sleep(0.01)
                 process.kill()
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=200)
+            # Benchset 0.0.10 measures all four benchmarks for 60 seconds each.
+            timeout = FULL_BENCHMARK_PROCESS_TIMEOUT if scenario.endswith("-full") else 200
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
         finally:
             if process.returncode is None:
                 process.kill()
@@ -186,7 +195,7 @@ async def mac_benchmark(api, user, server, tmp_path, request):
             assert process.returncode == 0, output
             assert f"Mac benchmark E2E passed: {scenario}" in output, output
         assert not proxy.errors, proxy.errors
-        archive_path = Path(environment["POWER_CELL_E2E_DIRECTORY"]) / "benchmarks.json"
+        archive_path = Path(environment[f"{prefix}_E2E_DIRECTORY"]) / "benchmarks.json"
         archive = json.loads(await asyncio.to_thread(archive_path.read_text))
         return archive
 
@@ -199,23 +208,26 @@ async def mac_benchmark(api, user, server, tmp_path, request):
         "onboarding-success",
         "onboarding-fail-first",
         "onboarding-fail-second",
+        "onboarding-fail-bandwidth",
         "onboarding-cancel-first",
         "onboarding-cancel-second",
+        pytest.param("onboarding-full", marks=FULL_BENCHMARK_TEST_TIMEOUT),
         "settings-success",
         "settings-warmup",
         "settings-fail-first",
         "settings-fail-second",
         "settings-cancel-first",
         "settings-cancel-second",
+        "settings-cancel-latency",
         "settings-cancel-warmup",
-        "settings-full",
+        pytest.param("settings-full", marks=FULL_BENCHMARK_TEST_TIMEOUT),
     ],
 )
 async def test_mac_application_native_benchmark_scenarios(mac_benchmark, api, scenario):
     """An onboarding run registers its UUID after restart and sends only successful measurements.
 
     Settings runs cover native cancellation, failure and SQL upserts. The full
-    case uses the normal 60-second measurement window.
+    cases use the normal 60-second measurement window.
     """
     run, computer, server = mac_benchmark
     listing = f"/v1/computers/{computer['id']}/benchmark-results"

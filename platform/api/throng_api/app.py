@@ -144,13 +144,27 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exception):
+        errors = exception.errors()
+        if request.scope.get("endpoint") is connections.connect_computer and {
+            ("body", "host_os"),
+            ("body", "host_architecture"),
+        } <= {tuple(error["loc"]) for error in errors if error["type"] == "missing"}:
+            # Older agents treat HTTP 422 as a reason to cancel the saved attempt.
+            return await protocol_error(
+                request,
+                ProtocolError(
+                    "computer_host_inventory_required",
+                    "Update Compute Agent to report the device OS and CPU architecture",
+                    status_code=400,
+                ),
+            )
         # Validation diagnostics include the rejected input. Escape lone
         # surrogates so reporting malformed Unicode cannot itself become a 500.
         return Response(
             json.dumps(
                 {
                     "detail": jsonable_encoder(
-                        exception.errors(),
+                        errors,
                         custom_encoder={
                             float: lambda value: value if math.isfinite(value) else None,
                             bytes: lambda value: value.decode("utf-8", errors="replace"),

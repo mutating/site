@@ -148,6 +148,8 @@ class ComputerCreate(Input):
     os: str = Field(min_length=1, max_length=40)
     architecture: str = Field(min_length=1, max_length=40)
     runtime: str = Field(min_length=1, max_length=80)
+    host_os: str = Field(min_length=1, max_length=40)
+    host_architecture: str = Field(min_length=1, max_length=40)
     cpu_millis: int = Field(gt=0, le=1_000_000)
     memory_bytes: Positive
     disk_bytes: Positive

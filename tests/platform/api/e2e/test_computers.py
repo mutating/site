@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from throng_api.config import Settings
-from throng_api.models import AgentCredential
+from throng_api.models import AgentCredential, Computer
 from throng_api.security import digest, hash_password, secret
 
 pytestmark = pytest.mark.anyio
@@ -58,6 +58,37 @@ def test_native_browser_link_rejects_credentials_in_the_origin():
     """Keep platform origin credentials out of the browser redirect."""
     with pytest.raises(ValidationError, match="Use the dashboard origin"):
         Settings(platform_origin="https://user:password@office.example", _env_file=None)
+
+
+async def test_manual_registration_requires_and_stores_host_metadata(api, app):
+    """Manually registered workers supply the host metadata as well."""
+    path = "/v1/computers"
+    host = {"host_os": "linux", "host_architecture": "arm64"}
+    body = {
+        "os": "linux",
+        "architecture": "amd64",
+        "runtime": "oci",
+        "cpu_millis": 2000,
+        "memory_bytes": 2048,
+        "disk_bytes": 8192,
+        **host,
+    }
+    for field in host:
+        rejected = await api.post(
+            path, json={key: value for key, value in body.items() if key != field}
+        )
+        assert rejected.status_code == 422, rejected.text
+        assert [error["loc"] for error in rejected.json()["detail"]] == [["body", field]]
+    assert (await api.get(path)).json() == []
+
+    created = await api.post(path, json=body)
+    assert created.status_code == 201, created.text
+    inventory = created.json()
+    assert set(host).isdisjoint(inventory)
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, inventory["id"])
+        assert {field: getattr(row, field) for field in host} == host
+        assert row.architecture == body["architecture"]
 
 
 async def test_computer_crud_and_ownership_lifecycle(
@@ -165,6 +196,8 @@ async def test_membership_removal_revokes_company_agent_credentials(
                 "name": "member-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -197,6 +230,8 @@ async def test_demotion_revokes_company_agent_credentials(
                 "name": "demoted-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -231,6 +266,8 @@ async def test_membership_removal_revokes_credentials_issued_for_another_registr
                 "name": "issuer-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -265,6 +302,8 @@ async def test_membership_removal_keeps_personal_agent_credentials(
                 "name": "personal-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -291,6 +330,8 @@ async def test_password_change_revokes_agent_credentials(api, client):
                 "name": "password-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -325,6 +366,8 @@ async def test_user_deletion_revokes_transferred_legacy_credential(
                 "name": "transferred-legacy",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -372,6 +415,8 @@ async def test_membership_removal_revokes_legacy_credential_without_issuer(
                 "name": "legacy-issued",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -416,6 +461,8 @@ async def test_membership_removal_keeps_credentials_in_another_company(
                 "name": "other-company-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -447,6 +494,8 @@ async def test_user_deletion_revokes_issued_agent_credentials(api, other_api, cl
                 "name": "issued-elsewhere",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -510,6 +559,8 @@ async def test_legacy_company_computers_and_resources_are_visible(api, app, cloc
             "name": "legacy-company-worker",
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 1000,
             "memory_bytes": 1024,
@@ -666,6 +717,8 @@ async def test_legacy_dashed_user_resources_and_expected_owner(client, app):
             "name": "legacy-personal",
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 1000,
             "memory_bytes": 1024,
@@ -796,6 +849,8 @@ async def test_password_change_keeps_company_legacy_credential(
                 "name": "company-legacy-password",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -838,6 +893,8 @@ async def test_company_token_issued_agent_credential_is_revoked(
                 "name": "company-token-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -877,6 +934,8 @@ async def test_membership_removal_keeps_credential_issued_by_another_admin(
                 "name": "other-admin-issued",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -903,6 +962,8 @@ async def test_password_change_revokes_legacy_personal_credential(api, client, a
                 "name": "legacy-password-worker",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -947,6 +1008,8 @@ async def test_legacy_spelled_computer_ownership_can_be_changed_and_deleted(api,
                 "name": "legacy-ownership",
                 "os": "linux",
                 "architecture": "amd64",
+                "host_os": "linux",
+                "host_architecture": "x86_64",
                 "runtime": "oci",
                 "cpu_millis": 1000,
                 "memory_bytes": 1024,
@@ -1019,6 +1082,8 @@ async def test_company_deletion_failure_preserves_memberships_and_tokens(
             "company_id": company["id"],
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 1000,
             "memory_bytes": 1024,

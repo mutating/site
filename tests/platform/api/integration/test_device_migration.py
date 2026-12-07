@@ -142,6 +142,11 @@ async def test_connected_installation_requires_a_backup_for_downgrade(alembic_co
         path,
         json={
             "name": "Current Mac",
+            "os": "linux",
+            "architecture": "arm64",
+            "runtime": "powercell-ubuntu-arm64-v1",
+            "host_os": "macos",
+            "host_architecture": "arm64",
             "cpu_millis": 1000,
             "memory_bytes": 4096,
             "disk_bytes": 8192,
@@ -161,6 +166,25 @@ async def test_connected_installation_requires_a_backup_for_downgrade(alembic_co
     connection = await api.get(path)
     assert connection.status_code == 200, connection.text
     assert connection.json() == {"revision": 1, "connected": True}
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+async def test_host_metadata_migration_preserves_existing_inventory(alembic_config, app, computer):
+    """A preexisting row keeps its guest capabilities and has unknown host metadata."""
+    await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0036")
+    async with app.state.db.engine.connect() as connection:
+        columns = await connection.run_sync(
+            lambda sync: {column["name"] for column in inspect(sync).get_columns("computers")}
+        )
+    assert {"host_os", "host_architecture"}.isdisjoint(columns)
+
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+
+    async with app.state.db.read() as session:
+        row = await session.get(Computer, computer["id"])
+        assert (row.host_os, row.host_architecture) == (None, None)
+        for field in ("name", "os", "architecture", "runtime", "cpu_millis", "memory_bytes"):
+            assert getattr(row, field) == computer[field]
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
@@ -303,6 +327,8 @@ async def test_retirement_removes_only_unbind_receipts_for_old_powercell_registr
             "name": "generic worker",
             "os": "linux",
             "architecture": "amd64",
+            "host_os": "linux",
+            "host_architecture": "x86_64",
             "runtime": "oci",
             "cpu_millis": 2000,
             "memory_bytes": 2048,

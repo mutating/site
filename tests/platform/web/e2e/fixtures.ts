@@ -77,6 +77,8 @@ export async function addComputer(
       os: "linux",
       architecture: "amd64",
       runtime: "oci",
+      host_os: "linux",
+      host_architecture: "x86_64",
       cpu_millis: 8000,
       memory_bytes: 8 * 1024 ** 3,
       disk_bytes: 64 * 1024 ** 3,
