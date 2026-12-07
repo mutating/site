@@ -3,7 +3,6 @@ hero:
   category: Distributed computing
   line: You already own a
   emphasis: supercomputer.
-  purpose: Connect your computers in a private compute network.
   description: Mutating Compute distributes jobs across your devices and your colleagues’ computers. For example, it
     can run builds and tests from GitHub Actions.
   source: CI on your hardware
