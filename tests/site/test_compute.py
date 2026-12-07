@@ -27,6 +27,12 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         problems = page.evaluate("""() => {
           const root = document.querySelector('.compute'), problems = [];
+          if (innerWidth <= 1000) {
+            const title = root.querySelector('#compute-title');
+            if (getComputedStyle(title.querySelector('span')).fontSize !==
+                getComputedStyle(title.querySelector('em')).fontSize)
+              problems.push('Hero title lines use different font sizes');
+          }
           const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
           while (walker.nextNode()) {
             const node = walker.currentNode, parent = node.parentElement;
@@ -140,7 +146,13 @@ def test_compute_globe_labels_follow_nodes_and_disappear_on_the_far_side(driver:
     assert far_pin and far_card
     assert abs(far_pin["x"] - initial_pin["x"]) > 50
     assert abs(far_card["x"] - initial_card["x"]) > 20
-    assert abs((far_card["x"] - initial_card["x"]) - (far_pin["x"] - initial_pin["x"])) < 20
+    # Captions turn inward at the edge and can join either side of the pin.
+    seam = max(
+        far_card["x"] - (far_pin["x"] + far_pin["width"]),
+        far_pin["x"] - (far_card["x"] + far_card["width"]),
+    )
+    assert -2 <= seam <= 1
+    assert abs(far_card["y"] + far_card["height"] / 2 - far_pin["y"] - far_pin["height"] / 2) < 1
     assert card.evaluate("el => getComputedStyle(el).color") != initial_color
     expect(card).to_have_css("opacity", "0")
     for rear_pin in rear_pins.all():
@@ -666,7 +678,6 @@ def test_compute_benchmark_explains_both_measurements(driver: DriverFactory) -> 
                 "Install the agent on your computers.",
                 "Spare capacity goes to the network.",
                 "The command runs on a free machine.",
-                "Pay for devices, not minutes.",
             ],
         ),
         (
@@ -677,7 +688,6 @@ def test_compute_benchmark_explains_both_measurements(driver: DriverFactory) -> 
                 "Установите агент на свои компьютеры.",
                 "Свободная мощность уходит в сеть.",
                 "Команда выполняется на свободной машине.",
-                "Платите за устройства, не за минуты.",
             ],
         ),
     ],
@@ -702,9 +712,7 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     expect(page.locator("#network .section-index")).to_have_text(index)
     expect(page.locator("#network .compute-network__line h2")).to_have_text(lines)
     expect(page.locator("#network .compute-network__foot")).to_have_count(0)
-    expect(page.locator(".compute-actions .button--primary")).to_have_attribute(
-        "href", "#network"
-    )
+    expect(page.locator('.compute-hero a:is([href="#network"], [href="#applications"])')).to_have_count(0)
 
 
 @pytest.mark.parametrize(

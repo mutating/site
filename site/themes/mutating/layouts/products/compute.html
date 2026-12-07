@@ -19,10 +19,6 @@
           <em>{{ $c.hero.emphasis }}</em></h1>
         <p class="compute-hero__purpose">{{ $c.hero.purpose }}</p>
         <p class="compute-hero__lede">{{ $c.hero.description }}</p>
-        <div class="compute-actions">
-          <a class="button button--primary" href="#network">{{ $c.hero.primary }}<span aria-hidden="true">↓</span></a>
-          <a class="text-link compute-text-link" href="#applications">{{ $c.hero.secondary }}<span aria-hidden="true">↓</span></a>
-        </div>
       </div>
       <div class="compute-hero__visual" role="group" aria-label="{{ $c.hero.visual }}">
         {{ partial "compute/hero-globe.html" $c.hero }}
