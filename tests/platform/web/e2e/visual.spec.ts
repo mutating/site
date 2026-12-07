@@ -243,6 +243,19 @@ async function prepareDashboard(page: Page, language: string, theme: string) {
   return { settleFonts, screenshot };
 }
 
+test("platform overview for an organization member", async ({ page, request, account }, info) => {
+  const { language, theme } = info.project.metadata;
+  const { screenshot } = await prepareDashboard(page, language, theme);
+  const company = await request.post(`${API}/companies`, {
+    headers: headers(account),
+    data: { name: "Исследовательская лаборатория" },
+  });
+  expect(company.status()).toBe(201);
+  await startSession(page, account);
+  await page.goto("");
+  await screenshot("overview");
+});
+
 test("Compute overview, connected computers, pool catalog and transfer dialog", async ({ page, request }, info) => {
   const { language, theme } = info.project.metadata;
   const { screenshot } = await prepareDashboard(page, language, theme);
@@ -369,8 +382,6 @@ test("auth, every product page, populated and empty pools, and confirmation dial
     },
   );
   expect(response.status()).toBe(200);
-  await page.goto("");
-  await screenshot("overview-empty");
   const first = await addComputer(request, account, "fixture-node-01");
   const second = await addComputer(request, account, "fixture-node-02");
   // The API orders by UUID. Give the first returned node the same visible data
@@ -442,8 +453,6 @@ test("auth, every product page, populated and empty pools, and confirmation dial
   );
   await seedHistory(request, personal.id);
   await seedHistory(request, shared.id, "sparse");
-  await page.goto("");
-  await screenshot("overview");
   await page.goto(`compute/computers?user_id=${account.id}`);
   await expect(page.locator("tbody tr")).toHaveCount(2);
   await screenshot("computers");

@@ -692,68 +692,61 @@ for (const view of ["inventory", "computer details", "API tokens"]) {
   });
 }
 
-for (const destination of [{ label: "Compute", path: "/compute/pools" }, { label: "Обзор", path: "/" }]) {
-  test(`a late leave refreshes the organization pool without leaving ${destination.label}`, async ({
-    page,
-    request,
-    account,
-  }) => {
-    const owner = await makeAccount(request);
-    const response = await request.post(`${API}/companies`, {
-      headers: headers(owner),
-      data: { name: "Команда для выхода" },
-    });
-    expect(response.status()).toBe(201);
-    const company = await response.json();
-    const joined = await request.post(`${API}/memberships`, {
-      headers: headers(owner),
-      data: { company_id: company.id, user_id: account.id },
-    });
-    expect(joined.status()).toBe(201);
-    await addComputer(request, owner, "Компьютер для сводки", company.id);
-    const membership = await joined.json();
-    const endpoint = `${API}/memberships/${membership.id}`;
-    const removal = await pauseMutation(page, endpoint);
-    await startSession(page, account);
-    await page.goto("organizations");
-    const nav = page.getByRole("navigation", { name: "Навигация кабинета" });
-    try {
-      await page.getByRole("link", { name: /Открыть организацию: Команда для выхода/ }).click();
-      await openOrganizationSettings(page);
-      await page.getByRole("button", { name: "Выйти из организации", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Подтвердите выход" });
-      await dialog.getByRole("textbox").fill(account.first_name);
-      await dialog.getByRole("button", { name: "Подтвердить", exact: true }).click();
-      await removal.pending;
-      await page.goBack();
-      await nav.getByRole("link", { name: destination.label, exact: true }).click();
-      const catalog = destination.path === "/compute/pools";
-      if (catalog) await page.getByRole("link", { name: "Вычислительные пулы", exact: true }).click();
-      const pool = page.getByRole(catalog ? "article" : "region", { name: company.name, exact: true });
-      await expect(pool.getByTestId(catalog ? "organization-computer-count" : "computer-count")).toHaveText("1");
-      const companies = "**/v1/companies?*";
-      if (catalog) {
-        await page.route(companies, (route) => route.fulfill({ status: 503, json: { detail: "Temporary outage" } }));
-      }
-      const left = page.waitForResponse((result) =>
-        result.url() === endpoint && result.request().method() === "DELETE",
-      );
-      removal.release();
-      expect((await left).status()).toBe(204);
-      if (catalog) await expect(page.getByRole("alert")).toBeVisible();
-      await expect(pool).toHaveCount(0);
-      if (catalog) {
-        await expect(page.getByRole("article", { name: "Личный пул" })).toBeVisible();
-        await page.unroute(companies);
-        await page.getByRole("alert").getByRole("button").click();
-        await expect(page.getByRole("alert")).toHaveCount(0);
-        await expect(pool).toHaveCount(0);
-      }
-      expect(new URL(page.url()).pathname).toBe(destination.path);
-      await nav.getByRole("link", { name: "Организации", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Ваша команда начинается здесь" })).toBeVisible();
-    } finally {
-      removal.release();
-    }
+test("a late leave refreshes the organization pool without leaving Compute", async ({
+  page,
+  request,
+  account,
+}) => {
+  const owner = await makeAccount(request);
+  const response = await request.post(`${API}/companies`, {
+    headers: headers(owner),
+    data: { name: "Команда для выхода" },
   });
-}
+  expect(response.status()).toBe(201);
+  const company = await response.json();
+  const joined = await request.post(`${API}/memberships`, {
+    headers: headers(owner),
+    data: { company_id: company.id, user_id: account.id },
+  });
+  expect(joined.status()).toBe(201);
+  await addComputer(request, owner, "Компьютер для сводки", company.id);
+  const membership = await joined.json();
+  const endpoint = `${API}/memberships/${membership.id}`;
+  const removal = await pauseMutation(page, endpoint);
+  await startSession(page, account);
+  await page.goto("organizations");
+  const nav = page.getByRole("navigation", { name: "Навигация кабинета" });
+  try {
+    await page.getByRole("link", { name: /Открыть организацию: Команда для выхода/ }).click();
+    await openOrganizationSettings(page);
+    await page.getByRole("button", { name: "Выйти из организации", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Подтвердите выход" });
+    await dialog.getByRole("textbox").fill(account.first_name);
+    await dialog.getByRole("button", { name: "Подтвердить", exact: true }).click();
+    await removal.pending;
+    await page.goBack();
+    await nav.getByRole("link", { name: "Compute", exact: true }).click();
+    await page.getByRole("link", { name: "Вычислительные пулы", exact: true }).click();
+    const pool = page.getByRole("article", { name: company.name, exact: true });
+    await expect(pool.getByTestId("organization-computer-count")).toHaveText("1");
+    const companies = "**/v1/companies?*";
+    await page.route(companies, (route) => route.fulfill({ status: 503, json: { detail: "Temporary outage" } }));
+    const left = page.waitForResponse((result) =>
+      result.url() === endpoint && result.request().method() === "DELETE",
+    );
+    removal.release();
+    expect((await left).status()).toBe(204);
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(pool).toHaveCount(0);
+    await expect(page.getByRole("article", { name: "Личный пул" })).toBeVisible();
+    await page.unroute(companies);
+    await page.getByRole("alert").getByRole("button").click();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(pool).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe("/compute/pools");
+    await nav.getByRole("link", { name: "Организации", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Ваша команда начинается здесь" })).toBeVisible();
+  } finally {
+    removal.release();
+  }
+});

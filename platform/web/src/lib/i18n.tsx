@@ -282,14 +282,6 @@ const messages = {
     "Распределённая сеть ваших компьютеров для выполнения задач.",
     "A distributed network of your computers for running tasks.",
   ],
-  organizationLead: [
-    "Вы состоите в этих организациях. Их мощности доступны для общих задач.",
-    "You belong to these organizations. Their resources are available for shared tasks.",
-  ],
-  noOrganizations: [
-    "Вы пока не состоите в организациях.",
-    "You haven’t joined any organizations yet.",
-  ],
   organizationsLead: [
     "Общие мощности начинаются с команды.",
     "Shared resources start with a team.",
@@ -341,7 +333,6 @@ const messages = {
   user: ["Участник", "Member"],
   leave: ["Выйти из организации", "Leave organization"],
   deleteOrganization: ["Удалить организацию", "Delete organization"],
-  manageOrganizations: ["Управлять организациями", "Manage organizations"],
   members: ["Участники", "Members"],
   searchMembers: ["Найти участника", "Find a member"],
   membersNoMatches: ["Участники не найдены.", "No members found."],

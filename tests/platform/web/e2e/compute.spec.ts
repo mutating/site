@@ -5416,7 +5416,7 @@ for (const scenario of ["another page", "empty final page", "external move durin
   });
 }
 
-for (const view of ["connected computers", "pool catalog", "pool detail", "overview", "organization directory", "organization detail"] as const) {
+for (const view of ["connected computers", "pool catalog", "pool detail", "organization directory", "organization detail"] as const) {
   test(`pending transfer refreshes the ${view} reopened before it commits`, async ({ page, request, account }) => {
     const pool = await createCompany(request, account, "Пул сборки");
     const computer = await addComputer(request, account, "Переносимый Mac");
@@ -5453,9 +5453,6 @@ for (const view of ["connected computers", "pool catalog", "pool detail", "overv
           await page.getByRole("link", { name: `Открыть пул ${pool.name}` }).click();
           await expect(detailCount).toHaveText("0");
         }
-      } else if (view === "overview") {
-        await page.getByRole("link", { name: "Обзор", exact: true }).click();
-        await expect(detailCount).toHaveText("0");
       } else {
         await page.getByRole("link", { name: "Организации", exact: true }).click();
         await expect(poolCount).toHaveText("0");
