@@ -86,7 +86,7 @@ function RepositoryEditor() {
     <ErrorBox error={metadata.error} retry={refreshMetadata} />
     {!data ? metadata.loading && <Loading /> : <>
       <div className="repository-settings-toolbar"><span className={`repository-state state-${data.state}`}>{t(connectionLabel[data.state])}</span><div className="form-actions">{hasSetup && <a className="button secondary compact" href="#workflow-setup">{t("bindingJumpToSetup")}</a>}<button className="button secondary compact" disabled={metadata.loading} onClick={reload}>{t("refresh")}</button>{data.bindings.length > 0 && <Link className="button secondary compact" to={`history?${historyParams}`}>{t("bindingHistory")}</Link>}{binding && (binding.enabled ? canManagePool : canManage && currentInstallation) && <button className="button secondary compact" disabled={busy || (!binding.enabled && binding.active_runs)} onClick={toggle}>{t(binding.enabled ? "bindingDisable" : "bindingEnable")}</button>}</div></div>
-      {data.last_run && <p className="field-help"><a className="repository-run-result" data-status={data.last_run.status} data-result={data.last_run.reason ?? data.last_run.status} href={data.last_run.url} target="_blank" rel="noreferrer">{t("repositoryLastRun")}: {t(runLabel(data.last_run))} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(data.last_run.created_at))}</a></p>}
+      {data.last_run && <p className="field-help"><a className="repository-run-result" data-status={data.last_run.status} data-result={data.last_run.reason ?? data.last_run.status} href={data.last_run.job_url ?? data.last_run.url} target="_blank" rel="noreferrer">{data.last_run.github_job_id ? `${t("repositoryLastJob")} · ` : `${t("repositoryLastRun")}: `}{t(runLabel(data.last_run))} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(data.last_run.created_at))}</a></p>}
       <ErrorBox error={error?.selection === selection ? error.failure : null} retry={refreshMetadata} conflict="bindingConflict" />
       {saved && <p role="status" className="binding-save-feedback">{t("bindingSaved")}</p>}
       <section className="panel repository-binding-panel"><h2>{t("repositorySettings")}</h2>
@@ -215,6 +215,12 @@ function WorkflowSetup({ binding, workflows, focusFrom }: { binding: CIRoute; wo
 
 function RunHistory({ binding, refreshCount }: { binding: CIRoute; refreshCount: number }) {
   const { t } = useI18n();
-  const runs = useData(signal => allPages<CIRun>(`github/routes/${binding.id}/runs`, signal, { pageSize: 100 }), `${binding.id}/${binding.revision}/${refreshCount}`, true);
-  return <section className="panel repository-runs"><h2>{t("ciRunHistory")}</h2><ErrorBox error={runs.error} retry={runs.reload} />{runs.loading && !runs.data ? <Loading /> : runs.data && <>{!runs.data.length && <p className="field-help">{t("ciNoRuns")}</p>}<div className="actions-ci-runs">{runs.data.map(run => <p key={run.id}><a href={run.url} target="_blank" rel="noreferrer">#{run.run_id} / {run.run_attempt}</a><span className="actions-ci-status" data-status={run.status} data-result={run.reason ?? run.status}>{t(runLabel(run))}</span>{runReason(run.reason) && <span className="muted">{t(runReason(run.reason)!)}</span>}</p>)}</div></> }</section>;
+  const runs = useData(async signal => {
+    const rows = await allPages<CIRun>(`github/routes/${binding.id}/runs?order=received_at`, signal, { pageSize: 100 });
+    if (rows.every(row => row.sort_key !== undefined)) {
+      return rows.sort((a, b) => b.sort_key!.localeCompare(a.sort_key!));
+    }
+    return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_id - a.run_id || b.run_attempt - a.run_attempt || b.id.localeCompare(a.id));
+  }, `${binding.id}/${binding.revision}/${refreshCount}`, true);
+  return <section className="panel repository-runs"><h2>{t("ciRunHistory")}</h2><ErrorBox error={runs.error} retry={runs.reload} />{runs.loading && !runs.data ? <Loading /> : runs.data && <>{!runs.data.length && <p className="field-help">{t("ciNoRuns")}</p>}<div className="actions-ci-runs">{runs.data.map(run => <p key={run.id}><a href={run.job_url ?? run.url} target="_blank" rel="noreferrer">#{run.run_id} / {run.run_attempt}{run.github_job_id && ` · ${t("ciJob")} #${run.github_job_id}`}</a><span className="actions-ci-status" data-status={run.status} data-result={run.reason ?? run.status}>{t(runLabel(run))}</span>{runReason(run.reason) && <span className="muted">{t(runReason(run.reason)!)}</span>}</p>)}</div></> }</section>;
 }

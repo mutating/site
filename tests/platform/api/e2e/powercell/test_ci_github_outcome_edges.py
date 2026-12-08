@@ -150,6 +150,36 @@ async def test_missing_job_webhook_recovers_exact_rest_outcome(
     assert ci_peer.jit_count == 1
 
 
+async def test_exact_oidc_result_keeps_cleanup_grace(
+    client, review_route, ci_peer, outcome_peer, powercell, app, clock
+):
+    """Refining a finished reservation must keep the next registry check at the grace boundary."""
+    result, task = await ready_runner(client, review_route, ci_peer, powercell, app, clock)
+    response = await powercell.client.post(
+        f"/agent/v1/tasks/{task['id']}/complete", json={"returncode": 0}
+    )
+    assert response.status_code == 200, response.text
+    await ci_controller.local_tick(app)
+    [destroy] = (
+        await powercell.client.post("/agent/v1/tasks/claim", json={"wait_seconds": 0})
+    ).json()["tasks"]
+    assert destroy["kind"] == "destroy"
+    assert (
+        await powercell.client.post(f"/agent/v1/tasks/{destroy['id']}/complete", json={})
+    ).status_code == 200
+    outcome_peer.jobs = [exact_job(result["runs_on"][0])]
+    assert await ci_controller.run_once(app, phase="cleanup")
+
+    clock.now += timedelta(seconds=1)
+    assert not await ci_controller.run_once(app, phase="cleanup")
+    assert len(outcome_peer.calls) == 1
+    async with app.state.db.read() as session:
+        row = await session.get(CIReservation, result["id"])
+        assert row.reason == "github_success"
+        assert row.next_check == row.finished_at + timedelta(seconds=60)
+        assert not (await session.get(Isolate, row.isolate_id)).reserved
+
+
 # Assertions: historical attempt jobs are paginated, with both runner identity
 # fields required; same display name or only one matching identity cannot win.
 # A later workflow attempt must not contaminate the original reservation.

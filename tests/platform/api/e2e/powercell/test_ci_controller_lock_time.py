@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 
 from throng_api import ci_controller
-from throng_api.models import CIReservation, CIRoute, Computer, Isolate
+from throng_api.models import CIReservation, Computer, Isolate
 
 from .test_ci import ci_peer as ci_peer
 from .test_ci import deliver, ready_runner
@@ -102,8 +102,7 @@ async def test_start_transition_obeys_current_runner_leases(
         clock.now += timedelta(seconds=2)
         async with app.state.db.write() as session:
             row = await session.get(CIReservation, result["id"])
-            route = await session.get(CIRoute, row.route_id)
-            await ci_controller.mark_running(session, row, route, clock.now)
+            await ci_controller.mark_running(session, row, clock.now, app.state.settings)
     async with app.state.db.read() as session:
         row = await session.get(CIReservation, result["id"])
         isolate = await session.get(Isolate, row.isolate_id)

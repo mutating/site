@@ -74,8 +74,10 @@ def record_revision(session, route, actor, action, now, *, advance=True):
 
 
 def workflow_run_allowed(route, path, workflow_path=None):
-    """Use the signed filename to distinguish its @ characters from GitHub's optional ref suffix."""
+    """Compare the expected filename with GitHub's optional ref suffix."""
     expected = workflow_path or route.workflow_path
-    return workflow_allowed(route, expected) and (
-        path == expected or path.startswith(expected + "@")
+    return (
+        isinstance(path, str)
+        and workflow_allowed(route, expected)
+        and (path == expected or path.startswith(expected + "@"))
     )

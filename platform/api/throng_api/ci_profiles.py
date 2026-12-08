@@ -1,4 +1,4 @@
-"""Sparse workflow resource overrides; identity always comes from verified OIDC claims."""
+"""Resource overrides applied to the verified workflow path."""
 
 from pydantic import Field, model_validator
 
@@ -50,6 +50,6 @@ def selected_computers(data):
 
 
 def effective_profile(route, workflow_path, fields=PROFILE_FIELDS):
-    """Edits are locked until all reservations are cleaned, preserving running policies."""
+    """Active reservations use a stable policy while their binding is locked for edits."""
     overrides = (getattr(route, "workflow_profiles", None) or {}).get(workflow_path, {})
     return {name: overrides.get(name, getattr(route, name)) for name in fields}

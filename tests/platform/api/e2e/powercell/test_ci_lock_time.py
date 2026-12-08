@@ -48,8 +48,8 @@ async def test_admission_rechecks_time_after_database_lock(
     waiting, verified, proceed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     verify_repository = ci.verify_repository
 
-    async def verified_repository(*args):
-        result = await verify_repository(*args)
+    async def verified_repository(*args, **kwargs):
+        result = await verify_repository(*args, **kwargs)
         verified.set()
         await proceed.wait()
         return result

@@ -4,12 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 
 from throng_api.artifacts import check_storage_quota
 from throng_api.ci import (
-    ACTIVE,
     RouteCreate,
+    binding_in_use,
     pool_permission,
     validate_computers,
     verify_repository,
@@ -17,7 +17,7 @@ from throng_api.ci import (
 from throng_api.ci_policy import record_revision, snapshot, visible_configuration
 from throng_api.ci_profiles import profile_values
 from throng_api.file_storage import SqliteFileStorage
-from throng_api.github import external_error, user_token
+from throng_api.github import external_error, service, user_token
 from throng_api.github_client import GitHubError
 from throng_api.models import (
     Artifact,
@@ -117,6 +117,7 @@ async def edit_binding(route_id: UUID, data: RoutePatch, request: Request):
                 raise HTTPException(409, "Connect GitHub before editing this binding")
             grant = account.tokens
         repository = await verify_repository(request, actor, installation_id, repository_id)
+        service(request).invalidate_catalog_name(installation_id, repository)
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         await authenticate(session, request, "execute")
@@ -172,7 +173,7 @@ async def edit_binding(route_id: UUID, data: RoutePatch, request: Request):
             select(CIReservation.id)
             .where(
                 CIReservation.route_id == route.id,
-                or_(CIReservation.status.in_(ACTIVE), CIReservation.cleaned_at.is_(None)),
+                binding_in_use(),
             )
             .limit(1)
         ):

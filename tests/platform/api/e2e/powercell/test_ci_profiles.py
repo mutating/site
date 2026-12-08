@@ -157,12 +157,8 @@ async def test_signed_workflow_selects_actual_vm_resources_and_time_budgets(
         params={"workflow_path": path, "job_key": "build"},
     )
     jobs = yaml.safe_load(snippet.json()["yaml"])["jobs"]
-    router = next(job for key, job in jobs.items() if key.startswith("powercell_route"))
-    assert router["steps"][0]["env"]["POWERCELL_WAIT_SECONDS"] == str(wait)
-    assert (
-        jobs["build"]["strategy"]["matrix"]["include"][0]["timeout_minutes"]
-        == (duration + 59) // 60
-    )
+    assert set(jobs) == {"build"}
+    assert jobs["build"]["timeout-minutes"] == (duration + 59) // 60
 
 
 async def test_ci_selection_and_allocation_use_the_same_guest(

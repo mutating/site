@@ -41,6 +41,22 @@ def client(key, handler):
     )
 
 
+def test_verified_repository_names_keep_recent_entries_per_installation(key):
+    """Keep the link cache bounded and independent across installations."""
+    service = client(key, None)
+    service.remember_repository_name(1, 1, "owner/original")
+    service.remember_repository_name(2, 1, "other/previous")
+    for repository_id in range(2, 128):
+        service.remember_repository_name(1, repository_id, f"owner/repo-{repository_id}")
+
+    assert service.repository_names[(2, 1)][1] == "other/previous"
+    service.remember_repository_name(1, 1, "owner/renamed")
+    service.remember_repository_name(2, 128, "other/current")
+    assert len(service.repository_names) == 128
+    assert service.repository_names[(1, 1)][1] == "owner/renamed"
+    assert (2, 1) not in service.repository_names
+
+
 def test_jwt_is_signed_for_the_client_id_with_bounded_expiry(key):
     """Verify the JWT cryptographically, including backdating and expiration."""
     service = client(key, lambda request: httpx.Response(200, json={}))

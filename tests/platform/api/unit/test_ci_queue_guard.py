@@ -3,14 +3,13 @@
 import urllib.error
 import urllib.parse
 from http.client import BadStatusLine, IncompleteRead
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from tests.platform.api.unit.test_ci_bootstrap import bootstrap as bootstrap
-from throng_api import ci_bootstrap, ci_workflow
-from throng_api.ci_workflow import render
+from throng_api import ci_bootstrap
 
 
 @pytest.fixture
@@ -188,46 +187,6 @@ def test_guard_deadline_and_oidc_refresh_are_independent_of_preparation(watch, m
     assert not watch.output.exists() and not any(url.endswith("/cancel") for url in watch.calls)
 
 
-# Assertions: GitHub's attempt-scoped native fail-fast owns queue cancellation;
-# the hosted leg contains only observation, every CI step has a workload gate,
-# each role preserves its own timeout, and the shared source appears only once.
-def test_generated_guard_is_a_separate_matrix_role_without_hosted_ci():
-    """Keep CI on Power Cells while GitHub cancels an unserviceable queued matrix sibling."""
-    route = SimpleNamespace(
-        id="01234567-89ab-cdef-0123-456789abcdef",
-        ref="refs/heads/main",
-        workflow_path=".github/workflows/ci.yml",
-        job_key="test",
-        preparation_seconds=300,
-        timeout_seconds=121,
-    )
-    source = render(route, "https://api.example")
-    document = yaml.safe_load(source)
-    target = document["jobs"]["test"]
-    router = document["jobs"][target["needs"]]
-    assert target["strategy"]["fail-fast"] is True
-    assert target["strategy"]["max-parallel"] == 2 and target["continue-on-error"] is False
-    roles = {item["role"]: item for item in target["strategy"]["matrix"]["include"]}
-    assert set(roles) == {"workload", "queue_guard"}
-    assert (
-        roles["workload"]["timeout_minutes"] == 3 and roles["queue_guard"]["timeout_minutes"] == 6
-    )
-    assert "run_attempt == github.run_attempt" in roles["workload"]["runs_on"]
-    assert roles["queue_guard"]["runs_on"] == '["ubuntu-24.04-arm"]'
-    assert target["runs-on"] == "${{ fromJSON(matrix.runs_on) }}"
-    assert target["timeout-minutes"] == "${{ matrix.timeout_minutes }}"
-    assert "matrix.role" in target["name"] and "queue guard" in target["name"]
-    assert target["permissions"] == {"contents": "read", "id-token": "write"}
-    guard, *workload = target["steps"]
-    assert guard["if"] == "matrix.role == 'queue_guard'" and guard["shell"] == "python"
-    assert guard["working-directory"] == "${{ runner.temp }}"
-    assert guard["env"]["POWERCELL_MODE"] == "watch"
-    assert guard["run"] == router["steps"][0]["run"]
-    assert workload and all(step["if"] == "matrix.role == 'workload'" for step in workload)
-    assert source.count("class NoRedirect(") == 1
-    assert "actions: write" not in source and "force-cancel" not in source
-
-
 # Assertions: issuer/platform 429/503 delay the next request by Retry-After after
 # the response arrived; malformed values use two seconds and long waits clip to the deadline.
 @pytest.mark.parametrize("stage", ["identity", "watch"])
@@ -391,9 +350,9 @@ def test_delivered_guard_arms_a_process_deadline_without_changing_routing(
             return io.BytesIO(json.dumps(body).encode())
 
     monkeypatch.setattr(ci_bootstrap.urllib.request, "build_opener", lambda *args: Peer())
-    # The embedded program is the packaged file verbatim. Preserve its source
-    # attribution so coverage includes the delivered entrypoint and signal handler.
-    exec(compile(ci_workflow.SOURCE, ci_bootstrap.__file__, "exec"), {"__name__": "__main__"})
+    # Preserve source attribution so coverage includes the legacy entrypoint.
+    source = Path(ci_bootstrap.__file__).read_text()
+    exec(compile(source, ci_bootstrap.__file__, "exec"), {"__name__": "__main__"})
     assert len(requests) == 2 and armed == ([310] if observer else [])
     if observer:
         assert len(handlers) == 1 and handlers[0][0] == signal.SIGALRM

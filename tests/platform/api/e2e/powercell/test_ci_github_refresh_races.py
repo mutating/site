@@ -6,14 +6,15 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
-from throng_api import ci_controller
+from throng_api import ci, ci_controller
 from throng_api.models import CIReservation, CIRoute, GitHubAccount
 
 from .test_ci import ci_peer as ci_peer
 from .test_ci import github as github
 from .test_ci import powercell as powercell
-from .test_ci import ready_runner
+from .test_ci import ready_runner, reserve
 from .test_ci import route as route
 from .test_ci_github_authorization_edges import revoke
 
@@ -100,6 +101,167 @@ async def rotate(api, github, clock):
     response = await api.get("/v1/github/installations")
     assert response.status_code == 200, response.text
     assert github.peer.refresh_started.is_set()
+
+
+@pytest.mark.parametrize(
+    "caller", ["controller", "reserve", "waiting_reserve", "cancelled_reserve"]
+)
+async def test_legacy_runner_retries_while_github_refresh_is_in_progress(
+    app, api, client, user, clock, github, ci_peer, route, powercell, monkeypatch, caller
+):
+    """Keep valid OIDC work retryable while another request rotates its OAuth token."""
+    if caller == "controller":
+        result, _ = await ready_runner(client, route, ci_peer, powercell, app, clock)
+        async with app.state.db.write() as session:
+            row = await session.get(CIReservation, result["id"])
+            row.status, row.next_check = "ready", clock.now
+            row.deadline = clock.now + timedelta(seconds=30)
+    async with app.state.db.write() as session:
+        account = await session.get(GitHubAccount, user["id"])
+        account.expires_at = clock.now
+    github.peer.token_response = {
+        "access_token": "rotated-user-token",
+        "refresh_token": "rotated-refresh-token",
+        "expires_in": 28800,
+    }
+    github.peer.refresh_release = asyncio.Event()
+    refresh = asyncio.create_task(api.get("/v1/github/installations"))
+    waiting_reserve = None
+    cancelled = None
+    try:
+        await asyncio.wait_for(github.peer.refresh_started.wait(), timeout=5)
+        if caller == "controller":
+            await ci_controller.run_once(app)
+            async with app.state.db.read() as session:
+                pending = await session.get(CIReservation, result["id"])
+                assert pending.status == "ready" and pending.reason is None
+                assert pending.next_check <= clock.now + timedelta(seconds=2)
+        elif caller == "reserve":
+            pending = await reserve(client, route, ci_peer)
+            assert pending.status_code == 503 and pending.headers.get("retry-after")
+        else:
+            refresh_observed = asyncio.Event()
+            verify = ci.verify_repository
+
+            async def observe_refresh(*args, **kwargs):
+                try:
+                    return await verify(*args, **kwargs)
+                except HTTPException:
+                    refresh_observed.set()
+                    raise
+
+            monkeypatch.setattr(ci, "verify_repository", observe_refresh)
+            waiting_reserve = asyncio.create_task(
+                client.post(
+                    f"/v1/github/ci/routes/{route['id']}/reserve?wait_seconds=2",
+                    headers={"Authorization": "Bearer " + ci_peer.token()},
+                    json={"instance": "default"},
+                )
+            )
+            await asyncio.wait_for(refresh_observed.wait(), timeout=5)
+            if caller == "cancelled_reserve":
+                response = await client.post(
+                    f"/v1/github/ci/routes/{route['id']}/cancel",
+                    headers={"Authorization": "Bearer " + ci_peer.token()},
+                    json={"instance": "default"},
+                )
+                assert response.status_code == 200
+                cancelled = response.json()
+                assert cancelled["reason"] == "bootstrap_cancelled"
+                settled = await waiting_reserve
+                assert settled.status_code == 200 and settled.json() == cancelled
+    finally:
+        github.peer.refresh_release.set()
+        assert (await refresh).status_code == 200
+        if waiting_reserve is not None and caller == "waiting_reserve":
+            completed = await waiting_reserve
+            assert completed.status_code == 200 and completed.json()["status"] == "preparing"
+
+    clock.now += timedelta(seconds=2)
+    if caller == "controller":
+        await ci_controller.run_once(app)
+        async with app.state.db.read() as session:
+            settled = await session.get(CIReservation, result["id"])
+            assert settled.status == "ready" and settled.finished_at is None
+    else:
+        retried = await reserve(client, route, ci_peer)
+        assert retried.status_code == 200
+        if cancelled is not None:
+            assert retried.json() == cancelled
+        else:
+            assert retried.json()["status"] == "preparing"
+
+
+@pytest.mark.parametrize("phase", ["waiting", "verifying", "cancelled", "failed_refresh"])
+async def test_concurrent_refresh_retries_fit_reserve_deadline(
+    app, api, client, user, clock, github, ci_peer, route, powercell, monkeypatch, phase
+):
+    """Bound the OAuth wait and repository recheck while retaining concurrent decisions."""
+    async with app.state.db.write() as session:
+        (await session.get(GitHubAccount, user["id"])).expires_at = clock.now
+    github.peer.refresh_release = asyncio.Event()
+    refresh = asyncio.create_task(api.get("/v1/github/installations"))
+    verify = ci.verify_repository
+    waiting, rechecking, released = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def observe_refresh(*args, **kwargs):
+        try:
+            return await verify(*args, **kwargs)
+        except ci.GitHubRefreshInProgress:
+            waiting.set()
+            raise
+
+    original = github.service.client._transport
+
+    async def slow_repository_check(request):
+        if request.url.path == "/app/installations/456":
+            rechecking.set()
+            if phase != "waiting":
+                await released.wait()
+        return await original.handle_async_request(request)
+
+    monkeypatch.setattr(ci, "verify_repository", observe_refresh)
+    monkeypatch.setattr(
+        github.service.client, "_transport", httpx.MockTransport(slow_repository_check)
+    )
+    base = f"/v1/github/ci/routes/{route['id']}"
+    headers = {"Authorization": "Bearer " + ci_peer.token()}
+    body = {"instance": "default"}
+    reserve_request = None
+    try:
+        await asyncio.wait_for(github.peer.refresh_started.wait(), timeout=5)
+        budget = 0.6 if phase == "waiting" else 2.5
+        reserve_request = asyncio.create_task(
+            client.post(f"{base}/reserve?wait_seconds={budget}", headers=headers, json=body)
+        )
+        await asyncio.wait_for(waiting.wait(), timeout=5)
+        exchange_path = "/login/oauth/access_token"
+        exchanges = sum(call.url.path == exchange_path for call in github.peer.calls)
+        if phase == "failed_refresh":
+            github.peer.token_response["expires_in"] = 0
+        github.peer.refresh_release.set()
+        assert (await refresh).status_code == (502 if phase == "failed_refresh" else 200)
+        needs_recheck = phase in {"verifying", "cancelled"}
+        if needs_recheck:
+            await asyncio.wait_for(rechecking.wait(), timeout=5)
+        if phase == "cancelled":
+            cancelled = await client.post(base + "/cancel", headers=headers, json=body)
+            assert (
+                cancelled.status_code == 200 and cancelled.json()["reason"] == "bootstrap_cancelled"
+            )
+        response = await asyncio.wait_for(asyncio.shield(reserve_request), timeout=4)
+        if phase == "cancelled":
+            assert response.json() == cancelled.json()
+        else:
+            assert response.status_code == 503 and response.headers["retry-after"]
+        assert rechecking.is_set() == needs_recheck
+        assert sum(call.url.path == exchange_path for call in github.peer.calls) == exchanges
+    finally:
+        github.peer.refresh_release.set()
+        released.set()
+        await refresh
+        if reserve_request is not None:
+            await reserve_request
 
 
 # Assertions: a genuine concurrent refresh invalidates the first request's token;

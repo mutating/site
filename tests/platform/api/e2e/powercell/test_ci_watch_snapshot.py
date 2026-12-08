@@ -45,8 +45,9 @@ async def test_watch_does_not_fail_a_concurrently_started_or_completed_job(
 
     async def delayed_authorization(session, binding):
         result = await creator_authorized(session, binding)
-        authorized.set()
-        await proceed.wait()
+        if not authorized.is_set():
+            authorized.set()
+            await proceed.wait()
         return result
 
     monkeypatch.setattr(ci, "creator_authorized", delayed_authorization)

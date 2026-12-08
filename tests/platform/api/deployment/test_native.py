@@ -16,6 +16,12 @@ import time
 from pathlib import Path
 
 import pytest
+from alembic import command, op
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
+
+from throng_api.cli import migration_config
+from throng_api.config import Settings
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -61,7 +67,7 @@ def request(port, path, host=None, secure=False, method="GET", body=None, header
 
 
 def test_sqlite_backup_restores_wal_data_and_handles_an_absent_database(tmp_path):
-    """Keep committed WAL data and recover both an existing and a first-deploy database."""
+    """Restore WAL data and the schema revision required by the old release."""
     database = tmp_path / "throng.db"
     env_file = tmp_path / "server.env"
     env_file.write_text(f"THRONG_DATABASE_URL=sqlite+aiosqlite:///{database}\n")
@@ -87,7 +93,14 @@ def test_sqlite_backup_restores_wal_data_and_handles_an_absent_database(tmp_path
     database.touch()
     backup("restore", "empty")
     assert not database.exists()
-    with sqlite3.connect(database) as connection:
+
+    config = migration_config(
+        Settings(
+            database_url=f"sqlite+aiosqlite:///{database}", storage_path=tmp_path, _env_file=None
+        )
+    )
+    command.upgrade(config, "0037")
+    with contextlib.closing(sqlite3.connect(database)) as connection:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("CREATE TABLE evidence (value TEXT)")
         connection.execute("INSERT INTO evidence VALUES ('before')")
@@ -95,10 +108,60 @@ def test_sqlite_backup_restores_wal_data_and_handles_an_absent_database(tmp_path
         backup("backup", "before-migration")
         connection.execute("UPDATE evidence SET value = 'after'")
         connection.commit()
+    command.upgrade(config, "head")
+
+    previous = tmp_path / "legacy-versions"
+    previous.mkdir()
+    for revision in ScriptDirectory.from_config(config).walk_revisions(head="0037"):
+        shutil.copy(revision.path, previous)
+    config.set_main_option("path_separator", "os")
+    config.set_main_option("version_locations", str(previous))
+    with pytest.raises(CommandError, match="Can't locate revision identified by '0038'"):
+        command.upgrade(config, "head")
+
     backup("restore", "before-migration")
+    command.upgrade(config, "head")
     with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == ("0037",)
         assert connection.execute("SELECT value FROM evidence").fetchone() == ("before",)
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+@pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
+def test_webhook_migration_can_retry_after_interrupted_sqlite_ddl(tmp_path, monkeypatch, direction):
+    """Roll back partially applied schema changes together with the revision."""
+    database = tmp_path / "throng.db"
+    config = migration_config(
+        Settings(
+            database_url=f"sqlite+aiosqlite:///{database}", storage_path=tmp_path, _env_file=None
+        )
+    )
+    start, target = ("0037", "0038") if direction == "upgrade" else ("0038", "0037")
+    command.upgrade(config, start)
+    name = "add_column" if direction == "upgrade" else "drop_column"
+    original = getattr(op, name)
+    migrate = getattr(command, direction)
+    calls = 0
+
+    def interrupt(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("Interrupted webhook schema change")
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(op, name, interrupt)
+        with pytest.raises(RuntimeError, match="Interrupted webhook schema change"):
+            migrate(config, target)
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (start,)
+
+    migrate(config, target)
+    with contextlib.closing(sqlite3.connect(database)) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (target,)
+        host_columns = {column[1] for column in connection.execute("PRAGMA table_info(computers)")}
+        assert {"host_os", "host_architecture"} <= host_columns
 
 
 @pytest.mark.skipif(

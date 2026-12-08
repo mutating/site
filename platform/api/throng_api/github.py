@@ -30,6 +30,17 @@ router = APIRouter(
 public_router = APIRouter(prefix="/v1/github", tags=["GitHub authorization"])
 
 
+class GitHubRefreshInProgress(HTTPException):
+    retry_after = 1
+
+    def __init__(self, status_code=409):
+        super().__init__(
+            status_code,
+            "GitHub authorization is being refreshed; retry shortly",
+            headers={"Retry-After": str(self.retry_after)},
+        )
+
+
 class GitHubService:
     def __init__(self, settings):
         self.client = GitHubClient(
@@ -45,6 +56,20 @@ class GitHubService:
         self.api_origin = self.origin(settings.github_public_api_url)
         self.dashboard_origin = self.origin(settings.github_dashboard_url)
         self.oidc = ActionsOIDC(self.client, self.api_origin + "/v1/github/ci")
+
+    def invalidate_catalog_name(self, installation_id, repository):
+        """Drop stale snapshots when a binding is saved with a verified name."""
+        # Replace the cache so pending discovery requests cannot repopulate it from old pages.
+        self.catalog_cache = {
+            actor: cached
+            for actor, cached in self.catalog_cache.items()
+            if not any(
+                row["installation_id"] == installation_id
+                and row["id"] == repository["id"]
+                and row["full_name"] != repository["full_name"]
+                for _, row in cached[2]
+            )
+        }
 
     @staticmethod
     def origin(value):
@@ -130,11 +155,13 @@ def save_tokens(integration, account, tokens, now):
     account.expires_at = now + timedelta(seconds=expires_in) if expires_in else None
 
 
-async def user_token(request, user_id):
+async def user_token(request, user_id, *, allow_refresh=True):
     """Refresh rotating user tokens under a durable claim, outside the DB lock."""
     integration = service(request)
     nonce = secrets.token_urlsafe(24)
-    async with request.app.state.db.write() as session:
+    db = request.app.state.db
+    transaction = db.write if allow_refresh else db.read
+    async with transaction() as session:
         account = await session.get(GitHubAccount, user_id)
         now = request.app.state.clock()
         if not account:
@@ -144,8 +171,8 @@ async def user_token(request, user_id):
             return GitHubToken(tokens["access_token"], ("user", account.github_user_id))
         if not tokens.get("refresh_token"):
             raise HTTPException(409, "Reconnect the GitHub account")
-        if account.refresh_until and account.refresh_until > now:
-            raise HTTPException(409, "GitHub authorization is being refreshed; retry shortly")
+        if not allow_refresh or (account.refresh_until and account.refresh_until > now):
+            raise GitHubRefreshInProgress()
         deadline = asyncio.get_running_loop().time() + 20
         account.refresh_nonce = nonce
         account.refresh_until = now + timedelta(seconds=30)
@@ -172,7 +199,7 @@ async def user_token(request, user_id):
                 account.refresh_until = None
 
 
-async def user_get(request, user_id, path, *, token, params=None):
+async def user_get(request, user_id, path, *, token, params=None, allow_refresh=True):
     """Recover a GET invalidated by concurrent rotation, with one changed-token retry."""
     client = service(request).client
     try:
@@ -180,7 +207,7 @@ async def user_get(request, user_id, path, *, token, params=None):
     except GitHubError as error:
         if error.status != 401:
             raise
-        replacement = await user_token(request, user_id)
+        replacement = await user_token(request, user_id, allow_refresh=allow_refresh)
         if replacement == token:
             raise
         return await client.api("GET", path, token=replacement, params=params)

@@ -161,8 +161,8 @@ async def test_discovered_job_ids_are_not_limited_by_legacy_binding_storage(
     )
     assert example.status_code == 200, example.text
     jobs = yaml.safe_load(example.json()["yaml"])["jobs"]
-    assert job in jobs
-    assert jobs[job]["needs"] in jobs
+    assert set(jobs) == {job}
+    assert "github.run_id, github.run_attempt" in jobs[job]["runs-on"]
     unchanged = (await api.get(f"/v1/github/routes/{binding['id']}")).json()
     assert unchanged["revision"] == 1
     assert unchanged["job_key"] == "test"
@@ -174,10 +174,8 @@ async def test_discovered_job_ids_are_not_limited_by_legacy_binding_storage(
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-async def test_independent_job_snippets_keep_distinct_routing_jobs_and_yaml_anchors(
-    api, catalog_peer, legacy
-):
-    """Explicit jobs must not collide through a 32-bit hash prefix or a legacy binding's default identity; old no-argument YAML stays compatible."""
+async def test_independent_job_snippets_keep_distinct_runner_labels(api, catalog_peer, legacy):
+    """Give each selected job a label it can use alongside other jobs in the workflow."""
     import yaml
 
     binding = await create(
@@ -185,38 +183,19 @@ async def test_independent_job_snippets_keep_distinct_routing_jobs_and_yaml_anch
     )
     original = await api.get(f"/v1/github/routes/{binding['id']}/workflow")
     assert original.status_code == 200
-    if legacy:
-        jobs = yaml.safe_load(original.json()["yaml"])["jobs"]
-        router = "powercell_route_" + binding["id"].replace("-", "")
-        assert jobs["test"]["needs"] == router
-        assert "POWERCELL_INSTANCE" not in jobs[router]["steps"][0]["env"]
+    assert set(yaml.safe_load(original.json()["yaml"])["jobs"]) == {"test"}
     targets = ("build_112857", "build_148201")
-    snippets, routers, instances = [], [], []
+    labels = []
     for target in targets:
         response = await api.get(
             f"/v1/github/routes/{binding['id']}/workflow",
             params={"workflow_path": ".github/workflows/ci.yml", "job_key": target},
         )
         assert response.status_code == 200, response.text
-        raw = response.json()["yaml"]
-        jobs = yaml.safe_load(raw)["jobs"]
-        router = jobs[target]["needs"]
-        routers.append(router)
-        instances.append(jobs[router]["steps"][0]["env"]["POWERCELL_INSTANCE"])
-        snippets.append(raw)
-    assert len(set(instances)) == 2
-    assert len(set(routers)) == 2
-    merged = (
-        snippets[0].split("\njobs:\n", 1)[0]
-        + "\njobs:\n"
-        + "\n".join(snippet.split("\njobs:\n", 1)[1] for snippet in snippets)
-    )
-    jobs = yaml.safe_load(merged)["jobs"]
-    assert len(jobs) == 4
-    for target, router, instance in zip(targets, routers, instances, strict=True):
-        assert jobs[target]["needs"] == router
-        assert jobs[router]["steps"][0]["env"]["POWERCELL_INSTANCE"] == instance
-        assert jobs[target]["steps"][0]["env"]["POWERCELL_INSTANCE"] == instance
+        jobs = yaml.safe_load(response.json()["yaml"])["jobs"]
+        assert set(jobs) == {target}
+        labels.append(jobs[target]["runs-on"])
+    assert len(set(labels)) == 2
     assert (await api.get(f"/v1/github/routes/{binding['id']}/workflow")).json() == original.json()
     unchanged = (await api.get(f"/v1/github/routes/{binding['id']}")).json()
     assert unchanged["revision"] == 1
@@ -237,8 +216,18 @@ async def test_user_jobs_with_router_prefix_are_not_confused_with_generated_help
         "powercell_route_" + "a" * 32 + "_" + "c" * 32,
     ]
     job = {"runs-on": "ubuntu-latest", "steps": [{"run": "echo ok"}]}
+    legacy_router = {
+        **job,
+        "outputs": {"runs_on": "${{ steps.route.outputs.runs_on }}"},
+        "steps": [{"id": "route", "env": {"POWERCELL_ROUTE": "legacy"}, "run": "echo ok"}],
+    }
     catalog_peer.sources[path] = yaml.safe_dump(
-        {"jobs": {name: job.copy() for name in [target, *generated]}}
+        {
+            "jobs": {
+                "powercell_route": legacy_router,
+                **{name: job.copy() for name in [target, *generated]},
+            }
+        }
     )
     response = await api.get(
         "/v1/github/repositories/42/configuration", params={"installation_id": 456}

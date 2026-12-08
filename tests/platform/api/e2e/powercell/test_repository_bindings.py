@@ -155,7 +155,9 @@ async def create(api, **values):
     return response.json()
 
 
-async def execution(app, clock, binding, *, started=False, reason="no_capacity", active=False):
+async def execution(
+    app, clock, binding, *, started=False, reason="no_capacity", active=False, github_job_id=None
+):
     """Represent an authoritative execution fact without replacing the catalog API."""
     async with app.state.db.write() as session:
         session.add(
@@ -165,6 +167,7 @@ async def execution(app, clock, binding, *, started=False, reason="no_capacity",
                 workflow_path=".github/workflows/deploy.yml",
                 run_id=1234,
                 run_attempt=1,
+                github_job_id=github_job_id,
                 instance=uuid4().hex,
                 status="running" if active else "completed" if started else "failed",
                 reason=reason,
@@ -387,8 +390,23 @@ async def test_active_reservations_block_policy_changes_but_allow_disable(
     assert (await api.patch(endpoint, json={"revision": 2, "enabled": True})).status_code == 409
 
 
-async def test_workflow_discovery_returns_real_branch_names_and_job_ids(api, catalog_peer):
+@pytest.mark.parametrize("routing_output", [False, True])
+async def test_workflow_discovery_returns_real_branch_names_and_job_ids(
+    api, catalog_peer, routing_output
+):
     """The editor must offer actual repository workflows/jobs instead of ci.yml/test placeholders."""
+    catalog_peer.sources[".github/workflows/deploy.yml"] += (
+        "  powercell_route:\n    runs-on: ubuntu-latest\n"
+        '    steps:\n      - id: route\n        run: echo runs_on=macos-latest >> "$GITHUB_OUTPUT"\n'
+    )
+    if routing_output:
+        catalog_peer.sources[".github/workflows/deploy.yml"] += (
+            "    outputs:\n      runs_on: ${{ steps.route.outputs.runs_on }}\n"
+        )
+    catalog_peer.sources[".github/workflows/tests.yml"] += (
+        "  powercell_route:\n    outputs:\n      runs_on: ${{steps.route.outputs.runs_on}}\n"
+        "    steps:\n      - id: route\n        env:\n          POWERCELL_ROUTE: example-route\n"
+    )
     response = await api.get(
         "/v1/github/repositories/42/configuration",
         params={"installation_id": 456, "branch": "develop"},
@@ -396,7 +414,10 @@ async def test_workflow_discovery_returns_real_branch_names_and_job_ids(api, cat
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["branches"] == ["main", "develop"]
-    assert [row["jobs"] for row in data["workflows"]] == [["deploy"], ["api", "web"]]
+    assert [row["jobs"] for row in data["workflows"]] == [
+        ["deploy", "powercell_route"],
+        ["api", "web"],
+    ]
     assert all(
         request.url.params["ref"] == "develop"
         for request in catalog_peer.calls
@@ -453,7 +474,7 @@ async def test_all_workflow_scope_and_narrowing_verify_signed_oidc(
 
 
 async def test_generated_examples_use_actual_jobs_and_independent_instances(api, catalog_peer):
-    """Two jobs sharing a repository binding need distinct reservations and routing IDs."""
+    """Two jobs sharing a repository binding need distinct labels in each attempt."""
     binding = await create(api)
     examples = []
     for job in ("api", "web"):
@@ -463,12 +484,9 @@ async def test_generated_examples_use_actual_jobs_and_independent_instances(api,
         )
         assert response.status_code == 200, response.text
         parsed = yaml.safe_load(response.json()["yaml"])
-        router, target = list(parsed["jobs"].values())
-        instance = router["steps"][0]["env"]["POWERCELL_INSTANCE"]
-        assert target["steps"][0]["env"]["POWERCELL_INSTANCE"] == instance
-        assert list(parsed["jobs"])[1] == job and target["strategy"]["fail-fast"] is True
-        examples.append((next(iter(parsed["jobs"])), instance))
-    assert examples[0][0] != examples[1][0] and examples[0][1] != examples[1][1]
+        assert set(parsed["jobs"]) == {job}
+        examples.append(parsed["jobs"][job]["runs-on"])
+    assert examples[0] != examples[1]
 
 
 async def test_other_users_cannot_read_edit_or_audit_a_personal_binding(
@@ -1142,6 +1160,165 @@ async def test_saving_after_repository_rename_refreshes_identity_without_a_new_b
     assert response.json()["repository"] == "test-org/renamed"
     history = (await api.get(endpoint + "/revisions")).json()
     assert {change["field"] for change in history["revisions"][0]["changes"]} == {"repository"}
+
+
+@pytest.mark.parametrize("source", ["binding", "creation", "discovery"])
+async def test_catalog_run_link_uses_the_latest_observed_repository_name(
+    api, catalog_peer, ci_peer, app, clock, github, monkeypatch, source
+):
+    """A cached catalog and a direct binding lookup can observe renames in either order."""
+    from throng_api import github_catalog
+
+    if source != "creation":
+        binding = await create(api)
+        await execution(
+            app, clock, binding, started=True, reason="github_success", github_job_id=700
+        )
+    now = github_catalog.time.monotonic
+    snapshot_at = now()
+    monkeypatch.setattr(github_catalog, "time", SimpleNamespace(monotonic=lambda: snapshot_at))
+    catalog = "/v1/github/repositories"
+    params = {"search": "test-org", "sort": "last_run", "per_page": 1}
+    first = await api.get(catalog, params=params)
+    assert first.status_code == 200, first.text
+    if source != "creation":
+        assert "/test-org/repo/" in first.json()["repositories"][0]["last_run"]["job_url"]
+
+    renamed = "test-org/renamed"
+    ci_peer.full_name = catalog_peer.repositories[456][0]["full_name"] = renamed
+    if source == "binding":
+        response = await api.patch(
+            f"/v1/github/routes/{binding['id']}", json={"revision": 1, "configuration": policy()}
+        )
+        assert response.status_code == 200 and response.json()["repository"] == renamed
+    elif source == "creation":
+        binding = await create(api)
+        await execution(
+            app, clock, binding, started=True, reason="github_success", github_job_id=700
+        )
+    else:
+        snapshot_at = now()
+        response = await api.get(catalog, params={**params, "refresh": True})
+        assert response.status_code == 200, response.text
+    if source != "discovery":
+        provider = github.service.client
+        for repo_id in range(1000, 1128):
+            provider.remember_repository_name(456, repo_id, f"test-org/other-{repo_id}")
+        assert (456, 42) not in provider.repository_names
+        current = await api.get(catalog, params=params)
+        assert (
+            current.status_code == 200 and current.json()["repositories"][0]["full_name"] == renamed
+        )
+    calls = len(catalog_peer.calls)
+    cached = await api.get(catalog, params=params)
+    assert cached.status_code == 200 and len(catalog_peer.calls) == calls
+    run = cached.json()["repositories"][0]["last_run"]
+    base = f"https://github.com/{renamed}/actions/runs/1234"
+    assert run["url"] == f"{base}/attempts/1" and run["job_url"] == f"{base}/job/700"
+
+
+@pytest.mark.parametrize(("paused_page", "save"), [("1", False), ("2", False), ("2", True)])
+async def test_catalog_run_link_uses_when_the_repository_page_arrived(
+    api, catalog_peer, ci_peer, app, clock, github, monkeypatch, paused_page, save
+):
+    """Compare a direct observation with the page containing this repository."""
+    binding = await create(api)
+    await execution(app, clock, binding, started=True, reason="github_success", github_job_id=700)
+    provider = github.service.client
+    original = provider._transport
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def pause_page(request):
+        if (
+            request.url.path == "/user/installations/456/repositories"
+            and request.url.params.get("page") == paused_page
+        ):
+            entered.set()
+            await resume.wait()
+        return await original.handle_async_request(request)
+
+    monkeypatch.setattr(provider, "_transport", httpx.MockTransport(pause_page))
+    old_name, new_name = "test-org/repo", "test-org/renamed"
+    page_name = new_name if paused_page == "1" else old_name
+    loading = asyncio.create_task(
+        api.get("/v1/github/repositories", params={"refresh": True, "search": page_name})
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 15)
+        direct_name = old_name if paused_page == "1" else new_name
+        ci_peer.full_name = catalog_peer.repositories[456][0]["full_name"] = direct_name
+        if save:
+            direct = await api.patch(
+                f"/v1/github/routes/{binding['id']}",
+                json={"revision": 1, "configuration": policy()},
+            )
+            assert direct.status_code == 200 and direct.json()["repository"] == direct_name
+        else:
+            direct = await api.get(
+                "/v1/github/repositories/42/configuration", params={"installation_id": 456}
+            )
+            assert (
+                direct.status_code == 200
+                and direct.json()["repository"]["full_name"] == direct_name
+            )
+        ci_peer.full_name = catalog_peer.repositories[456][0]["full_name"] = new_name
+    finally:
+        resume.set()
+    catalog = await asyncio.wait_for(loading, 15)
+    assert catalog.status_code == 200, catalog.text
+    [repository] = catalog.json()["repositories"]
+    assert repository["full_name"] == page_name
+    job_url = f"https://github.com/{new_name}/actions/runs/1234/job/700"
+    assert repository["last_run"]["job_url"] == job_url
+    if save:
+        provider.repository_names.clear()
+        refreshed = await api.get("/v1/github/repositories", params={"search": new_name})
+        assert refreshed.status_code == 200, refreshed.text
+        [repository] = refreshed.json()["repositories"]
+        assert repository["last_run"]["job_url"] == job_url
+
+
+async def test_repository_rename_during_installation_scope_verification(
+    api, catalog_peer, ci_peer, app, clock, github, monkeypatch
+):
+    """Use the canonical name from the scoped repository response after a rename."""
+    from throng_api.ci_controller import ACTION_READ, repository_connection
+
+    binding = await create(api)
+    await execution(app, clock, binding, started=True, reason="github_success", github_job_id=700)
+    provider = github.service.client
+    original = provider._transport
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def pause_scope(request):
+        if request.url.path == "/app/installations/456/access_tokens" and not entered.is_set():
+            entered.set()
+            await resume.wait()
+        return await original.handle_async_request(request)
+
+    monkeypatch.setattr(provider, "_transport", httpx.MockTransport(pause_scope))
+    loading = asyncio.create_task(
+        api.get("/v1/github/repositories/42/configuration", params={"installation_id": 456})
+    )
+    name = "test-org/renamed"
+    catalog, params = "/v1/github/repositories", {"search": name}
+    try:
+        await asyncio.wait_for(entered.wait(), 15)
+        ci_peer.full_name = catalog_peer.repositories[456][0]["full_name"] = name
+        assert (await api.get(catalog, params={**params, "refresh": True})).status_code == 200
+    finally:
+        resume.set()
+    configuration = await asyncio.wait_for(loading, 15)
+    assert configuration.status_code == 200, configuration.text
+    previous = {"id": binding["repository_id"], "full_name": binding["repository"]}
+    async with repository_connection(provider, SimpleNamespace(**binding), ACTION_READ, previous):
+        cached = await api.get(catalog, params=params)
+    assert cached.status_code == 200, cached.text
+    [repository] = cached.json()["repositories"]
+    assert (
+        repository["last_run"]["job_url"] == f"https://github.com/{name}/actions/runs/1234/job/700"
+    )
+    assert configuration.json()["repository"]["full_name"] == name
 
 
 async def test_workflow_discovery_excludes_reusable_jobs_that_cannot_run_on_a_powercell(

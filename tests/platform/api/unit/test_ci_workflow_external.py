@@ -1,98 +1,41 @@
-"""Generated routing steps obey GitHub's inherited workflow execution defaults."""
+"""Generated runner labels fit GitHub and the persisted runner identity."""
 
-import io
 import json
-import runpy
-import urllib.request
-from contextlib import closing
+import re
 from types import SimpleNamespace
 
+import pytest
 import yaml
 
-from throng_api.ci_workflow import render
+from throng_api.ci_workflow import WEBHOOK_LABEL, render
 
 
-def working_directory(workflow, job, step, workspace, temporary):
-    """Resolve documented step, job and workflow precedence at the runner boundary."""
-    value = step.get(
-        "working-directory",
-        job.get("defaults", {})
-        .get("run", {})
-        .get(
-            "working-directory",
-            workflow.get("defaults", {}).get("run", {}).get("working-directory", "."),
-        ),
-    )
-    if value == "${{ runner.temp }}":
-        return temporary
-    return workspace / value
-
-
-# Assertions: merging the generated router into a monorepo workflow must not
-# inherit a missing checkout-relative directory. The exact embedded bootstrap
-# starts, receives a confirmed Power Cell through mocked HTTPS and writes its output;
-# the original target job keeps its own working-directory setting.
-def test_router_starts_independently_of_inherited_working_directory(tmp_path, monkeypatch):
-    """Run the delivered Python despite workflow defaults that require checkout."""
+@pytest.mark.parametrize(
+    "branch", ["release/it's", "release/foo\u0080bar\u0085👋", "feature/${{lookalike}}"]
+)
+def test_self_hosted_workflow_targets_an_exact_matrix_job_without_support_jobs(branch):
+    """Render a distinct self-hosted label for each attempt and matrix element."""
     route = SimpleNamespace(
         id="01234567-89ab-cdef-0123-456789abcdef",
-        ref="refs/heads/main",
+        ref=f"refs/heads/{branch}",
         workflow_path=".github/workflows/ci.yml",
         job_key="test",
-        preparation_seconds=90,
-        timeout_seconds=3600,
+        timeout_seconds=121,
     )
-    workflow = yaml.safe_load(render(route, "https://api.example"))
-    workflow["defaults"] = {"run": {"working-directory": "./packages/api"}}
-    target = workflow["jobs"][route.job_key]
-    target["defaults"] = {"run": {"working-directory": "./target-job"}}
-    router = workflow["jobs"][target["needs"]]
-    step = router["steps"][0]
-    workspace, temporary = tmp_path / "workspace", tmp_path / "runner_temp"
-    workspace.mkdir()
-    temporary.mkdir()
-    output = temporary / "github_output"
-    for name, value in {
-        **step["env"],
-        "ACTIONS_ID_TOKEN_REQUEST_URL": "https://pipelines.actions.githubusercontent.com/token",
-        "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request-credential",
-        "GITHUB_OUTPUT": str(output),
-    }.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.delenv("POWERCELL_INSTANCE", raising=False)
-    calls = []
-    selection = ["powercell-one"]
-
-    class Peer:
-        """Replace external HTTPS while preserving the generated JSON transport."""
-
-        def open(self, request, timeout):
-            calls.append(request.full_url.rsplit("/", 1)[-1].split("?", 1)[0])
-            assert timeout == (25 if "wait_seconds=" in request.full_url else 5)
-            if calls[-1] == "token":
-                assert request.get_header("Authorization") == "Bearer request-credential"
-                body = {"value": "oidc-identity"}
-            else:
-                assert request.get_header("Authorization") == "Bearer oidc-identity"
-                assert json.loads(request.data) == {"instance": "default"}
-                body = {"status": "ready", "runs_on": selection}
-            return closing(io.BytesIO(json.dumps(body).encode()))
-
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: Peer())
-    assert not (workspace / "packages/api").exists()
-    workload = next(
-        step for step in target["steps"] if step.get("if") == "matrix.role == 'workload'"
+    document = yaml.load(render(route), Loader=yaml.BaseLoader)
+    assert document["on"]["push"]["branches"] == ["**" if "${{" in branch else branch]
+    assert set(document["jobs"]) == {"test"}
+    task = document["jobs"]["test"]
+    assert set(task) == {"if", "runs-on", "timeout-minutes", "steps"}
+    condition = re.fullmatch(
+        r"github\.ref == fromJSON\('(.*)'\) && "
+        r"\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)",
+        task["if"],
     )
-    assert working_directory(workflow, target, workload, workspace, temporary) == (
-        workspace / "target-job"
-    )
-    script = temporary / "generated-router.py"
-    script.write_text(step["run"])
-    monkeypatch.chdir(working_directory(workflow, router, step, workspace, temporary))
-    runpy.run_path(str(script), run_name="__main__")
-    assert output.read_text() == ("runs_on=" + json.dumps(selection, separators=(",", ":")) + "\n")
-    assert calls == [
-        "token",
-        "reserve",
-    ]
-    assert target["defaults"] == {"run": {"working-directory": "./target-job"}}
+    assert condition and "${{" not in task["if"]
+    assert json.loads(condition[1].replace("''", "'")) == route.ref
+    template = re.search(r"format\('([^']+)'", task["runs-on"])[1]
+    example = template.format(2**63 - 1, 2**31 - 1, 255)
+    assert len(example) == 100 and WEBHOOK_LABEL.fullmatch(example)
+    assert task["timeout-minutes"] == "3"
+    assert document["permissions"] == {"contents": "read"}
