@@ -160,7 +160,9 @@ test("responsive computer benchmarks and focused run history", async ({ page, re
     localStorage.setItem("tmc-language", language);
     localStorage.setItem("tmc-theme", theme);
   }, { language, theme });
-  const computer = await addComputer(request, account, "Mac mini — Евгений");
+  const computer = await addComputer(request, account, "Mac mini — Евгений", undefined, true, {
+    host_os: "macos", host_architecture: "arm64",
+  });
   const dates = new Map<string, string>();
   for (const [version, name, number] of [
     ["0.0.1", "single_core", 97012.458439],
@@ -277,11 +279,19 @@ test("Compute overview, connected computers, pool catalog and transfer dialog", 
   });
   expect(creation.status()).toBe(201);
   const company = await creation.json();
-  const personal = await addComputer(request, account, "workstation-01");
+  const personal = await addComputer(request, account, "workstation-01", undefined, true, {
+    host_os: "macos", host_architecture: "arm64",
+  });
   const mini = await addComputer(request, account, "mini-node-02", undefined, true, { cpu_millis: 500, memory_bytes: 1.5 * GiB });
   const shared = await addComputer(request, account, "lab-node-01", company.id, true, { cpu_millis: 4000, memory_bytes: 12 * GiB });
   const offline = await addComputer(request, account, "portable-mac", undefined, false);
   for (const computer of [personal, shared, offline]) await markAccountComputer(request, computer.id);
+  const benchmark = await request.post(`${API}/benchmark-results`, {
+    headers: headers(account),
+    data: { computer_id: personal.id, benchmarker_version: "1.10.0", benchmark_name: "multi_core",
+      number: 9350.75, aggregated_scores: { pi_equivalent: 2.75 } },
+  });
+  expect(benchmark.status()).toBe(201);
   await seedHistory(request, personal.id);
   await seedHistory(request, shared.id, "sparse");
   const personalOrder = [personal.id, mini.id, offline.id];
@@ -319,7 +329,7 @@ test("Compute overview, connected computers, pool catalog and transfer dialog", 
   await screenshot("compute-connected-computers");
   await page.locator(".connected-computer-row").filter({ hasText: "workstation-01" }).getByRole("button").click();
   const transfer = page.getByRole("dialog");
-  await expect(transfer.getByRole("combobox").locator("option")).toHaveCount(2);
+  await expect(transfer.getByRole("combobox").locator("option")).toHaveCount(3);
   await transfer.getByRole("combobox").selectOption(company.id);
   await screenshot("compute-move-pool");
 });
@@ -422,6 +432,7 @@ test("auth, every product page, populated and empty pools, and confirmation dial
         benchmarker_version: version,
         benchmark_name: name,
         number,
+        ...(name === "multi_core" ? { aggregated_scores: { pi_equivalent: 2.75 } } : {}),
       },
     });
     expect(result.status()).toBe(201);
@@ -454,7 +465,7 @@ test("auth, every product page, populated and empty pools, and confirmation dial
   await seedHistory(request, personal.id);
   await seedHistory(request, shared.id, "sparse");
   await page.goto(`compute/computers?user_id=${account.id}`);
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(2);
   await screenshot("computers");
   await page.getByRole("link", { name: "workstation-01", exact: true }).click();
   await expect(page.locator(".benchmark-card")).toHaveCount(3);

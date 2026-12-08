@@ -172,6 +172,13 @@ class ComputerPoolUpdate(Input):
     expected_company_id: UUID | None
     expected_user_id: UUID | None = None
     expected_revision: int | None = Field(default=None, ge=0)
+    assign_pool: bool = True
+
+    @model_validator(mode="after")
+    def valid_destination(self):
+        if not self.assign_pool and self.company_id is not None:
+            raise ValueError("company_id requires assign_pool")
+        return self
 
 
 class TokenOptions(Input):

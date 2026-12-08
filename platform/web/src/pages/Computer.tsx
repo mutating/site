@@ -1,7 +1,7 @@
 import { useRef, type RefObject } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, request, withDeadline } from "../lib/api";
-import { useReloadOnComputerPoolChange } from "../lib/compute";
+import { computerHostLabels, useReloadOnComputerPoolChange } from "../lib/compute";
 import { computerAvailability } from "../lib/computerAvailability";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { useReloadOnOrganizationChange } from "../lib/useOrganizationDirectory";
@@ -11,7 +11,6 @@ import { GiB, number } from "../lib/chart";
 import type { Computer as ComputerData } from "../lib/types";
 import { Benchmarks } from "../components/Benchmarks";
 import { ErrorBox, Heading, Icon, Loading } from "../components/UI";
-import { runtimeLabel } from "../lib/runtime";
 
 export function Computer({ interrupted }: { interrupted: RefObject<boolean> }) {
   const computerId = useParams().computerId!.toLowerCase();
@@ -28,8 +27,10 @@ function ComputerView({ computerId, interrupted }: {
   const [params] = useSearchParams();
   const companyId = params.get("company_id")?.toLowerCase() ?? null;
   const back = new URLSearchParams(params);
+  const fromConnected = back.get("from") === "connected";
   back.delete("benchmark");
-  if (!back.has("company_id") && !back.has("user_id")) back.set("user_id", viewer);
+  if (fromConnected) back.delete("from");
+  else if (!back.has("company_id") && !back.has("user_id")) back.set("user_id", viewer);
   const backLink = useRef<HTMLAnchorElement>(null);
   const details = useRef<HTMLDivElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -99,12 +100,13 @@ function ComputerView({ computerId, interrupted }: {
   };
   const computer = state.data;
   const availability = computer && computerAvailability(computer);
+  const host = computerHostLabels(computer ?? {});
   return (
     <>
       <Link
         ref={backLink}
         className="back-link"
-        to={`/compute/computers?${back}`}
+        to={{ pathname: "/compute/computers", search: back.toString() }}
         state={connectedPoolOrigin ? { connectedPoolOrigin } : undefined}
       >
         ← {t("backComputers")}
@@ -128,10 +130,7 @@ function ComputerView({ computerId, interrupted }: {
                   {t("refresh")}
                 </button>
               }
-            >
-              {computer.os} · {computer.architecture} ·{" "}
-              {runtimeLabel(computer.runtime)}
-            </Heading>
+            />
             <section
               className="panel computer-details"
               aria-labelledby="computer-details-title"
@@ -142,6 +141,14 @@ function ComputerView({ computerId, interrupted }: {
                 <div>
                   <dt>{t("computerId")}</dt>
                   <dd>{computer.id}</dd>
+                </div>
+                <div>
+                  <dt>{t("operatingSystem")}</dt>
+                  <dd>{host.os || "—"}</dd>
+                </div>
+                <div>
+                  <dt>{t("architecture")}</dt>
+                  <dd>{host.architecture || "—"}</dd>
                 </div>
                 <div>
                   <dt>{t("status")}</dt>

@@ -85,6 +85,8 @@ async def test_manual_registration_requires_and_stores_host_metadata(api, app):
     assert created.status_code == 201, created.text
     inventory = created.json()
     assert set(host).isdisjoint(inventory)
+    listed = (await api.get(path)).json()[0]
+    assert {field: listed[field] for field in host} == host
     async with app.state.db.read() as session:
         row = await session.get(Computer, inventory["id"])
         assert {field: getattr(row, field) for field in host} == host

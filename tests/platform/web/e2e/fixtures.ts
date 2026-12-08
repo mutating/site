@@ -64,10 +64,12 @@ export async function addComputer(
   name: string,
   companyId?: string,
   online = true,
-  resources: {
+  inventory: {
     cpu_millis?: number;
     memory_bytes?: number;
     enabled?: boolean;
+    host_os?: string;
+    host_architecture?: string;
   } = {},
 ) {
   const created = await request.post(`${API}/computers`, {
@@ -83,7 +85,7 @@ export async function addComputer(
       memory_bytes: 8 * 1024 ** 3,
       disk_bytes: 64 * 1024 ** 3,
       ...(companyId ? { company_id: companyId } : {}),
-      ...resources,
+      ...inventory,
     },
   });
   expect(created.status()).toBe(201);

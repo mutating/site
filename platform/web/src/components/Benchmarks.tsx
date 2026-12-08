@@ -12,55 +12,6 @@ function score(value: number, locale: string) {
   );
 }
 
-export function BenchmarkSummary({
-  computerId,
-  to,
-}: {
-  computerId: string;
-  to: string;
-}) {
-  const { t, locale } = useI18n();
-  const connectedPoolOrigin = useLocation().state?.connectedPoolOrigin;
-  const state = useData(
-    (signal) =>
-      api<BenchmarkResult[]>(
-        `computers/${computerId}/benchmark-results?latest_only=true`,
-        { signal },
-      ),
-    computerId,
-  );
-  return (
-    <div className="benchmark-summary">
-      {state.loading ? (
-        <Loading />
-      ) : state.error ? (
-        <ErrorBox error={state.error} retry={state.reload} />
-      ) : !state.data?.length ? (
-        <span className="muted">{t("noBenchmarks")}</span>
-      ) : (
-        <>
-          <small title={state.data[0].benchmarker_version}>
-            {t("benchmarkVersion")} · {state.data[0].benchmarker_version}
-          </small>
-          <dl>
-            {state.data.slice(0, 2).map((result) => (
-              <div key={result.id}>
-                <dt title={result.benchmark_name}>{result.benchmark_name}</dt>
-                <dd>{score(result.number, locale)}</dd>
-              </div>
-            ))}
-          </dl>
-          {state.data.length > 2 && (
-            <Link className="text-button" to={to} state={connectedPoolOrigin ? { connectedPoolOrigin } : undefined}>
-              +{state.data.length - 2} {t("moreBenchmarks")}
-            </Link>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 export function Benchmarks({ computerId, interrupted }: {
   computerId: string;
   interrupted: RefObject<boolean>;
