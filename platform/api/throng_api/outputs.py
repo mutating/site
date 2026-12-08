@@ -218,6 +218,15 @@ class Computer(Identity):
     lease_expires_at: datetime | None
 
 
+class ComputerDetails(Computer):
+    host_os: str | None = None
+    host_architecture: str | None = None
+
+
+class ComputerListItem(ComputerDetails):
+    pi_equivalent: Score | None = None
+
+
 class RegisteredComputer(Computer):
     ownership: ComputerOwnership
 
@@ -233,11 +242,14 @@ class ConnectedComputer(VisibleUUIDs):
     os: str
     architecture: str
     runtime: str
+    host_os: str | None = None
+    host_architecture: str | None = None
     online: bool
     pool: ConnectedPool | None
     pool_membership_id: str | None
     pool_revision: int
     can_move: bool
+    pi_equivalent: Score | None = None
 
 
 class ConnectedComputers(BaseModel):
@@ -410,7 +422,7 @@ class PoolSummary(BaseModel):
 
 
 class PoolOverview(PoolSummary):
-    computers: list[Computer]
+    computers: list[ComputerDetails]
     check_revision: int
 
 

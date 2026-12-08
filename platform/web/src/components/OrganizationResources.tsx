@@ -4,9 +4,8 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, request, withDeadline } from "../lib/api";
 import { GiB, number, stepPath } from "../lib/chart";
 import { computerAvailability } from "../lib/computerAvailability";
-import { usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } from "../lib/compute";
+import { computerHostLabel, usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } from "../lib/compute";
 import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
-import { runtimeLabel } from "../lib/runtime";
 import { useSession } from "../lib/session";
 import type { CapacityHistory, Computer, ComputerSort, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
@@ -311,6 +310,7 @@ function PoolComputerCard({ computer, query, navigationState, unavailable, withd
 }) {
   const { t, locale } = useI18n();
   const { status, available } = computerAvailability(computer);
+  const hostLabel = computerHostLabel(computer);
   const link = useRef<HTMLAnchorElement>(null);
   useRestoreFocusOnRemoval(link, restoreFocus);
   const target = `/compute/computers/${computer.id}?${query}`;
@@ -329,7 +329,7 @@ function PoolComputerCard({ computer, query, navigationState, unavailable, withd
       </div>
       <div className="organization-computer-identity">
         <strong>{computer.name || computer.id.slice(0, 8)}</strong>
-        <small>{computer.os} · {computer.architecture} · {runtimeLabel(computer.runtime)}</small>
+        {hostLabel && <small>{hostLabel}</small>}
       </div>
       <div className="organization-computer-capacity">
         <span>CPU · {t("free")}</span>

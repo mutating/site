@@ -185,10 +185,10 @@ async def test_connection_requires_guest_and_host_metadata(api, client, app):
         assert {field: getattr(row, field) for field in (*guest, *host)} == {**guest, **host}
 
     inventory = (await api.get(f"/v1/computers/{computer_id}")).json()
-    assert set(host).isdisjoint(inventory)
+    assert {field: inventory[field] for field in host} == host
     roster = (await api.get("/v1/connected-computers")).json()
     assert [item["id"] for item in roster["items"]] == [computer_id]
-    assert set(host).isdisjoint(roster["items"][0])
+    assert {field: roster["items"][0][field] for field in host} == host
     schema = (await client.get("/openapi.json")).json()["components"]["schemas"][
         "ComputerConnection"
     ]
@@ -683,6 +683,8 @@ async def test_connection_replay_saves_previously_unknown_host_inventory(api, ap
         computer.host_os = computer.host_architecture = None
 
     host = {"host_os": "android", "host_architecture": "x86_64"}
+    old_inventory = (await api.get(f"/v1/computers/{computer_id}")).json()
+    assert all(old_inventory[field] is None for field in host)
     payload = connection_payload(bound_device.binding["credential"], name="Retry name", **host)
     response = await api.put(bound_device.path, json=payload)
     assert response.status_code == 200, response.text

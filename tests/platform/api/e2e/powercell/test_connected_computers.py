@@ -76,6 +76,8 @@ async def test_inventory_is_account_scoped_and_reports_leases(
         "os": "linux",
         "architecture": "arm64",
         "runtime": "powercell-ubuntu-arm64-v1",
+        "host_os": "macos",
+        "host_architecture": "arm64",
         "online": True,
         "pool": {"company_id": None, "name": None},
         "pool_membership_id": None,
@@ -159,6 +161,46 @@ async def test_pool_inventory_reads_rows_and_count_from_one_snapshot(
     assert refreshed.json() == [] and refreshed.headers["x-total-count"] == "0"
 
 
+async def test_inventories_show_latest_saved_pi_equivalent(
+    api, client, user, company, bound_device
+):
+    """Use the saved full-suite score across inventory scopes, including a valid zero."""
+    computer_id = bound_device.binding["computer_id"]
+    agent = {"Authorization": "Bearer " + bound_device.binding["credential"]}
+
+    async def upload(version, pi=None):
+        results = [{"benchmark_name": "single_core", "number": 12}]
+        payload = {"benchmarker_version": version, "run_id": str(uuid4()), "results": results}
+        if pi is not None:
+            results[0]["pi_equivalent"] = pi
+            results.append({"benchmark_name": "multi_core", "number": 24, "pi_equivalent": pi})
+            payload["aggregated_scores"] = {"pi_equivalent": pi}
+        response = await client.put("/agent/v1/benchmark-results", json=payload, headers=agent)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    await upload("1.0.0", 1.25)
+    zero = await upload("1.1.0", 0)
+    await upload("1.2.0")
+    connected = await api.get(PATH, params={"computer_id": computer_id})
+    assert connected.json()["items"][0]["pi_equivalent"] == 0
+    personal = await api.get(
+        "/v1/computers", params={"user_id": user["id"], "computer_id": computer_id}
+    )
+    assert personal.json()[0]["pi_equivalent"] == 0
+
+    assert (await api.delete(f"/v1/benchmark-results/{zero[0]['id']}")).status_code == 204
+    moved = await api.patch(
+        f"{PATH}/{computer_id}/pool",
+        json={"company_id": company["id"], "expected_company_id": None},
+    )
+    assert moved.status_code == 200, moved.text
+    scoped = await api.get(
+        "/v1/computers", params={"company_id": company["id"], "computer_id": computer_id}
+    )
+    assert scoped.json()[0]["pi_equivalent"] == 1.25
+
+
 async def test_lookup_confirms_management_for_the_connected_account_without_pool_read_access(
     api,
     other_api,
@@ -168,6 +210,18 @@ async def test_lookup_confirms_management_for_the_connected_account_without_pool
     """Keep account-owned computers actionable for members with resource management access."""
     session, _ = connected_worker
     computer_id = session["computer_id"]
+    saved = await api.post(
+        "/v1/benchmark-results",
+        json={
+            "computer_id": computer_id,
+            "benchmark_name": "multi_core",
+            "benchmarker_version": "1.0.0",
+            "number": 42,
+            "aggregated_scores": {"pi_equivalent": 1.5},
+        },
+    )
+    assert saved.status_code == 201, saved.text
+    assert (await api.get(PATH)).json()["items"][0]["pi_equivalent"] == 1.5
     pool = await other_api.post("/v1/companies", json={"name": "Managed pool"})
     assert pool.status_code == 201, pool.text
     company_id = pool.json()["id"]
@@ -196,6 +250,7 @@ async def test_lookup_confirms_management_for_the_connected_account_without_pool
     assert result["total"] == result["online"] == 1
     assert [row["id"] for row in result["items"]] == [computer_id]
     assert result["items"][0]["can_move"]
+    assert {"pi_equivalent", "host_os", "host_architecture"}.isdisjoint(result["items"][0])
     for account, requested in [(other_api, computer_id), (api, str(uuid4()))]:
         lookup = await account.get(PATH, params={"computer_id": requested})
         assert lookup.json() == {"items": [], "total": 0, "online": 0}
@@ -429,6 +484,62 @@ async def test_unlinking_an_ownership_returns_the_computer_to_the_unassigned_sta
     assert confirmed.status_code == 200 and confirmed.json()["company_id"] == company["id"]
 
 
+@pytest.mark.parametrize("from_organization", [False, True])
+async def test_connected_computer_can_leave_its_pool_without_disconnecting(
+    api, company, user, connected_worker, from_organization
+):
+    """Remove active capacity from the source pool while keeping the computer and agent session."""
+    agent, agent_post = connected_worker
+    computer_id = agent["computer_id"]
+    path = f"{PATH}/{computer_id}/pool"
+    company_id = company["id"] if from_organization else None
+    if from_organization:
+        assigned = await api.patch(
+            path, json={"company_id": company_id, "expected_company_id": None}
+        )
+        assert assigned.status_code == 200, assigned.text
+    source = f"/v1/companies/{company_id}" if from_organization else f"/v1/users/{user['id']}"
+    summary = f"{source}/resources/summary?only_available=true"
+    assert (await api.get(summary)).json()["computer_count"] == 1
+    original = (await api.get(PATH)).json()["items"][0]
+    payload = {
+        "company_id": None,
+        "assign_pool": False,
+        "expected_company_id": company_id,
+        "expected_revision": original["pool_revision"],
+    }
+    headers = {"Idempotency-Key": str(uuid4())}
+    moved = await api.patch(path, json=payload, headers=headers)
+    assert moved.status_code == 200, moved.text
+    assert moved.headers["x-computer-pool-assigned"] == "false"
+    current = (await api.get(PATH)).json()["items"][0]
+    assert current["pool"] is None and current["can_move"] and current["online"]
+    assert current["pool_revision"] > original["pool_revision"]
+    assert (await api.get(summary)).json()["computer_count"] == 0
+    detail = await api.get(f"/v1/computers/{computer_id}")
+    assert detail.json()["session_id"] == agent["session_id"]
+    heartbeat = await agent_post("/agent/v1/heartbeat")
+    assert heartbeat.status_code == 200, heartbeat.text
+
+    confirmed = await api.post(f"{path}/reconcile", json=payload, headers=headers)
+    assert confirmed.json() is True
+    assert confirmed.headers["x-computer-pool-assigned"] == "false"
+    assert confirmed.headers["x-computer-read-allowed"] == "true"
+    restored = await api.patch(
+        path,
+        json={
+            "company_id": company_id,
+            "expected_company_id": None,
+            "expected_revision": current["pool_revision"],
+        },
+    )
+    assert restored.status_code == 200, restored.text
+    replayed = await api.patch(path, json=payload, headers=headers)
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.headers["x-computer-pool-assigned"] == "true"
+    assert (await api.get(summary)).json()["computer_count"] == 1
+
+
 async def test_delayed_pool_move_cannot_cross_an_unassigned_reconnection(
     api, client, company, user
 ):
@@ -481,6 +592,16 @@ async def test_negative_pool_revision_is_invalid_input(api):
     )
     assert response.status_code == 422, response.text
     assert response.json()["detail"][0]["loc"] == ["body", "expected_revision"]
+
+
+async def test_unassignment_rejects_an_organization_destination(api, connected_worker, company):
+    """Keep explicit pool removal distinct from assigning an organization."""
+    agent, _ = connected_worker
+    response = await api.patch(
+        f"{PATH}/{agent['computer_id']}/pool",
+        json={"company_id": company["id"], "expected_company_id": None, "assign_pool": False},
+    )
+    assert response.status_code == 422, response.text
 
 
 async def test_delayed_pool_move_cannot_cross_a_round_trip_to_unassigned(api, company, user):

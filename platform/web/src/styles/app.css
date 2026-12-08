@@ -845,78 +845,6 @@ td small {
   justify-content: center;
   border-radius: 8px;
 }
-.computer-identity {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.mobile-status {
-  display: none;
-}
-.computer-row {
-  cursor: pointer;
-  scroll-margin-top: var(--platform-header-clearance, 110px);
-}
-.computer-row:hover,
-.computer-row:focus-within {
-  background: var(--surface-raised);
-}
-.computer-link:hover {
-  color: var(--hot);
-}
-.computer-benchmarks {
-  min-width: 190px;
-  max-width: 270px;
-}
-.benchmark-summary {
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  min-height: 84px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.computer-table .benchmark-summary small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin: 0 0 8px;
-}
-.benchmark-summary dl {
-  margin: 0;
-}
-.benchmark-summary dl > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 5px;
-}
-.benchmark-summary dd {
-  margin: 0;
-  font-family: var(--font-geist-mono);
-  max-width: 55%;
-}
-.benchmark-summary dt {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.benchmark-summary > .text-button {
-  font-size: 11px;
-}
-.benchmark-summary .loading,
-.benchmark-summary .error-box {
-  padding: 0;
-  font-size: 11px;
-}
-.benchmark-summary .error-box {
-  flex-wrap: wrap;
-  margin: 0;
-  background: none;
-  border: 0;
-}
 .computer-details,
 .benchmark-panel {
   padding: 25px 27px;
@@ -938,7 +866,7 @@ td small {
 }
 @media (min-width: 1360px) {
   .computer-details dl {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .computer-details dt {
@@ -1869,74 +1797,9 @@ td small {
   .benchmark-history-table .numeric {
     min-width: calc(8ch + 20px);
   }
-  .computer-table,
-  .computer-table tbody {
-    display: block;
-  }
-  .computer-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .computer-table tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-bottom: 1px solid var(--line);
-  }
-  .computer-table td {
-    display: block;
-    border: 0;
-    min-width: 0;
-  }
-  .computer-table td:first-child {
-    grid-column: 1 / -1;
-    padding-bottom: 0;
-  }
-  .computer-table td:nth-child(2) {
-    display: none;
-  }
-  .computer-table .computer-benchmarks {
-    grid-column: 1 / -1;
-    max-width: none;
-    min-width: 0;
-    border-top: 1px solid var(--line);
-  }
-  .computer-benchmarks::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--ink-muted);
-    font-size: 10px;
-    margin-bottom: 8px;
-  }
   .computer-details,
   .benchmark-panel {
     padding: 22px 18px;
-  }
-  .computer-table .mobile-status {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    padding-top: 1px;
-  }
-  .computer-table td small {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .computer-table .numeric {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .computer-table .numeric::before {
-    content: attr(data-label);
-    display: block;
-    font: 10px var(--font-geist-sans);
-    color: var(--ink-muted);
-    margin-bottom: 7px;
   }
   .resource-intro {
     font-size: 11px;

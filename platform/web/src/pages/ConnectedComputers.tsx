@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams, type Location } from "react-router-dom";
 import { Pagination } from "@mutating/ui/react";
+import { ComputerInventoryRow } from "../components/ComputerInventoryRow";
 import { MoveComputerDialog } from "../components/MoveComputerDialog";
 import { usePoolPointerLayout } from "../components/OrganizationResources";
-import { Empty, ErrorBox, Heading, Icon, Loading } from "../components/UI";
+import { Empty, ErrorBox, Heading, Loading } from "../components/UI";
 import { api, ApiError, request, withDeadline } from "../lib/api";
 import {
   changeComputerPool, organizationPoolLabels, poolLabel, PoolMoveCheckError, poolPath, reconcileComputerPoolMove, revealFocusedComputeControl,
   useComputerPoolMoves, useReloadOnComputerPoolChange, type ConnectedPoolOrigin, type PoolMove,
 } from "../lib/compute";
 import { useI18n } from "../lib/i18n";
-import { runtimeLabel } from "../lib/runtime";
 import { useReloadOnOrganizationChange } from "../lib/useOrganizationDirectory";
 import { useSession } from "../lib/session";
 import type { ConnectedComputer, ConnectedComputerPage } from "../lib/types";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
-import { Computers } from "./Computers";
+import { PoolComputers } from "./PoolComputers";
 
 const PAGE_SIZE = 10;
 
@@ -34,7 +34,7 @@ export function connectedListEntry(location: Location) {
 
 export function ComputeComputers(connectedReturn: ConnectedReturn) {
   const sourceEntry = connectedListEntry(useLocation());
-  return sourceEntry === undefined ? <Computers /> : <ConnectedComputers {...connectedReturn} sourceEntry={sourceEntry} />;
+  return sourceEntry === undefined ? <PoolComputers /> : <ConnectedComputers {...connectedReturn} sourceEntry={sourceEntry} />;
 }
 
 function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEntry }: ConnectedReturn & { sourceEntry: string }) {
@@ -105,8 +105,8 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
     ? resultError : null;
   const moveFeedback = { movedName: moved?.key === key ? moved.name : undefined, error: failedMove?.error };
   const visibleFeedback = currentGesture?.feedback ?? moveFeedback;
-  const holdPoolLink = usePoolPointerLayout((control) => {
-    if (control.dataset.computerControl !== "pool" || !data) return;
+  const holdRowLink = usePoolPointerLayout((control) => {
+    if (!data || !["pool", "details"].includes(control.dataset.computerControl ?? "")) return;
     rememberListFocus();
     setHeld({ key, page: data, error: state.error, feedback: moveFeedback });
     return () => setHeld(null);
@@ -135,7 +135,10 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
       const maskPool = (item: ConnectedComputer) => (
         item.pool?.company_id === change.companyId &&
         (!change.membershipId || !item.pool_membership_id || item.pool_membership_id === change.membershipId)
-      ) ? { ...item, pool: null, pool_membership_id: null, can_move: false } : item;
+      ) ? {
+        ...item, pool: null, pool_membership_id: null, can_move: false,
+        host_os: null, host_architecture: null, pi_equivalent: null,
+      } : item;
       rememberListFocus();
       state.update((current) => current?.key === key ? {
         ...current,
@@ -325,7 +328,8 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
     if (pool?.company_id && pool.name !== null) organizationNames.set(pool.company_id, pool.name);
   }
   const poolLabels = organizationPoolLabels(Array.from(organizationNames, ([id, name]) => ({ id, name })),
-    t("personalPool"), t("organizationType"));
+    t("personalPool"), t("organizationType"), t("noPool"));
+  const detailsSearch = page > 1 ? `?from=connected&page=${page}` : "?from=connected";
   const groups = [
     { label: t("online"), online: true, items: visiblePage?.items.filter((item) => item.online) ?? [] },
     { label: t("connectionOffline"), online: false, items: visiblePage?.items.filter((item) => !item.online) ?? [] },
@@ -342,10 +346,9 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
           <Empty icon="computer" title={t("noComputers")}>{t("connectedComputersEmpty")}</Empty>
         ) : (
           <div ref={list} className="connected-computers" aria-busy={state.loading} onFocus={revealFocusedComputeControl}
-            onPointerDownCapture={holdPoolLink}>
+            onPointerDownCapture={holdRowLink}>
             {groups.map(({ label, online, items }) => items.length > 0 && (
               <section className="connected-computer-group" key={label} aria-label={label}>
-                <h2>{label}</h2>
                 <ul>
                   {items.map((computer) => {
                     const live = heldPage ? data?.items.find((item) => item.id === computer.id) : computer;
@@ -356,30 +359,20 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                     const poolUpdate = state.data?.updatingPools.get(computer.id);
                     const updatingPool = attempt?.unsettled || poolUpdate === "pool";
                     return (
-                      <li className="connected-computer-row" key={computer.id} data-computer-id={computer.id} tabIndex={-1}
-                        aria-hidden={!live || undefined} style={live ? undefined : { visibility: "hidden" }}>
-                        <div className="connected-computer-name">
-                          <Icon name="computer" size={17} />
-                          <div>
-                            <strong>{name}</strong>
-                            <small>{computer.os} · {computer.architecture} · {runtimeLabel(computer.runtime)}</small>
-                          </div>
-                        </div>
-                        <div className="connected-computer-pool">
-                          <small>{t("currentPool")}</small>
-                          {updatingPool ? <span>{t("poolUpdating")}</span> : pool ? (
-                            <Link className="connected-pool-link" data-computer-control="pool"
-                              to={pool.company_id === null ? poolPath(null) : `/organizations/${encodeURIComponent(pool.company_id)}`}
-                              state={{ connectedPoolOrigin: { entry: sourceEntry, userId, computerId: computer.id } }}>
-                              {(pool.company_id && poolLabels.get(pool.company_id)) ??
-                                poolLabel(poolName ?? null, t("personalPool"), t("organizationType"))}
-                            </Link>
-                          ) : <span>{t("unavailablePool")}</span>}
-                        </div>
-                        <span className="status-badge">
-                          <span className={online ? "signal-dot" : "signal-dot inactive"} /> {label}
-                        </span>
-                        {attempt?.unsettled ? <button
+                      <ComputerInventoryRow key={computer.id} computer={computer}
+                        host={attempt || poolUpdate ? undefined : live}
+                        hidden={!live} status={label} online={online}
+                        piEquivalent={attempt || poolUpdate ? null : live?.pi_equivalent}
+                        to={{ pathname: `/compute/computers/${encodeURIComponent(computer.id)}`, search: detailsSearch }}
+                        pool={updatingPool ? <span>{t("poolUpdating")}</span> : pool ? (
+                          <Link className="connected-pool-link" data-computer-control="pool"
+                            to={pool.company_id === null ? poolPath(null) : `/organizations/${encodeURIComponent(pool.company_id)}`}
+                            state={{ connectedPoolOrigin: { entry: sourceEntry, userId, computerId: computer.id } }}>
+                            {(pool.company_id && poolLabels.get(pool.company_id)) ??
+                              poolLabel(poolName ?? null, t("personalPool"), t("organizationType"), t("noPool"))}
+                          </Link>
+                        ) : <span>{t(live?.can_move ? "noPool" : "unavailablePool")}</span>}
+                        action={attempt?.unsettled ? <button
                           type="button"
                           className="button secondary compact connected-move"
                           data-computer-control="move"
@@ -409,7 +402,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                         >
                           {t("changePool")}
                         </button>}
-                      </li>
+                      />
                     );
                   })}
                 </ul>
@@ -442,10 +435,10 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
           restoreFocus={() => title.current?.focus()}
           reloadComputers={reloadComputers}
           retryMove={currentAttempt?.unsettled ? () => settle(currentAttempt, currentMove.computer) : undefined}
-          onMove={async (companyId) => {
+          onMove={async (destination) => {
             const computer = currentMove.computer;
             const previousCompanyId = computer.pool?.company_id ?? null;
-            if (!await changeComputerPool({ userId, computerId: computer.id, previousCompanyId, previousRevision: computer.pool_revision }, companyId)) {
+            if (!await changeComputerPool({ userId, computerId: computer.id, previousCompanyId, previousRevision: computer.pool_revision }, destination)) {
               throw new ApiError(409, "Computer pool change was cancelled");
             }
             setMoved({ key, name: computer.name || computer.id.slice(0, 8) });

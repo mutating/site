@@ -156,7 +156,7 @@ test("computer pagination recovers when the last page disappears", async ({
     computers.push(await addComputer(request, account, `pagination-${i}`));
   await login(page, account);
   await page.goto(`compute/computers?user_id=${account.id}&page=2`);
-  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(1);
   // Reducing the total to ten removes page 2 regardless of which computer goes offline.
   expect(
     (
@@ -169,7 +169,7 @@ test("computer pagination recovers when the last page disappears", async ({
   await page.reload();
   await expect(page.getByText("Страница 1 из 1")).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`user_id=${account.id}&page=1$`));
-  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
   await expect(page.getByText("Пока нет подключённых компьютеров")).toHaveCount(
     0,
   );
@@ -296,26 +296,33 @@ test("nickname login, names, avatar, session persistence and confirmed account d
   ).toBeVisible();
 });
 
-test("mobile computer rows keep identity and both resources visible", async ({
+test("mobile computer rows keep identity, status and the Pi equivalent visible", async ({
   page,
   request,
   account,
 }) => {
-  await addComputer(request, account, "Production workstation");
+  const computer = await addComputer(request, account, "Production workstation");
+  const benchmark = await request.post(`${API}/benchmark-results`, {
+    headers: headers(account),
+    data: { computer_id: computer.id, benchmarker_version: "1.0.0", benchmark_name: "multi_core",
+      number: 100, aggregated_scores: { pi_equivalent: 2.25 } },
+  });
+  expect(benchmark.status()).toBe(201);
   await login(page, account);
   await page.goto(`compute/computers?user_id=${account.id}`);
-  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(1);
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await expect(page.getByText("Production workstation")).toBeInViewport({
       ratio: 1,
     });
-    for (const metric of await page.locator("tbody .numeric").all())
-      await expect(metric).toBeInViewport({ ratio: 1 });
+    const pi = page.locator(".connected-computer-pi");
+    await expect(pi).toHaveText("2,25 × Pi");
+    await expect(pi).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".connected-computer-row .status-badge")).toBeInViewport({ ratio: 1 });
     expect(
       await page
-        .locator(".table-scroll")
-        .evaluate((element) => element.scrollWidth <= element.clientWidth),
+        .evaluate(() => document.documentElement.scrollWidth <= innerWidth),
     ).toBe(true);
   }
 });
@@ -329,17 +336,17 @@ test("computer pagination starts at the first row of the new page", async ({
     await addComputer(request, account, `Workstation ${index + 1}`);
   await login(page, account);
   await page.goto(`compute/computers?user_id=${account.id}`);
-  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
   await page.getByRole("button", { name: "Далее" }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(page.getByText("Страница 2 из 2")).toBeVisible();
-  await expect(page.locator("tbody tr")).toHaveCount(10);
-  await expect(page.locator("tbody tr").first()).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row").first()).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "Назад", exact: false }).click();
   await expect(page).toHaveURL(/page=1/);
   await expect(page.getByText("Страница 1 из 2")).toBeVisible();
-  await expect(page.locator("tbody tr")).toHaveCount(10);
-  await expect(page.locator("tbody tr").first()).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row").first()).toBeInViewport({ ratio: 1 });
 });
 
 test("personal and organization capacity stay separate and the personal inventory paginates all computers", async ({
@@ -380,20 +387,20 @@ test("personal and organization capacity stay separate and the personal inventor
     .getByRole("button", { name: "CPU · занято", exact: true })
     .click();
   await personal.getByRole("link", { name: "Список компьютеров" }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
   await expect(page.getByText("Страница 1 из 2")).toBeVisible();
   const offlineFirstPage = await page.getByText("offline-personal", { exact: true }).count();
   await page.getByRole("button", { name: "Далее" }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(3);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(3);
   await expect(page.getByText("offline-personal", { exact: true })).toHaveCount(1 - offlineFirstPage);
   await expect(page).toHaveURL(/page=2/);
   await page.reload();
-  await expect(page.locator("tbody tr")).toHaveCount(3);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(3);
   await page.goBack();
-  await expect(page.locator("tbody tr")).toHaveCount(10);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(10);
   await page.goto(`compute/computers?company_id=${company.id}`);
   await expect(page.getByText("company-only")).toBeVisible();
-  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(1);
 });
 
 test("organization computers include offline and disabled machines while Compute stays filtered", async ({
@@ -408,7 +415,7 @@ test("organization computers include offline and disabled machines while Compute
   });
   expect(response.status()).toBe(201);
   const { id } = await response.json();
-  const online = await addComputer(request, account, "online-node", id);
+  await addComputer(request, account, "online-node", id);
   await addComputer(request, account, "offline-node", id, false);
   const expired = await addComputer(request, account, "expired-lease-node", id, false);
   const disabledComputer = await addComputer(request, account, "disabled-node", id, false);
@@ -435,9 +442,6 @@ test("organization computers include offline and disabled machines while Compute
             session_active: false,
           };
         }
-        if (computer.id === online.id) {
-          return { ...computer, free_cpu: 2000, free_memory: 2 * 1024 ** 3 };
-        }
         return computer;
       }),
     });
@@ -448,20 +452,19 @@ test("organization computers include offline and disabled machines while Compute
   await expect(organization.getByTestId("organization-computer-count")).toHaveText("4");
   await organization.getByRole("link").click();
   await page.getByRole("link", { name: /Список компьютеров/ }).click();
-  const offline = page.locator(".computer-row").filter({ hasText: "offline-node" });
+  const offline = page.locator(".connected-computer-row").filter({ hasText: "offline-node" });
   await expect(offline).toBeVisible();
-  await expect(offline.locator(".status-badge:visible")).toHaveText("Офлайн");
-  const expiredRow = page.locator(".computer-row").filter({ hasText: "expired-lease-node" });
-  await expect.soft(expiredRow.locator(".status-badge:visible")).toHaveText("Офлайн");
-  await expect.soft(expiredRow.locator(".numeric")).toHaveText(["— / 8", "— / 8 GiB"]);
-  const onlineRow = page.locator(".computer-row").filter({ hasText: "online-node" });
-  await expect.soft(onlineRow.locator(".numeric")).toHaveText(["2 / 8", "2 / 8 GiB"]);
-  const disabled = page.locator(".computer-row").filter({ hasText: "disabled-node" });
+  await expect(offline.locator(".status-badge:visible")).toHaveText("Не в сети");
+  const expiredRow = page.locator(".connected-computer-row").filter({ hasText: "expired-lease-node" });
+  await expect(expiredRow.locator(".status-badge:visible")).toHaveText("Не в сети");
+  const onlineRow = page.locator(".connected-computer-row").filter({ hasText: "online-node" });
+  await expect(onlineRow.locator(".status-badge:visible")).toHaveText("Онлайн");
+  const disabled = page.locator(".connected-computer-row").filter({ hasText: "disabled-node" });
   await expect(disabled.locator(".status-badge:visible")).toHaveText("Отключён");
   await offline.getByRole("link", { name: "offline-node", exact: true }).click();
-  const details = page.locator(".computer-details dd");
-  await expect.soft(details.nth(2)).toHaveText("— / 8");
-  await expect.soft(details.nth(3)).toHaveText("— / 8 GiB");
+  const details = page.getByRole("region", { name: "О компьютере" }).locator("dl > div");
+  await expect.soft(details.filter({ hasText: "CPU ·" }).locator("dd")).toHaveText("— / 8");
+  await expect.soft(details.filter({ hasText: "Память ·" }).locator("dd")).toHaveText("— / 8 GiB");
   await page.getByRole("link", { name: "← К списку компьютеров", exact: true }).click();
   await expect(offline).toBeVisible();
   await page.getByRole("link", { name: "← К организации", exact: true }).click();
@@ -473,7 +476,7 @@ test("organization computers include offline and disabled machines while Compute
   await page.getByRole("link", { name: `Открыть пул ${name}`, exact: true }).click();
   await page.getByRole("region", { name, exact: true })
     .getByRole("link", { name: /Список компьютеров/ }).click();
-  await expect(page.locator(".computer-row")).toHaveCount(1);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "online-node", exact: true })).toBeVisible();
 });
 

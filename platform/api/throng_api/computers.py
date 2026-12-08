@@ -23,6 +23,7 @@ from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
     AgentCredential,
+    BenchmarkResult,
     Company,
     Computer,
     ComputerOwnership,
@@ -77,8 +78,51 @@ async def connected_computers_browser(request: Request):
     return platform_redirect(request, "/compute/computers")
 
 
+def computer_host(computer):
+    return {"host_os": computer.host_os, "host_architecture": computer.host_architecture}
+
+
 def computer_view(computer, now):
-    return {**public(computer), "session_active": active_computer_session(computer, now)}
+    return {
+        **public(computer),
+        **computer_host(computer),
+        "session_active": active_computer_session(computer, now),
+    }
+
+
+async def add_pi_equivalents(session, rows, readable_ids):
+    """Load the latest saved suite score for each readable computer on the page."""
+    if not readable_ids:
+        return
+    score = BenchmarkResult.aggregated_scores["pi_equivalent"].as_float()
+    ranked = (
+        select(
+            BenchmarkResult.computer_id,
+            score.label("score"),
+            func.row_number()
+            .over(
+                partition_by=BenchmarkResult.computer_id,
+                order_by=(BenchmarkResult.created_at.desc(), BenchmarkResult.run_id.desc()),
+            )
+            .label("position"),
+        )
+        .where(
+            BenchmarkResult.computer_id.in_(readable_ids),
+            BenchmarkResult.archived_revision == 0,
+            score.is_not(None),
+        )
+        .subquery()
+    )
+    scores = dict(
+        (
+            await session.execute(
+                select(ranked.c.computer_id, ranked.c.score).where(ranked.c.position == 1)
+            )
+        ).all()
+    )
+    for row in rows:
+        if row["id"] in scores:
+            row["pi_equivalent"] = scores[row["id"]]
 
 
 def connected_to_account(user_id):
@@ -98,7 +142,9 @@ def connected_to_account(user_id):
     )
 
 
-@router.get("/connected-computers", response_model=out.ConnectedComputers)
+@router.get(
+    "/connected-computers", response_model=out.ConnectedComputers, response_model_exclude_unset=True
+)
 async def list_connected_computers(
     request: Request,
     response: Response,
@@ -142,6 +188,7 @@ async def list_connected_computers(
             .offset(offset)
         )
         items = []
+        readable_ids = []
         for (
             computer,
             owner,
@@ -152,18 +199,23 @@ async def list_connected_computers(
         ) in rows:
             pool = None
             can_move = False
+            can_read = False
             revision = 0
             if owner is None:
-                can_move = computer.registered_by_user_id == user_id
+                can_read = can_move = computer.registered_by_user_id == user_id
                 revision = computer.unassigned_pool_revision
             elif owner.user_id == user_id:
                 pool = {"company_id": None, "name": None}
-                can_move = True
+                can_read = can_move = True
                 revision = owner.revision
             elif company_name is not None:
                 pool = {"company_id": owner.company_id, "name": company_name}
-                can_move = "resources.manage" in effective_permissions(role, permissions)
+                granted = effective_permissions(role, permissions)
+                can_move = "resources.manage" in granted
+                can_read = "resources.read" in granted
                 revision = owner.revision
+            if can_read:
+                readable_ids.append(computer.id)
             items.append(
                 {
                     "id": computer.id,
@@ -171,6 +223,7 @@ async def list_connected_computers(
                     "os": computer.os,
                     "architecture": computer.architecture,
                     "runtime": computer.runtime,
+                    **(computer_host(computer) if can_read else {}),
                     "online": active_computer_session(computer, now),
                     "pool": pool,
                     "pool_membership_id": membership_id,
@@ -178,6 +231,7 @@ async def list_connected_computers(
                     "can_move": can_move and "manage" in principal.scopes,
                 }
             )
+        await add_pi_equivalents(session, items, readable_ids)
         response.headers[COMPUTER_POOL_CHECK_REVISION_HEADER] = str(await current_revision(session))
         return {"items": items, "total": total, "online": online}
 
@@ -220,6 +274,9 @@ def pool_change_payload(computer_id, data):
     payload = data.model_dump(mode="json")
     if data.expected_revision is None:
         payload.pop("expected_revision")
+    if data.assign_pool:
+        # Preserve idempotency for requests saved before unassignment was supported.
+        payload.pop("assign_pool")
     return {"computer_id": str(computer_id), **payload}
 
 
@@ -321,9 +378,9 @@ async def apply_connected_pool_move(
         revision = owner.revision if owner is not None else computer.unassigned_pool_revision
         if data.expected_revision is not None and data.expected_revision != revision:
             raise ProtocolError("computer_pool_changed", "Computer pool changed")
-        if data.company_id is None:
+        if not data.assign_pool or data.company_id is None:
             member = None
-            after = (user_id, None)
+            after = (user_id if data.assign_pool else None, None)
         else:
             member = await company_access(session, principal, data.company_id, admin=True)
             after = (None, member.company_id)
@@ -333,17 +390,22 @@ async def apply_connected_pool_move(
             raise HTTPException(409, "Computer pool changed")
         if computer.reserved_disk or any(resource.occupied for resource in computer.resources):
             raise HTTPException(409, "Computer has reserved resources")
-        if owner is None:
+        revision = await current_revision(session)
+        if after == (None, None):
+            await session.delete(owner)
+            owner = None
+            computer.unassigned_pool_revision = revision
+        elif owner is None:
             owner = ComputerOwnership(
                 computer_id=computer.id,
                 user_id=after[0],
                 company_id=after[1],
-                revision=await current_revision(session),
+                revision=revision,
             )
             session.add(owner)
         else:
             owner.user_id, owner.company_id = after
-            owner.revision = await current_revision(session)
+            owner.revision = revision
         await session.flush()
         now = request.app.state.clock()
         # Preserve the key and refuse a restart prepared for the previous pool.
@@ -533,7 +595,9 @@ async def computer_page(
     return [computer_view(row, now) for row in rows.unique()]
 
 
-@router.get("/computers", response_model=list[out.Computer])
+@router.get(
+    "/computers", response_model=list[out.ComputerListItem], response_model_exclude_unset=True
+)
 async def list_computers(
     request: Request,
     response: Response,
@@ -573,6 +637,7 @@ async def list_computers(
             sort=sort,
             only_available=only_available,
         )
+        await add_pi_equivalents(session, rows, [row["id"] for row in rows])
         # A foreign key and a unique computer_id make ownership rows sufficient
         # for exact counts unless availability has to inspect the computer.
         count = eligible
@@ -586,7 +651,7 @@ async def list_computers(
         return rows
 
 
-@router.get("/computers/{computer_id}", response_model=out.Computer)
+@router.get("/computers/{computer_id}", response_model=out.ComputerDetails)
 async def get_computer(computer_id: UUID, request: Request, response: Response):
     async with authenticated_snapshot(request) as (session, principal):
         computer = await computer_for_user(session, principal, computer_id, response=response)

@@ -116,7 +116,7 @@ test("Compute uses account status totals and organization rows display actual po
   await expect(on.getByRole("listitem")).toHaveCount(1);
   await expect(on.locator(".status-badge")).toHaveText("Онлайн");
   await expect(on).toContainText(online.id.slice(0, 8));
-  await expect(on).toContainText("linux · amd64 · oci");
+  await expect(on).toContainText("Linux · x86_64");
   await expect(on.getByRole("link", { name: "Личный пул" })).toHaveAttribute("href", "/compute/pools/personal");
   await expect(off.getByRole("listitem")).toHaveCount(1);
   await expect(off.locator(".status-badge")).toHaveText("Не в сети");
@@ -184,9 +184,45 @@ test("pool names in the connected list open the organization or the personal wor
   await expect(page.getByRole("region", { name: "Команда", exact: true })).toHaveCount(0);
   await inventory.getByRole("link", { name: "Список компьютеров" }).click();
   await expect(page).toHaveURL(new RegExp(`/compute/computers\\?user_id=${account.id}&only_available=false$`));
-  await expect(page.getByRole("row").filter({ hasText: offline.name })).toBeVisible();
+  await expect(page.locator(".connected-computer-row").filter({ hasText: offline.name })).toBeVisible();
   await page.getByRole("link", { name: /К личному пулу/ }).click();
   await expect(page.getByRole("heading", { name: "Личный пул.", exact: true })).toBeVisible();
+});
+
+test("a connected row opens its computer and the pool picker can remove its assignment", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Пул сборки");
+  const computer = await addComputer(request, account, "Рабочий Mac", company.id);
+  await markAccountComputer(request, computer.id);
+  await startSession(page, account);
+  await page.goto("compute/computers");
+
+  const row = page.locator(`[data-computer-id="${computer.id}"]`);
+  const details = page.getByRole("heading", { name: `${computer.name}.`, exact: true });
+  await row.click({ position: { x: 4, y: 4 } });
+  await expect(page).toHaveURL(new RegExp(`/compute/computers/${computer.id}\\?from=connected$`));
+  await expect(details).toBeVisible();
+  await page.getByRole("link", { name: "← К списку компьютеров", exact: true }).click();
+  await expect(page).toHaveURL(/\/compute\/computers$/);
+
+  const move = row.getByRole("button", { name: `Сменить пул — ${computer.name}` });
+  await move.click();
+  const dialog = page.getByRole("dialog", { name: "Сменить пул" });
+  const select = dialog.getByLabel("Новый пул");
+  await select.selectOption({ label: "Без пула" });
+  await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row.getByText("Без пула", { exact: true })).toBeVisible();
+  await expect(row.getByRole("link", { name: company.name })).toHaveCount(0);
+  await expect(row.locator(".status-badge")).toHaveText("Онлайн");
+
+  await page.reload();
+  await expect(row.getByText("Без пула", { exact: true })).toBeVisible();
+  await move.click();
+  await expect(dialog).toContainText("Текущий пул Без пула");
+  await expect(select.getByRole("option", { name: "Без пула", exact: true })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Отмена" }).click();
+  await row.getByRole("link", { name: computer.name, exact: true }).press("Enter");
+  await expect(details).toBeVisible();
 });
 
 for (const [destination, travel] of [
@@ -222,7 +258,7 @@ for (const [destination, travel] of [
     await page.getByRole("link", { name: company ? "← К организации" : "← К личному пулу", exact: true }).click();
     await expect(page.getByRole("heading", { name: `${company?.name ?? "Личный пул"}.`, exact: true })).toBeVisible();
   } else if (travel === "next page") {
-    await page.getByRole("navigation", { name: "Страница" }).getByRole("button", { name: "Далее →", exact: true }).click();
+    await page.getByRole("navigation", { name: "Страница" }).getByRole("button", { name: "Далее", exact: true }).click();
     await expect(page).toHaveURL(/page=2$/);
   }
   await page.evaluate((delta) => history.go(delta), travel === "direct" ? -2 : -3);
@@ -255,8 +291,8 @@ for (const [personal, path] of [
   } else {
     entries++;
     await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
-    const row = page.getByRole("row").filter({ hasText: computer.name });
-    if (path === "inventory row") await row.getByRole("cell").nth(1).click();
+    const row = page.locator(".connected-computer-row").filter({ hasText: computer.name });
+    if (path === "inventory row") await row.click({ position: { x: 4, y: 4 } });
     else await row.getByRole("link", { name: computer.name, exact: true }).click();
   }
   await expect(page.getByRole("heading", { name: `${computer.name}.`, exact: true })).toBeVisible();
@@ -338,11 +374,11 @@ for (const scoped of [false, true]) for (const lastPageDisappears of [false, tru
     await page.setViewportSize({ width: 1000, height: 500 });
     await page.goto(scoped ? "compute/computers" : "compute/computers?page=2");
     const pager = page.getByRole("navigation", { name: "Страница", exact: true });
-    const rows = page.locator(scoped ? ".computer-row" : ".connected-computer-row");
+    const rows = page.locator(".connected-computer-row");
     if (company) {
       await page.getByRole("link", { name: company.name, exact: true }).click();
       await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
-      await pager.getByRole("button", { name: "Далее →", exact: true }).click();
+      await pager.getByRole("button", { name: "Далее", exact: true }).click();
     }
     await expect(rows).toHaveCount(total - 10);
     const main = page.getByRole("main");
@@ -405,8 +441,8 @@ test("an explicit legacy availability filter opens the personal inventory", asyn
   await markAccountComputer(request, shared.id);
   await startSession(page, account);
   await page.goto("compute/computers?only_available=false");
-  await expect(page.getByRole("row").filter({ hasText: personal.name })).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: shared.name })).toHaveCount(0);
+  await expect(page.locator(".connected-computer-row").filter({ hasText: personal.name })).toBeVisible();
+  await expect(page.locator(".connected-computer-row").filter({ hasText: shared.name })).toHaveCount(0);
   await page.goto("compute/computers");
   await expect(page.getByRole("listitem").filter({ hasText: shared.name })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: personal.name })).toHaveCount(0);
@@ -1748,7 +1784,7 @@ test("the full inventory keeps the directory return link after membership loss a
   await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
   const organizationBack = page.getByRole("link", { name: "← К организации", exact: true });
   await expect(organizationBack).toHaveAttribute("href", `/organizations/${company.id}`);
-  const row = page.getByRole("row").filter({ hasText: computer.name });
+  const row = page.locator(".connected-computer-row").filter({ hasText: computer.name });
   await expect(row).toBeVisible();
   expect((await request.delete(`${API}/memberships/${member}`, { headers: headers(owner) })).status()).toBe(204);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -1793,7 +1829,7 @@ for (const timing of ["during an outage", "after rejoining", "after losing resou
     await page.goto("compute/computers");
     await page.getByRole("link", { name: company.name, exact: true }).click();
     await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
-    const row = page.getByRole("row").filter({ hasText: computer.name });
+    const row = page.locator(".connected-computer-row").filter({ hasText: computer.name });
     await expect(row).toBeVisible();
     const inventory = `${API}/computers`;
     const inventoryRequest = (url: string) => {
@@ -5298,6 +5334,10 @@ test("connected computers paginate without losing online and offline rows, and r
   await page.goForward();
   await expect(worker.getByRole("link", { name: "Личный пул" })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await worker.getByRole("link", { name: workers[10].name, exact: true }).press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/compute/computers/${workers[10].id}\\?from=connected&page=2$`));
+  await page.getByRole("link", { name: "← К списку компьютеров", exact: true }).click();
+  await expect(page).toHaveURL(/\/compute\/computers\?page=2$/);
   await page.reload();
   await expect(rows).toHaveCount(2);
   for (const worker of workers.slice(10)) {
@@ -5353,7 +5393,7 @@ test("a scoped pool list keeps keyboard focus when an external move disables its
   await page.clock.fastForward(61_000);
   await expect(pager).toContainText("Страница 1 из 1");
   await expect(next).toBeDisabled();
-  await expect(pager).toBeFocused();
+  await expect(pager.getByRole("button", { name: "Страница 1", exact: true })).toBeFocused();
 });
 
 for (const scenario of ["another page", "empty final page", "external move during a list outage"] as const) {
@@ -5502,7 +5542,7 @@ test("pool picker displays allowed destinations, cancellation, a stale pool and 
   await move.click();
   await expect(dialog).toContainText("Личный пул");
   await expect(confirm).toBeDisabled();
-  await expect(select.locator("option")).toHaveText(["Выберите пул", first.name, other.name]);
+  await expect(select.locator("option")).toHaveText(["Выберите пул", "Без пула", first.name, other.name]);
   await select.selectOption(first.id);
   await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -5530,7 +5570,7 @@ test("pool picker displays allowed destinations, cancellation, a stale pool and 
   await expect(page.getByRole("status")).toContainText("Вычислительный пул изменён.");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(row).toContainText("Уточняем пул");
-  await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   await expect(move).toBeDisabled();
   await expect(page.getByRole("heading", { name: /Подключённые компьютеры/ })).toBeFocused();
   await page.unroute(inventory);
@@ -5541,7 +5581,7 @@ test("pool picker displays allowed destinations, cancellation, a stale pool and 
   await expect(row.getByRole("link", { name: first.name })).toBeVisible();
 
   await move.click();
-  await expect(select.locator("option")).toHaveText(["Выберите пул", "Личный пул", other.name]);
+  await expect(select.locator("option")).toHaveText(["Выберите пул", "Личный пул", "Без пула", other.name]);
   const external = await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
     headers: headers(account),
     data: { company_id: other.id, expected_company_id: first.id },
@@ -5555,7 +5595,7 @@ test("pool picker displays allowed destinations, cancellation, a stale pool and 
   await expect(confirm).toBeDisabled();
   await dialog.getByRole("button", { name: "Закрыть диалог" }).click();
   await expect(row).toContainText("Уточняем пул");
-  await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   await expect(move).toBeDisabled();
   await page.unroute(inventory);
   await page.getByRole("alert").getByRole("button").click();
@@ -5574,13 +5614,14 @@ test("pool picker displays allowed destinations, cancellation, a stale pool and 
 test("connected lists and the pool picker distinguish the personal pool and organizations with identical names", async ({ page, request, account }) => {
   const from = await createCompany(request, account, "Исходный пул");
   const namedPersonal = await createCompany(request, account, "Личный пул");
+  const namedNoPool = await createCompany(request, account, "Без пула");
   const spacedName = await createCompany(request, account, "Личный  пул");
   const first = await createCompany(request, account, "Общий пул");
   const second = await createCompany(request, account, "Общий пул");
   const withSuffix = await createCompany(request, account, "Личный пул (Организация)");
   const computer = await addComputer(request, account, "Мой Mac", from.id, false);
   await markAccountComputer(request, computer.id);
-  for (const pool of [null, namedPersonal, spacedName, withSuffix, first, second]) {
+  for (const pool of [null, namedPersonal, spacedName, withSuffix, first, second, namedNoPool]) {
     const member = await addComputer(request, account, `Mac ${pool?.id ?? "в личном пуле"}`, pool?.id, false);
     await markAccountComputer(request, member.id);
   }
@@ -5588,6 +5629,7 @@ test("connected lists and the pool picker distinguish the personal pool and orga
   await startSession(page, account);
   await page.goto("compute/computers");
   await expect(page.getByRole("link", { name: "Личный пул", exact: true })).toHaveAttribute("href", "/compute/pools/personal");
+  await expect(page.getByRole("link", { name: "Без пула (Организация)", exact: true })).toHaveAttribute("href", `/organizations/${namedNoPool.id}`);
   for (const pool of [namedPersonal, spacedName, withSuffix, first, second]) {
     const label = pool === first || pool === second ? pool.name : organizationLabel;
     const link = page.getByRole("link", { name: `${label} · ${pool.id}`, exact: true });
@@ -5602,6 +5644,8 @@ test("connected lists and the pool picker distinguish the personal pool and orga
   const dialog = page.getByRole("dialog");
   const select = dialog.getByLabel("Новый пул");
   await expect(select.locator('option[value="personal"]')).toHaveText("Личный пул");
+  await expect(select.locator('option[value="unassigned"]')).toHaveText("Без пула");
+  await expect(select.locator(`option[value="${namedNoPool.id}"]`)).toHaveText("Без пула (Организация)");
   for (const company of [namedPersonal, spacedName, withSuffix]) {
     await expect(select.locator(`option[value="${company.id}"]`)).toHaveText(`${organizationLabel} · ${company.id}`);
   }
@@ -5734,10 +5778,10 @@ test("connection rows retain their device identity after pool access changes", a
   await expect(dialog.getByLabel("Новый пул")).toBeDisabled();
   await dialog.getByRole("button", { name: "Закрыть диалог" }).click();
   await expect(row).toContainText("Пул недоступен");
-  await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   await expect(transfer).toBeDisabled();
   await page.getByRole("button", { name: "Сменить пул — Домашний Mac", exact: true }).click();
-  await expect(dialog).toContainText("Доступных пулов для переноса пока нет.");
+  await expect(dialog.getByLabel("Новый пул").locator("option")).toHaveText(["Выберите пул", "Без пула"]);
   await expect(dialog.getByRole("button", { name: "Сменить пул", exact: true })).toBeDisabled();
 });
 
@@ -5781,7 +5825,7 @@ test("pool picker accepts another destination after the selected pool becomes un
   const inventory = "**/v1/connected-computers?*";
   await page.route(inventory, (route) => route.fulfill({ status: 503, json: { detail: "Temporary outage" } }));
   await confirm.click();
-  await expect(select.locator("option")).toHaveText(["Выберите пул", available.name]);
+  await expect(select.locator("option")).toHaveText(["Выберите пул", "Без пула", available.name]);
   await expect(select).toBeDisabled();
   await expect(confirm).toBeDisabled();
   const retry = dialog.getByRole("alert").getByRole("button");
@@ -5815,10 +5859,10 @@ test("a restored destination can be selected again after a denied move", async (
   expect((await request.delete(`${API}/memberships/${membership.id}`, { headers: headers(owner) })).status()).toBe(204);
   await submit.click();
   await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(select.locator("option")).toHaveText(["Выберите пул"]);
+  await expect(select.locator("option")).toHaveText(["Выберите пул", "Без пула"]);
   expect((await request.post(`${API}/memberships`, { headers: headers(owner), data: membershipData })).status()).toBe(201);
   await page.clock.fastForward(61_000);
-  await expect(select.locator("option")).toHaveText(["Выберите пул", target.name]);
+  await expect(select.locator("option")).toHaveText(["Выберите пул", "Без пула", target.name]);
   await expect(select).toHaveValue("");
   await expect(submit).toBeDisabled();
   await select.selectOption(target.id);
@@ -5910,7 +5954,7 @@ test("a delayed transfer receipt does not reveal the pool after access is revoke
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(row).toContainText("Пул недоступен");
-    await expect(row.getByRole("link")).toHaveCount(0);
+    await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   } finally {
     leave.release();
     transfer.release();
@@ -5939,7 +5983,7 @@ test("a lost response after a committed transfer is confirmed before rechecking 
   const row = page.locator(".connected-computer-row").filter({ hasText: computer.name });
   await expect(row).toContainText("Уточняем пул");
   await expect(move).toBeDisabled();
-  await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   await page.unroute(inventory);
   await page.getByRole("alert").getByRole("button").click();
   await expect(row.getByRole("link", { name: target.name })).toBeVisible();
@@ -6016,7 +6060,7 @@ test("failed transfer reconciliation remains retryable after reloading the page"
   await automaticCheck;
   const row = page.locator(".connected-computer-row").filter({ hasText: computer.name });
   await expect(row).toContainText("Уточняем пул");
-  await expect(row.getByRole("link")).toHaveCount(0);
+  await expect(row.locator(".connected-pool-link")).toHaveCount(0);
   const retry = row.getByRole("button", { name: "Проверить перенос — Мой Mac" });
   const pageNumber = page.getByRole("navigation", { name: "Страница" }).getByRole("button", { name: "Страница 1" });
   let respondWithError!: () => void;
@@ -6185,7 +6229,7 @@ test("leaving an organization hides its pool in another tab even while revalidat
     await confirmation.getByRole("button", { name: "Подтвердить", exact: true }).click();
     await expect(second.getByRole("alert")).toBeVisible();
     await expect(row).toContainText("Пул недоступен");
-    await expect(row.getByRole("link")).toHaveCount(0);
+    await expect(row.locator(".connected-pool-link")).toHaveCount(0);
     await expect(row.getByRole("button", { name: /Сменить пул/ })).toBeDisabled();
   } finally {
     await second.close();
@@ -6961,9 +7005,12 @@ test("keyboard focus in the computer and pool lists clears the sticky header", a
     page.getByRole("link", { name: `Открыть пул ${company.name}` }),
   );
   await page.goto("compute/computers");
-  await reveals(page.getByRole("link", { name: "← К Compute" }), page.getByRole("link", { name: "Личный пул" }));
+  const details = page.getByRole("link", { name: "Мой Mac", exact: true });
+  const personal = page.getByRole("link", { name: "Личный пул", exact: true });
+  await reveals(page.getByRole("link", { name: "← К Compute" }), details);
+  await reveals(details, personal);
   await reveals(
-    page.getByRole("link", { name: "Личный пул" }),
+    personal,
     page.getByRole("button", { name: "Сменить пул — Мой Mac" }),
   );
 });

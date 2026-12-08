@@ -145,9 +145,9 @@ test("the organization computer preview requests online-first sorting and keeps 
   });
   await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
   await inventory;
-  const rows = page.locator(".computer-table tbody tr");
+  const rows = page.locator(".connected-computer-row");
   await expect(rows).toHaveCount(4);
-  const listedNames = await rows.locator(".computer-identity strong").allTextContents();
+  const listedNames = await rows.locator(".connected-computer-link").allTextContents();
   expect(new Set(listedNames.slice(0, 2))).toEqual(new Set(online.map((computer) => computer.name)));
   expect(offline.map((computer) => computer.name)).toContain(listedNames[2]);
 });
@@ -181,7 +181,7 @@ test("the organization inventory keeps online sorting across cards, details and 
   });
   await back.click();
   await firstPage;
-  const rows = page.locator(".computer-table tbody tr");
+  const rows = page.locator(".connected-computer-row");
   await expect(rows).toHaveCount(10);
   const secondPage = page.waitForRequest((request) => {
     const url = new URL(request.url());
@@ -191,10 +191,10 @@ test("the organization inventory keeps online sorting across cards, details and 
       url.searchParams.get("sort") === "online";
   });
   await page.getByRole("navigation", { name: "Страница" })
-    .getByRole("button", { name: "Далее →", exact: true }).click();
+    .getByRole("button", { name: "Далее", exact: true }).click();
   await secondPage;
   await expect(rows).toHaveCount(2);
-  await expect(rows.first().locator(".status-badge:visible")).toHaveText("Офлайн");
+  await expect(rows.first().locator(".status-badge:visible")).toHaveText("Не в сети");
 });
 
 test("an organization without computers shows the connect placeholder", async ({ page, request, account }) => {

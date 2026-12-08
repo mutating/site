@@ -23,6 +23,7 @@ async function measurement(
   name = "single_core",
   number = 42,
   runId?: string,
+  piEquivalent?: number,
 ) {
   const response = await request.post(`${API}/benchmark-results`, {
     headers: headers(account),
@@ -32,6 +33,7 @@ async function measurement(
       benchmark_name: name,
       number,
       run_id: runId,
+      aggregated_scores: piEquivalent === undefined ? undefined : { pi_equivalent: piEquivalent },
     },
   });
   expect(response.status()).toBe(201);
@@ -273,7 +275,7 @@ for (const pool of ["personal", "organization"] as const) {
     await expect(history(page).locator("tbody .numeric")).toHaveText(["44", "22", "11"]);
   });
 
-  test(`${pool}: latest suite in list and details, complete chronological run history, URLs and locale`, async ({
+  test(`${pool}: saved Pi equivalent in the list, complete chronological run history, URLs and locale`, async ({
     page,
     request,
     account,
@@ -311,6 +313,7 @@ for (const pool of ["personal", "organization"] as const) {
         index + 1,
       );
     }
+    const suiteId = randomUUID();
     await measurement(
       request,
       account,
@@ -318,6 +321,7 @@ for (const pool of ["personal", "organization"] as const) {
       versions.at(-1)!,
       "single_core",
       1234.56789,
+      suiteId,
     );
     await measurement(
       request,
@@ -325,6 +329,8 @@ for (const pool of ["personal", "organization"] as const) {
       computer.id,
       versions.at(-1)!,
       "multi_core",
+      0,
+      suiteId,
       0,
     );
     await measurement(
@@ -381,37 +387,24 @@ for (const pool of ["personal", "organization"] as const) {
       .getByRole("link", { name: "Список компьютеров" })
       .click();
     await expect(page).toHaveURL(new RegExp(ownerQuery));
-    const row = page.getByRole("row").filter({ hasText: "Измеряемый узел" });
-    const summary = row.locator(".benchmark-summary");
-    await expect(summary).toContainText("10.0.0+build.2");
-    await expect(summary.locator("dt")).toHaveText([
-      "multi_core",
-      "single_core",
-    ]);
-    await expect(summary.locator("dd")).toHaveText(["0", "1 234,56789"]);
-    await expect(summary.getByRole("link", { name: "+1 ещё" })).toBeVisible();
-    await expect(summary).not.toContainText("legacy_only");
+    const rows = page.locator(".connected-computer-row");
+    const row = rows.filter({ hasText: "Измеряемый узел" });
+    await expect(row.locator(".connected-computer-pi")).toHaveText("0 × Pi");
     await expect(
-      page.getByRole("row").filter({ hasText: "Без измерений" }),
-    ).toContainText("Результатов пока нет");
+      rows.filter({ hasText: "Без измерений" }).locator(".connected-computer-pi"),
+    ).toHaveText("—");
     await expect(
-      page
-        .getByRole("row")
-        .filter({ hasText: "Другой узел" })
-        .locator(".benchmark-summary dd"),
-    ).toHaveText("888");
-    await summary.getByRole("link", { name: "+1 ещё" }).click();
-    await expect(page).toHaveURL(
-      new RegExp(`/computers/${computer.id}\\?${ownerQuery}$`),
-    );
+      rows.filter({ hasText: "Другой узел" }).locator(".connected-computer-pi"),
+    ).toHaveText("—");
+    await row.getByRole("link", { name: "Измеряемый узел", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/computers/${computer.id}\\?${ownerQuery}$`));
     await expect(latest(page).locator(".benchmark-card")).toHaveCount(3);
     await expect(
       latest(page).getByRole("link", { name: /tiny_score/ }),
     ).toBeVisible();
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`/computers\\?${ownerQuery}$`));
-    // Clicking the resource cell opens the computer; its name is a keyboard-accessible link too.
-    await row.locator("td.numeric").first().click();
+    await row.click({ position: { x: 4, y: 4 } });
     await expect(page).toHaveURL(
       new RegExp(`/computers/${computer.id}\\?${ownerQuery}$`),
     );
@@ -576,8 +569,6 @@ for (const pool of ["personal", "organization"] as const) {
     );
     await login(page, account);
     await page.goto(`compute/computers?${query}`);
-    const summary = page.locator(".benchmark-summary");
-    await expect(summary.locator("dd")).toHaveText(["33", "22"]);
     await page.getByRole("link", { name: computer.name, exact: true }).click();
     await latest(page)
       .getByRole("link", { name: /single_core/ })
@@ -601,8 +592,6 @@ for (const pool of ["personal", "organization"] as const) {
     await expect(history(page).locator("tbody .benchmark-tooling-version")).toHaveText(["1.2.0"]);
     await expect(history(page).locator("tbody .numeric")).toHaveText(["11"]);
     await page.getByRole("link", { name: "К списку компьютеров" }).click();
-    await expect(summary.locator("dt")).toHaveText(["multi_core"]);
-    await expect(summary.locator("dd")).toHaveText(["33"]);
     await page.getByRole("link", { name: computer.name, exact: true }).click();
     await latest(page)
       .getByRole("link", { name: /multi_core/ })
@@ -630,8 +619,6 @@ for (const pool of ["personal", "organization"] as const) {
     await latest(page).getByRole("link", { name: /single_core/ }).click();
     await expect(history(page).locator("tbody .numeric")).toHaveText(["11"]);
     await page.getByRole("link", { name: "К списку компьютеров" }).click();
-    await expect(summary.locator("dd")).toHaveText(["11"]);
-    await expect(summary).toContainText("1.2.0");
     await page.getByRole("link", { name: computer.name, exact: true }).click();
     await latest(page)
       .getByRole("link", { name: /single_core/ })
@@ -658,8 +645,7 @@ for (const pool of ["personal", "organization"] as const) {
     await expect(history(page).locator("tbody tr")).toHaveCount(0);
     await expect(latest(page).getByLabel("Выберите бенчмарк")).toHaveCount(0);
     await page.getByRole("link", { name: "К списку компьютеров" }).click();
-    await expect(summary).toHaveText("Результатов пока нет");
-    await expect(summary.locator("dd, small")).toHaveCount(0);
+    await expect(page.locator(".connected-computer-pi")).toHaveText("—");
   });
 }
 
@@ -1094,7 +1080,7 @@ test("late responses from a previous computer cannot populate the current comput
   await measurement(request, account, second.id, "2.0.0", "single_core", 222);
   await login(page, account);
   await page.goto(`compute/computers?user_id=${account.id}`);
-  await expect(page.locator(".benchmark-summary dd")).toHaveCount(2);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(2);
   const held = await delayedResponse(
     page,
     `**/v1/computers/${first.id}/benchmark-results?latest_only=false`,
@@ -1197,11 +1183,7 @@ test("512 benchmarks and 201 history versions remain complete and share one hist
   });
   await login(page, account);
   await page.goto(`compute/computers?user_id=${account.id}`);
-  await expect(page.locator(".benchmark-summary dt")).toHaveText([
-    name(0),
-    name(1),
-  ]);
-  await page.getByRole("link", { name: "+510 ещё" }).click();
+  await page.getByRole("link", { name: computer.name, exact: true }).click();
   await expect(latest(page).locator(".benchmark-card")).toHaveCount(512);
   expect(requests).toHaveLength(0);
   await latest(page)
@@ -1234,47 +1216,46 @@ test("512 benchmarks and 201 history versions remain complete and share one hist
   ).toBe(true);
 });
 
-test("loading summaries preserve row positions and computer links", async ({
+test("connected and organization inventories use the same rows, host information and saved Pi score", async ({
   page,
   request,
   account,
 }) => {
-  const computers = [
-    await addComputer(request, account, "Первый узел"),
-    await addComputer(request, account, "Второй узел"),
-  ].sort((a, b) => a.id.localeCompare(b.id));
-  const [first, second] = computers;
-  for (const name of ["single_core", "multi_core", "memory_copy"]) {
-    await measurement(request, account, first.id, "1.0.0", name);
-  }
-  await login(page, account);
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
+  const organization = await company(request, account);
+  const first = await addComputer(request, account, "Первый узел", organization.id, true, {
+    host_os: "macos", host_architecture: "arm64",
   });
-  await page.route(
-    `**/v1/computers/${first.id}/benchmark-results?latest_only=true`,
-    async (route) => {
-      await gate;
-      await route.continue();
-    },
-  );
-  await page.goto(`compute/computers?user_id=${account.id}`);
-  const firstRow = page.getByRole("row").filter({ hasText: first.name });
-  const link = page.getByRole("link", { name: second.name, exact: true });
-  let before;
-  try {
-    await expect(firstRow.getByRole("status")).toBeVisible();
-    before = await link.boundingBox();
-  } finally {
-    release();
-  }
-  await expect(firstRow.locator(".benchmark-summary dt")).toHaveCount(2);
-  const after = await link.boundingBox();
-  expect(after!.y).toBeCloseTo(before!.y, 0);
-  await link.click();
-  await expect(page).toHaveURL(new RegExp(`/computers/${second.id}`));
-  await expect(latest(page)).toContainText("Результатов пока нет");
+  const second = await addComputer(request, account, "Второй узел", organization.id);
+  await markAccountComputer(request, first.id);
+  const suite = randomUUID();
+  await measurement(request, account, first.id, "1.0.0", "single_core", 21, suite);
+  await measurement(request, account, first.id, "1.0.0", "multi_core", 42, suite, 2.5);
+  await measurement(request, account, first.id, "2.0.0", "single_core", 999);
+  await login(page, account);
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/benchmark-results")) requests.push(request.url());
+  });
+  const rows = page.locator(".connected-computer-row");
+  const firstRow = rows.filter({ hasText: first.name });
+  const score = firstRow.locator(".connected-computer-pi");
+  await page.goto("compute/computers");
+  await expect(rows).toHaveCount(1);
+  await expect(score).toHaveText("2,5 × Pi");
+  await expect(firstRow.locator("small")).toHaveText("macOS · ARM64");
+  await page.goto(`organizations/${organization.id}`);
+  await expect(page.locator(".organization-computer-card").filter({ hasText: first.name }).locator("small"))
+    .toHaveText("macOS · ARM64");
+  await page.goto(`compute/computers?company_id=${organization.id}&only_available=false`);
+  await expect(rows).toHaveCount(2);
+  await expect(score).toHaveText("2,5 × Pi");
+  await expect(firstRow.locator("small")).toHaveText("macOS · ARM64");
+  await expect(rows.filter({ hasText: second.name }).locator(".connected-computer-pi")).toHaveText("—");
+  expect(requests).toHaveLength(0);
+  await firstRow.getByRole("link", { name: first.name, exact: true }).click();
+  const details = page.getByRole("region", { name: "О компьютере" }).locator("dl > div");
+  await expect(details.filter({ hasText: "Операционная система" }).locator("dd")).toHaveText("macOS");
+  await expect(details.filter({ hasText: "Архитектура" }).locator("dd")).toHaveText("ARM64");
 });
 
 test("benchmark failures are isolated, show loading and recover with real updated results", async ({
@@ -1286,20 +1267,7 @@ test("benchmark failures are isolated, show loading and recover with real update
   await measurement(request, account, computer.id, "1.0.0");
   await login(page, account);
   const latestPath = `**/v1/computers/${computer.id}/benchmark-results?latest_only=true`;
-  await page.route(latestPath, (route) => route.fulfill({ status: 503, json: { detail: "Unavailable" } }));
   await page.goto(`compute/computers?user_id=${account.id}`);
-  const row = page.getByRole("row").filter({ hasText: "Устойчивый узел" });
-  await expect(row.locator("td.numeric")).toHaveText(["8 / 8", "8 / 8 GiB"]);
-  await expect(row.getByRole("alert")).toContainText(
-    "Не удалось связаться с сервером",
-  );
-  await expect(row).not.toContainText("Результатов пока нет");
-  await page.unroute(latestPath);
-  await row.getByRole("button", { name: "Попробовать снова" }).click();
-  await expect(row.locator(".benchmark-summary dd")).toHaveText("42");
-  await expect(page).toHaveURL(
-    new RegExp(`/computers\\?user_id=${account.id}$`),
-  );
   // Hold the response to inspect loading without replacing successful API data.
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -1458,7 +1426,7 @@ test("organization permission revocation removes access to details and history",
   await expect(page.getByRole("alert")).toContainText(
     "У вас нет прав на это действие",
   );
-  await expect(page.locator(".computer-row")).toHaveCount(0);
+  await expect(page.locator(".connected-computer-row")).toHaveCount(0);
 });
 
 test.describe("responsive benchmark layout", () => {
@@ -1487,7 +1455,7 @@ test.describe("responsive benchmark layout", () => {
         }
         return [...counts.values()];
       });
-      expect(rows).toEqual(width <= 540 ? [1, 1, 1, 1] : width < 1360 ? [2, 2] : [4]);
+      expect(rows).toEqual(width <= 540 ? [1, 1, 1, 1, 1, 1] : width < 1360 ? [2, 2, 2] : [3, 3]);
       for (const language of ["ru", "en"] as const) {
         if (language === "en") await selectLanguage(page);
         for (const theme of ["dark", "light"] as const) {
@@ -1561,7 +1529,7 @@ test("missing historical benchmark and long names fit mobile without stale selec
   ).toBe(true);
   await page.getByRole("link", { name: "К списку компьютеров" }).click();
   await expect(page).toHaveURL(new RegExp(`/compute/computers\\?user_id=${account.id}$`));
-  await expect(page.locator(".benchmark-summary dt")).toHaveText(name);
+  await expect(page.getByRole("link", { name: computer.name, exact: true })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,

@@ -1,18 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Pagination } from "@mutating/ui/react";
+import { ComputerInventoryRow } from "../components/ComputerInventoryRow";
 import { request, allPages, ApiError, withDeadline } from "../lib/api";
 import { computerAvailability } from "../lib/computerAvailability";
-import { poolPath, useReloadOnComputerPoolChange } from "../lib/compute";
+import { poolLabel, poolPath, revealFocusedComputeControl, useReloadOnComputerPoolChange } from "../lib/compute";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { useReloadOnOrganizationChange } from "../lib/useOrganizationDirectory";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
-import { GiB, number } from "../lib/chart";
 import type { Computer, Company } from "../lib/types";
 import { Empty, ErrorBox, Heading, Loading } from "../components/UI";
-import { BenchmarkSummary } from "../components/Benchmarks";
-import { runtimeLabel } from "../lib/runtime";
-export function Computers() {
+export function PoolComputers() {
   const viewer = useSession().user!.id;
   const { t, locale } = useI18n();
   const [params, setParams] = useSearchParams();
@@ -50,13 +49,14 @@ export function Computers() {
   });
   const queryKey = query.toString();
   const title = useRef<HTMLHeadingElement>(null);
-  const table = useRef<HTMLTableElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const pagination = useRef<HTMLElement>(null);
+  const currentPageButton = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const savedFocus = useRef<{ key: string; element: Element } | null>(null);
   const rememberFocus = () => {
     const element = document.activeElement;
-    if (element && (table.current?.contains(element) || pagination.current?.contains(element) || retry.current === element)) {
+    if (element && (list.current?.contains(element) || retry.current === element)) {
       savedFocus.current = { key: queryKey, element };
     }
   };
@@ -152,7 +152,7 @@ export function Computers() {
     if (element.isConnected && !element.matches(":disabled")) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== element) return;
-    const fallback = pagination.current?.contains(element) ? pagination.current : title.current;
+    const fallback = pagination.current?.contains(element) ? currentPageButton.current : title.current;
     fallback?.focus();
   }, [data, state.error, queryKey]);
   const updatePage = (value: number) => {
@@ -163,7 +163,7 @@ export function Computers() {
   const totalPages = Math.max(1, Math.ceil((data?.total || 0) / 10));
   const outsidePages = !!data && page > totalPages;
   const previousPage = useRef(page);
-  const firstRow = useRef<HTMLTableRowElement>(null);
+  const firstRow = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!state.loading && !state.error && outsidePages) {
       const next = new URLSearchParams(params);
@@ -184,16 +184,19 @@ export function Computers() {
     return () => cancelAnimationFrame(frame);
   }, [page, data, outsidePages, location.hash]);
   const lostCompany = companyId !== null && lostCompanyId === companyId;
+  const organization = companyId && !lostCompany ? company.data?.find((c) => c.id === companyId) : null;
+  const personal = t("personalPool");
   const label = companyId
-    ? (!lostCompany && company.data?.find((c) => c.id === companyId)?.name) || t("organizations")
-    : t("personal");
+    ? organization ? poolLabel(organization.name, personal, t("organizationType"), t("noPool")) : t("organizationType")
+    : personal;
   const backPath = companyId ? (lostCompany ? `/organizations${directorySearch}` : organizationPath) : poolPath(null);
   const backLabel = companyId ? (lostCompany ? "backOrganizations" : "backOrganization") : "backPersonalPool";
   return (
     <>
       <Link
-        className="back-link"
+        className="back-link compute-back-link"
         to={showAll ? backPath : "/compute"}
+        onFocus={revealFocusedComputeControl}
         state={showAll ? {
           directorySearch: companyId && !lostCompany ? directorySearch : undefined,
           connectedPoolOrigin,
@@ -201,7 +204,7 @@ export function Computers() {
       >
         ← {t(showAll ? backLabel : "backCompute")}
       </Link>
-      <Heading index={`02 / MUTATING COMPUTE / ${label}`} title={t("computers")} titleRef={title}>
+      <Heading title={t("computers")} titleRef={title}>
         {t(showAll ? (companyId ? "allOrganizationComputers" : "allPersonalComputers") : "onlineOnly")}
       </Heading>
       <ErrorBox error={state.error} retry={state.reload} retryRef={retry} />
@@ -210,109 +213,24 @@ export function Computers() {
       ) : (
         data && !outsidePages && (
           <>
-            <section className="table-panel" aria-busy={state.loading}>
-              <div className="table-scroll">
-                <table ref={table} className="computer-table">
-                  <thead>
-                    <tr>
-                      <th>{t("computer")}</th>
-                      <th>{t("status")}</th>
-                      <th>
-                        CPU · {t("free")} / {t("total")}
-                      </th>
-                      <th>
-                        {t("memory")} · {t("free")} / {t("total")}
-                      </th>
-                      <th>{t("benchmarks")}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+            <div ref={list} className="connected-computers" aria-busy={state.loading} onFocus={revealFocusedComputeControl}>
+              {data.data.length > 0 ? (
+                <section className="connected-computer-group" aria-label={t("computers")}>
+                  <ul>
                     {data.data.map((computer, index) => {
-                      const to = `/compute/computers/${computer.id}?${params}`;
-                      const { status, available } = computerAvailability(computer);
-                      const statusContent = (
-                        <>
-                          <span
-                            className={status === "online" ? "signal-dot" : "signal-dot inactive"}
-                          />
-                          {t(status)}
-                        </>
-                      );
-                      return (
-                        <tr
-                          key={computer.id}
-                          ref={index === 0 ? firstRow : undefined}
-                          className="computer-row"
-                          onClick={(event) => {
-                            if (
-                              !(event.target as HTMLElement).closest(
-                                "a, button",
-                              ) &&
-                              !window.getSelection()?.toString()
-                            )
-                              navigate(to, { state: navigationState });
-                          }}
-                        >
-                          <td>
-                            <div className="computer-identity">
-                              <Link className="computer-link" to={to} state={navigationState}>
-                                <strong>
-                                  {computer.name || computer.id.slice(0, 8)}
-                                </strong>
-                              </Link>
-                              <span className="status-badge mobile-status">
-                                {statusContent}
-                              </span>
-                            </div>
-                            <small>
-                              {computer.os} · {computer.architecture} ·{" "}
-                              {runtimeLabel(computer.runtime)}
-                            </small>
-                          </td>
-                          <td>
-                            <span className="status-badge">
-                              {statusContent}
-                            </span>
-                          </td>
-                          <td
-                            className="numeric"
-                            data-label={`CPU · ${t("free")} / ${t("total")}`}
-                          >
-                            {available
-                              ? number(computer.free_cpu / 1000, locale)
-                              : "—"}{" "}
-                            <span>
-                              / {number(computer.cpu_millis / 1000, locale)}
-                            </span>
-                          </td>
-                          <td
-                            className="numeric"
-                            data-label={`${t("memory")} · ${t("free")} / ${t("total")}`}
-                          >
-                            {available
-                              ? number(computer.free_memory / GiB, locale)
-                              : "—"}{" "}
-                            <span>
-                              / {number(computer.memory_bytes / GiB, locale)}{" "}
-                              GiB
-                            </span>
-                          </td>
-                          <td
-                            className="computer-benchmarks"
-                            data-label={t("benchmarks")}
-                          >
-                            <BenchmarkSummary
-                              computerId={computer.id}
-                              to={to}
-                            />
-                          </td>
-                        </tr>
-                      );
+                      const { status } = computerAvailability(computer);
+                      return <ComputerInventoryRow key={computer.id} computer={computer} host={computer}
+                        rowRef={index === 0 ? firstRow : undefined} online={status === "online"}
+                        status={t(status === "offline" ? "connectionOffline" : status)}
+                        piEquivalent={computer.pi_equivalent}
+                        to={{ pathname: `/compute/computers/${encodeURIComponent(computer.id)}`, search: params.toString() }}
+                        state={navigationState}
+                        pool={<Link className="connected-pool-link" to={backPath} state={navigationState}>{label}</Link>}
+                      />;
                     })}
-                  </tbody>
-                </table>
-              </div>
-              {!data.data.length && (
+                  </ul>
+                </section>
+              ) : (
                 <Empty
                   icon="computer"
                   title={t(showAll ? (companyId ? "noOrganizationComputers" : "noPersonalComputers") : "noComputers")}
@@ -320,29 +238,14 @@ export function Computers() {
                   {!showAll && t("noComputersLead")}
                 </Empty>
               )}
-              <nav ref={pagination} className="pagination" aria-label={t("page")} tabIndex={-1}>
-                <span>
-                  {t("page")} {page} {t("of")} {totalPages}
-                </span>
-                <div>
-                  <button
-                    className="button secondary compact"
-                    onClick={() => updatePage(page - 1)}
-                    disabled={page <= 1}
-                  >
-                    ← {t("previous")}
-                  </button>
-                  <button
-                    className="button secondary compact"
-                    onClick={() => updatePage(page + 1)}
-                    disabled={page >= totalPages}
-                  >
-                    {t("next")} →
-                  </button>
-                </div>
-              </nav>
-            </section>
-            {!showAll && <p className="footnote">{t("resourcesNote")}</p>}
+              <Pagination page={page} pages={totalPages} onPageChange={updatePage}
+                range={<>{t("page")} {page.toLocaleString(locale)} {t("of")} {totalPages.toLocaleString(locale)}</>}
+                labels={{ navigation: t("page"), previous: t("previous"), next: t("next"), page: t("page") }}
+                formatNumber={(value) => value.toLocaleString(locale)}
+                className="pagination connected-pagination" buttonClassName="button secondary compact"
+                navRef={pagination} currentRef={currentPageButton}
+              />
+            </div>
           </>
         )
       )}

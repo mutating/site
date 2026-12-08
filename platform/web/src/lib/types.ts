@@ -122,7 +122,11 @@ export interface PoolHistory {
   sampled: boolean;
 }
 export type ComputerSort = "id" | "online";
-export interface Computer {
+export interface ComputerHost {
+  host_os?: string | null;
+  host_architecture?: string | null;
+}
+export interface Computer extends ComputerHost {
   id: string;
   name: string | null;
   os: string;
@@ -140,12 +144,13 @@ export interface Computer {
   session_active?: boolean;
   session_id: string | null;
   lease_expires_at: string | null;
+  pi_equivalent?: number | null;
 }
 export interface ConnectedPool {
   company_id: string | null;
   name: string | null;
 }
-export interface ConnectedComputer {
+export interface ConnectedComputer extends ComputerHost {
   id: string;
   name: string | null;
   os: string;
@@ -156,6 +161,7 @@ export interface ConnectedComputer {
   pool_membership_id: string | null;
   pool_revision: number;
   can_move: boolean;
+  pi_equivalent?: number | null;
 }
 export interface ConnectedComputerPage {
   items: ConnectedComputer[];

@@ -1,11 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type FocusEvent } from "react";
 import { allPages, api, ApiError, json, request, type ApiResponse } from "./api";
 import { tabNotifications } from "./tabNotifications";
-import type { Company } from "./types";
+import type { Company, ComputerHost } from "./types";
 import { useData, useRefreshWhileVisible } from "./useData";
 import { useReloadOnOrganizationChange } from "./useOrganizationDirectory";
 
 export type ConnectedPoolOrigin = { entry: string; userId: string; computerId: string };
+
+const hostOsNames = new Map([
+  ["android", "Android"],
+  ["ios", "iOS"],
+  ["linux", "Linux"],
+  ["macos", "macOS"],
+  ["windows", "Windows"],
+]);
+
+export function computerHostLabels({ host_os, host_architecture }: ComputerHost) {
+  const os = host_os && (hostOsNames.get(host_os.toLowerCase()) ?? host_os);
+  const architecture = host_architecture?.toLowerCase() === "arm64" ? "ARM64" : host_architecture;
+  return { os, architecture };
+}
+
+export function computerHostLabel(host: ComputerHost): string {
+  const { os, architecture } = computerHostLabels(host);
+  return [os, architecture].filter(Boolean).join(" · ");
+}
 
 export class OutdatedPoolRead extends Error {
   constructor(public checkedAt: number) {
@@ -44,11 +63,12 @@ type VerifiedPoolAssignment = {
   assigned?: boolean;
 };
 
-type ComputerPoolChange = {
+export type PoolDestination = { companyId: string | null; assignPool?: false };
+
+type ComputerPoolChange = Partial<PoolDestination> & {
   userId: string;
   computerId: string;
   previousCompanyId: string | null;
-  companyId?: string | null;
   previousRevision?: number;
   settledKey?: string;
   assignment?: VerifiedPoolAssignment;
@@ -83,6 +103,7 @@ function receiveComputerPoolChange(change: Partial<ComputerPoolChange> | null) {
   publishComputerPoolChange({
     userId: change.userId, computerId: change.computerId, previousCompanyId: change.previousCompanyId,
     companyId: change.companyId === null || typeof change.companyId === "string" ? change.companyId : undefined,
+    assignPool: change.assignPool === false ? false : undefined,
     previousRevision: typeof change.previousRevision === "number" ? change.previousRevision : undefined,
     checkedRevision: Number.isSafeInteger(change.checkedRevision) ? change.checkedRevision : undefined,
     assignment: assignment && Number.isSafeInteger(assignment.revision) && typeof assignment.canRead === "boolean" &&
@@ -96,8 +117,8 @@ const publishToOtherTabs = tabNotifications("tmc-computer-pool-change", (message
 );
 
 function notifyComputerPoolChange(change: ComputerPoolChange) {
-  const { userId, computerId, previousCompanyId, companyId, previousRevision, settledKey, assignment, checkedRevision } = change;
-  const event = { userId, computerId, previousCompanyId, companyId, previousRevision, settledKey, assignment, checkedRevision };
+  const { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision } = change;
+  const event = { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision };
   publishComputerPoolChange(event);
   publishToOtherTabs(event);
 }
@@ -108,16 +129,16 @@ export function useReloadOnComputerPoolChange(userId: string, reload: (change: C
       const assignment = change.assignment;
       const verifiedCompany = assignment && (assignment.canRead && assignment.assigned !== false || assignment.companyId !== null)
         ? assignment.companyId : undefined;
-      if (change.userId === userId && (companyId === undefined || change.companyId === undefined ||
-          companyId === change.previousCompanyId || companyId === change.companyId || companyId === verifiedCompany)) reload(change);
+      const matchesDestination = change.assignPool !== false && (change.companyId === undefined || companyId === change.companyId);
+      if (change.userId === userId && (companyId === undefined || matchesDestination ||
+          companyId === change.previousCompanyId || companyId === verifiedCompany)) reload(change);
     };
     computerPoolListeners.add(listener);
     return () => { computerPoolListeners.delete(listener); };
   }, [userId, reload, companyId]);
 }
 
-export type PoolMove = ComputerPoolChange & {
-  companyId: string | null;
+export type PoolMove = ComputerPoolChange & PoolDestination & {
   idempotencyKey: string;
   unsettled: boolean;
 };
@@ -171,10 +192,10 @@ export function useComputerPoolMoves(userId: string) {
   return (computerId: string) => moves.get(poolMoveKey(userId, computerId));
 }
 
-export function changeComputerPool(change: ComputerPoolChange, companyId: string | null) {
+export function changeComputerPool(change: ComputerPoolChange, destination: PoolDestination) {
   const key = poolMoveKey(change.userId, change.computerId);
   const move = {
-    ...change, companyId, idempotencyKey: crypto.getRandomValues(new Uint32Array(4)).join("-"), unsettled: false,
+    ...change, ...destination, idempotencyKey: crypto.getRandomValues(new Uint32Array(4)).join("-"), unsettled: false,
   };
   // A duplicated tab can inherit sessionStorage while this tab still owns
   // the request. Publish the intent only after acquiring the shared lock.
@@ -229,6 +250,7 @@ function requestComputerPoolMove(move: PoolMove, reconcile: boolean) {
   return request<unknown>(reconcile ? `${path}/reconcile` : path, {
     ...json(reconcile ? "POST" : "PATCH", {
       company_id: move.companyId,
+      assign_pool: move.assignPool,
       expected_company_id: move.previousCompanyId,
       expected_user_id: move.userId,
       expected_revision: move.previousRevision,
@@ -272,18 +294,21 @@ function poolLabelKey(label: string) {
   return label.trim().replace(/\s+/gu, " ").normalize("NFC");
 }
 
-export function poolLabel(name: string | null, personal: string, organization: string) {
+export function poolLabel(name: string | null, personal: string, organization: string, noPool?: string) {
   if (name === null) return personal;
-  return poolLabelKey(name) === poolLabelKey(personal) ? `${name} (${organization})` : name;
+  const key = poolLabelKey(name);
+  return key === poolLabelKey(personal) || (noPool !== undefined && key === poolLabelKey(noPool))
+    ? `${name} (${organization})` : name;
 }
 
 export function organizationPoolLabels(
   companies: readonly { id: string; name: string }[],
   personal: string,
   organization: string,
+  noPool?: string,
 ) {
   const rows = companies.map(({ id, name }) => {
-    const label = poolLabel(name, personal, organization);
+    const label = poolLabel(name, personal, organization, noPool);
     return { id, label, key: poolLabelKey(label) };
   });
   const counts = new Map<string, number>();
