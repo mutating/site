@@ -606,6 +606,7 @@ async def test_concurrent_run_cancel_destroy_keeps_one_result_and_releases_capac
 async def test_unconfirmed_cancel_preserves_in_progress_destroy(
     api, agent_api, isolate, running_command, clock, cancel_outcome
 ):
+    """A failed or expired cancel leaves the original destroy task able to finish."""
     command_url = f"/v1/commands/{running_command['command']['id']}"
     isolate_url = f"/v1/isolates/{isolate['id']}"
     if cancel_outcome == "expired":
