@@ -151,29 +151,21 @@ async def test_mark_running_preserves_the_first_verified_timestamp(
     client, route, ci_peer, powercell, app, clock
 ):
     """Repeated valid start observations cannot rewrite the original dispatch timestamp."""
-    from throng_api.models import CIRoute
-
     result, _ = await ready_runner(client, route, ci_peer, powercell, app, clock)
     first = clock.now
     for _ in range(2):
         async with app.state.db.write() as session:
             row = await session.get(CIReservation, result["id"])
-            binding = await session.get(CIRoute, row.route_id)
-            await ci_controller.mark_running(session, row, binding, clock.now)
+            await ci_controller.mark_running(session, row, clock.now, app.state.settings)
             assert row.status == "running" and row.started_at == first
         clock.now += timedelta(seconds=1)
 
 
-async def history(session):
-    """Compare fields present in schema 0012 without selecting columns added by later migrations."""
-    later_columns = {"started_at", "route_revision", "workflow_path"}
-    columns = [
-        column for column in CIReservation.__table__.columns if column.key not in later_columns
-    ]
-    return [
-        tuple(row)
-        for row in (await session.execute(select(*columns).order_by(CIReservation.id))).all()
-    ]
+async def history(session, names=None):
+    """Read history using the fields supported by the inspected schema."""
+    columns = CIReservation.__table__.columns
+    selected = columns if names is None else [columns[name] for name in names]
+    return (await session.execute(select(*selected).order_by(CIReservation.id))).mappings().all()
 
 
 async def start_column(app):
@@ -228,15 +220,17 @@ async def test_start_migration_backfills_only_running_and_preserves_unknown_hist
     configuration = migration_config(app.state.settings)
     await app.state.db.close()
     await anyio.to_thread.run_sync(command.downgrade, configuration, "0012")
-    assert "started_at" not in await start_column(app)
+    legacy_columns = sorted(await start_column(app))
+    assert "started_at" not in legacy_columns
+    preserved = [{name: row[name] for name in legacy_columns} for row in before]
     async with app.state.db.read() as session:
-        assert await history(session) == before
+        assert await history(session, legacy_columns) == preserved
     earliest = await database_now(app) - timedelta(seconds=1)
     await app.state.db.close()
     await anyio.to_thread.run_sync(command.upgrade, configuration, "head")
     latest = await database_now(app) + timedelta(seconds=1)
     async with app.state.db.read() as session:
-        assert await history(session) == before
+        assert await history(session, legacy_columns) == preserved
         rows = (await session.scalars(select(CIReservation).order_by(CIReservation.run_id))).all()
         assert rows[0].started_at is not None
         assert earliest <= rows[0].started_at <= latest
@@ -246,6 +240,6 @@ async def test_start_migration_backfills_only_running_and_preserves_unknown_hist
     await anyio.to_thread.run_sync(command.downgrade, configuration, "0012")
     assert "started_at" not in await start_column(app)
     async with app.state.db.read() as session:
-        assert await history(session) == before
+        assert await history(session, legacy_columns) == preserved
     await app.state.db.close()
     await anyio.to_thread.run_sync(command.upgrade, configuration, "head")

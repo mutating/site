@@ -59,7 +59,10 @@ async def test_actual_swift_rust_measurements_upload_and_replay(api, server, use
     assert b"Benchmark end-to-end check passed" in stdout
     rows = (await api.get(f"/v1/computers/{computer['id']}/benchmark-results")).json()
     assert {row["benchmark_name"] for row in rows} == {
-        "single_core", "multi_core", "memory_bandwidth", "memory_latency",
+        "single_core",
+        "multi_core",
+        "memory_bandwidth",
+        "memory_latency",
     }
     assert len({row["id"] for row in rows}) == len(rows)
     assert {row["benchmarker_version"] for row in rows} == {"0.0.10"}

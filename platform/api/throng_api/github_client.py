@@ -7,7 +7,7 @@ import json
 import math
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import unquote, urlsplit
@@ -51,7 +51,17 @@ class GitHubClient:
         self._transport = transport
         self._clock = clock
         self._cooldowns = {}
+        self.repository_names = {}
         self._connection = ContextVar("github_connection", default=None)
+        self._deferred_revocations = ContextVar("github_revocations", default=None)
+
+    def remember_repository_name(self, installation_id, repository_id, name):
+        """Keep recent verified names available for history even if GitHub is unavailable."""
+        key = installation_id, repository_id
+        self.repository_names.pop(key, None)
+        self.repository_names[key] = time.monotonic(), name
+        if len(self.repository_names) > 128:
+            del self.repository_names[next(iter(self.repository_names))]
 
     @asynccontextmanager
     async def connection(self):
@@ -77,6 +87,30 @@ class GitHubClient:
         limited = self._cooldowns.get(bucket)
         if limited and limited[0] > self._clock():
             raise GitHubError(limited[1], math.ceil(limited[0] - self._clock()))
+
+    @contextmanager
+    def defer_token_revocations(self):
+        """Collect scoped tokens so the controller can settle its claim before revoking them."""
+        tokens = []
+        mark = self._deferred_revocations.set(tokens)
+        try:
+            yield tokens
+        finally:
+            self._deferred_revocations.reset(mark)
+
+    async def revoke_tokens(self, tokens, budget):
+        try:
+            async with asyncio.timeout(budget), self.connection():
+                for token in reversed(tokens):
+                    await self._revoke_token(token)
+        except TimeoutError:
+            pass  # Scoped tokens expire at GitHub.
+
+    async def _revoke_token(self, token):
+        try:
+            await self.api("DELETE", "/installation/token", token=token)
+        except GitHubError:
+            pass  # Revocation is best-effort. Scoped tokens expire at GitHub.
 
     def _rate_limit(self, bucket, response, content):
         status, headers, now = response.status_code, response.headers, self._clock()
@@ -203,23 +237,30 @@ class GitHubClient:
 
     @asynccontextmanager
     async def installation_token(self, installation_id, repository_ids, permissions):
-        """Short operations use an explicitly scoped token and revoke it afterwards."""
+        """Use a permission-scoped token and revoke it after the operation."""
         bucket = ("installation", int(installation_id))
         self._check_rate_limit(bucket)
+        payload = {"permissions": permissions}
+        if repository_ids is not None:
+            payload["repository_ids"] = repository_ids
         result = await self.api(
             "POST",
             f"/app/installations/{int(installation_id)}/access_tokens",
-            payload={"repository_ids": repository_ids, "permissions": permissions},
+            payload=payload,
         )
         if not isinstance(result, dict) or not isinstance(result.get("token"), str):
             raise GitHubError()
         token = GitHubToken(result["token"], bucket)
+        cancelled = False
         try:
             yield token
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
-            try:
-                await self.api("DELETE", "/installation/token", token=token)
-            except GitHubError:
-                # Tokens expire at GitHub. Failed revocation must not hide the
-                # result or error of the operation that used the scoped token.
-                pass
+            if not cancelled:
+                deferred = self._deferred_revocations.get()
+                if deferred is None:
+                    await self._revoke_token(token)
+                else:
+                    deferred.append(token)

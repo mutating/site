@@ -1,7 +1,6 @@
 """Regression assertions confirmed during the repeated Actions review."""
 
 import asyncio
-import json
 import re
 from datetime import timedelta
 
@@ -112,10 +111,7 @@ async def test_workflow_preserves_scalar_like_job_ids(api, ci_peer, job_key):
     response = await api.get(f"/v1/github/routes/{created.json()['id']}/workflow")
     assert response.status_code == 200
     document = yaml.safe_load(response.json()["yaml"])
-    assert set(document["jobs"]) == {
-        "powercell_route_" + created.json()["id"].replace("-", ""),
-        job_key,
-    }
+    assert set(document["jobs"]) == {job_key}
     assert all(isinstance(key, str) for key in document["jobs"])
 
 
@@ -375,28 +371,19 @@ async def test_runner_detail_404_is_not_an_authorization_revocation(
             assert (await session.get(CIReservation, result["id"])).reason == "github_success"
 
 
-# Assertions: two bindings in one workflow merge without router-key collisions;
-# each target consumes only its own route's output, and the example warns about gates.
-async def test_multiple_workflow_bindings_have_independent_routers(api, ci_peer):
-    """Verify multiple workflow bindings have independent routers."""
+async def test_multiple_workflow_bindings_have_independent_labels(api, ci_peer):
+    """Scope generated job labels to the selected binding and workflow attempt."""
     jobs = {}
     for job_key in ["test", "lint"]:
         route = (await api.post("/v1/github/routes", json=policy(job_key=job_key))).json()
         source = (await api.get(f"/v1/github/routes/{route['id']}/workflow")).json()["yaml"]
-        assert "upstream needs" in source and "approval/concurrency" in source
         snippet = yaml.safe_load(source)["jobs"]
         assert not jobs.keys() & snippet.keys()
-        router = snippet[job_key]["needs"]
-        selection = next(
-            row["runs_on"]
-            for row in snippet[job_key]["strategy"]["matrix"]["include"]
-            if row["role"] == "workload"
-        )
-        assert "needs." + router + ".outputs.run_attempt == github.run_attempt" in selection
-        assert "needs." + router + ".outputs.runs_on" in selection
-        assert snippet[router]["steps"][0]["env"]["POWERCELL_ROUTE"] == route["id"]
+        selection = snippet[job_key]["runs-on"]
+        assert "mc-" + route["id"].replace("-", "") in selection
+        assert "github.run_id, github.run_attempt" in selection
         jobs.update(snippet)
-    assert len(jobs) == 4
+    assert set(jobs) == {"test", "lint"}
 
 
 # Assertions: unlink/relink during GitHub verification invalidates pending creation;
@@ -630,8 +617,8 @@ async def test_route_grant_snapshot_handles_refresh_and_immediate_disconnect(
     if disconnect:
         original = ci.user_token
 
-        async def refreshing(*args):
-            token = await original(*args)
+        async def refreshing(*args, **kwargs):
+            token = await original(*args, **kwargs)
             assert (await api.delete("/v1/github/connection")).status_code == 204
             return token
 
@@ -681,40 +668,19 @@ async def test_runner_detail_error_respects_existing_selection_and_completion(
         assert row.reason == ("github_success" if complete else None)
 
 
-# Assertions: GitHub's reused router output is bound to its original attempt.
-# A partial rerun fails before allocation instead of reusing an obsolete runner.
 async def test_generated_selection_never_reuses_a_previous_attempt(api, ci_peer):
-    """Verify generated selection never reuses a previous attempt."""
+    """Partial reruns and matrix elements request distinct runner labels."""
     route = (await api.post("/v1/github/routes", json=policy())).json()
     source = (await api.get(f"/v1/github/routes/{route['id']}/workflow")).json()["yaml"]
     jobs = yaml.safe_load(source)["jobs"]
-    router = jobs["test"]["needs"]
-    assert jobs[router]["outputs"]["run_attempt"] == "${{ github.run_attempt }}"
-    # Model only the documented GitHub &&/||/fromJSON boundary; the expression
-    # and stale-attempt error come from the delivered YAML, not the renderer.
-    assert jobs["test"]["runs-on"] == "${{ fromJSON(matrix.runs_on) }}"
-    expression = next(
-        row["runs_on"]
-        for row in jobs["test"]["strategy"]["matrix"]["include"]
-        if row["role"] == "workload"
-    )
+    assert set(jobs) == {"test"}
     parsed = re.fullmatch(
-        r"\$\{\{ needs\.([A-Za-z0-9_]+)\.outputs\.run_attempt == github\.run_attempt "
-        r"&& needs\.\1\.outputs\.runs_on \|\| '([^']*)' \}\}",
-        expression,
+        r"\$\{\{ github\.ref_type == 'branch' && format\('([^']+)', github\.run_id, "
+        r"github\.run_attempt, strategy\.job-index \|\| 0\) \|\| 'mc-unsupported-ref' \}\}",
+        jobs["test"]["runs-on"],
     )
-    assert parsed and parsed[1] == router
-    stored = {"run_attempt": "1", "runs_on": '["powercell-old-attempt"]'}
-
-    def evaluate(current_attempt):
-        return json.loads(
-            (stored["run_attempt"] == current_attempt and stored["runs_on"]) or parsed[2]
-        )
-
-    assert evaluate("1") == ["powercell-old-attempt"]
-    assert "Re-run the routing job or all jobs" in parsed[2]
-    with pytest.raises(json.JSONDecodeError):
-        evaluate("2")
+    assert parsed
+    assert len({parsed[1].format(1234, n, i) for n in (1, 2) for i in (0, 1)}) == 4
 
 
 # Assertions: long-running reservations share the installation's polling budget
@@ -1149,14 +1115,9 @@ async def test_late_github_outcome_refines_only_the_provisional_runner_exit(
         assert row.reason == "github_" + conclusion
 
 
-# Assertions: real API bindings accept bounded cold-start waits up to five minutes;
-# generated router jobs outlive that wait and preserve small workload resources;
-# values above the supported deadline are rejected before creating a binding.
-@pytest.mark.parametrize("wait,minutes", [(90, 4), (180, 4), (181, 5), (240, 5), (300, 6)])
-async def test_cold_runner_budget_is_supported_by_api_and_generated_router(
-    api, ci_peer, wait, minutes
-):
-    """Verify cold runner budget is supported by api and generated router."""
+@pytest.mark.parametrize("wait", [90, 180, 181, 240, 300])
+async def test_cold_runner_budget_is_independent_of_the_job_timeout(api, ci_peer, wait):
+    """Keep the setup budget on the platform and the job execution budget in GitHub."""
     created = await api.post(
         "/v1/github/routes",
         json=policy(
@@ -1171,10 +1132,9 @@ async def test_cold_runner_budget_is_supported_by_api_and_generated_router(
     assert route["cpu_millis"] == 500 and route["memory_bytes"] == 512 * 1024**2
     workflow = (await api.get(f"/v1/github/routes/{route['id']}/workflow")).json()["yaml"]
     jobs = yaml.safe_load(workflow)["jobs"]
-    router = jobs["powercell_route_" + route["id"].replace("-", "")]
-    assert router["timeout-minutes"] == minutes
-    assert router["steps"][0]["env"]["POWERCELL_WAIT_SECONDS"] == str(wait)
-    assert "identity_token(url)" in router["steps"][0]["run"]
+    assert set(jobs) == {"test"}
+    assert route["preparation_seconds"] == wait
+    assert jobs["test"]["timeout-minutes"] == 60
     assert (
         await api.post("/v1/github/routes", json=policy(preparation_seconds=301))
     ).status_code == 422

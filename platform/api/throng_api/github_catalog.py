@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import re
 import time
 from collections import defaultdict
 from typing import Literal
@@ -12,7 +13,13 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, select
 
-from throng_api.ci import readable_routes, verify_repository
+from throng_api.ci import (
+    binding_in_use,
+    readable_routes,
+    run_links,
+    run_repository_name,
+    verify_repository,
+)
 from throng_api.ci_policy import WORKFLOW
 from throng_api.github import external_error, principal_user, service, user_get, user_token
 from throng_api.github_client import GitHubError
@@ -30,7 +37,7 @@ router = APIRouter(
 
 
 async def provider_pages(request, actor, token, path, key, **params):
-    """Read complete provider pages before applying global sorting or pagination."""
+    """Read each provider row with the observation time of its page."""
     rows, page = [], 1
     while True:
         data = await user_get(
@@ -41,7 +48,8 @@ async def provider_pages(request, actor, token, path, key, **params):
         batch = data[key] if key else data
         if not isinstance(batch, list):
             raise GitHubError()
-        rows.extend(batch)
+        observed_at = time.monotonic()
+        rows.extend((observed_at, row) for row in batch)
         if len(batch) < 100 or (key and page * 100 >= data.get("total_count", float("inf"))):
             return rows
         page += 1
@@ -88,7 +96,7 @@ async def discover(request, actor, refresh):
                 request, actor, token, "/user/installations", "installations"
             )
             repositories = {}
-            for installation in installations:
+            for _, installation in installations:
                 if installation.get("app_id") != integration.app_id or installation.get(
                     "suspended_at"
                 ):
@@ -100,18 +108,22 @@ async def discover(request, actor, refresh):
                     f"/user/installations/{installation['id']}/repositories",
                     "repositories",
                 )
-                for row in rows:
-                    repositories[row["id"]] = repository_metadata(row, installation, login)
+                for observed_at, row in rows:
+                    repositories[row["id"]] = (
+                        observed_at,
+                        repository_metadata(row, installation, login),
+                    )
     except GitHubError as error:
         raise external_error(error) from error
     except TimeoutError as error:
         raise HTTPException(503, "GitHub repository discovery timed out; retry") from error
     cache.clear() if len(cache) >= 128 else None
-    cache[actor] = (grant, time.monotonic() + 30, list(repositories.values()))
-    return cache[actor][2]
+    snapshot = list(repositories.values())
+    cache[actor] = (grant, time.monotonic() + 30, snapshot)
+    return snapshot
 
 
-def run_summary(binding, run):
+def run_summary(binding, run, verified_names, discovered_names):
     """Link a result to the binding that actually produced it, including archived runs."""
     if run is None:
         return None
@@ -121,13 +133,16 @@ def run_summary(binding, run):
         "run_attempt": run.run_attempt,
         "status": run.status,
         "reason": run.reason,
-        "created_at": run.created_at.isoformat(),
-        "workflow_path": run.workflow_path or binding.workflow_path,
-        "url": f"https://github.com/{binding.repository}/actions/runs/{run.run_id}/attempts/{run.run_attempt}",
+        "created_at": run.run_created_at.isoformat(),
+        "workflow_path": run.workflow_path
+        if run.github_job_id is not None
+        else (run.workflow_path or binding.workflow_path),
+        **run_links(run_repository_name(binding, verified_names, discovered_names), run),
     }
 
 
-async def binding_summaries(request):
+async def binding_summaries(request, discovered_names=None):
+    verified_names = service(request).client.repository_names
     async with request.app.state.db.read() as session:
         routes = await readable_routes(session, await authenticate(session, request))
         if not routes:
@@ -146,7 +161,12 @@ async def binding_summaries(request):
                 func.row_number()
                 .over(
                     partition_by=CIReservation.route_id,
-                    order_by=(CIReservation.created_at.desc(), CIReservation.id.desc()),
+                    order_by=(
+                        CIReservation.run_created_at.desc(),
+                        CIReservation.run_id.desc(),
+                        CIReservation.run_attempt.desc(),
+                        CIReservation.id.desc(),
+                    ),
                 )
                 .label("position"),
             )
@@ -177,13 +197,7 @@ async def binding_summaries(request):
         occupied = set(
             await session.scalars(
                 select(CIReservation.route_id)
-                .where(
-                    *reservation_scope,
-                    (
-                        CIReservation.status.in_(("preparing", "ready", "selected", "running"))
-                        | CIReservation.cleaned_at.is_(None)
-                    ),
-                )
+                .where(*reservation_scope, binding_in_use())
                 .distinct()
             )
         )
@@ -196,7 +210,7 @@ async def binding_summaries(request):
             connected = any((row.id, row.revision) in confirmed for row in active)
             last = max(
                 (by_route[row.id] for row in bindings if row.id in by_route),
-                key=lambda row: (row.created_at, row.id),
+                key=lambda row: (row.run_created_at, row.run_id, row.run_attempt, row.id),
                 default=None,
             )
             summary = {
@@ -212,7 +226,9 @@ async def binding_summaries(request):
                         else "connected"
                         if (row.id, row.revision) in confirmed
                         else "pending",
-                        "last_run": run_summary(row, by_route.get(row.id)),
+                        "last_run": run_summary(
+                            row, by_route.get(row.id), verified_names, discovered_names
+                        ),
                     }
                     for row in bindings
                 ],
@@ -220,7 +236,7 @@ async def binding_summaries(request):
             }
             if last:
                 binding = next(row for row in bindings if row.id == last.route_id)
-                summary["last_run"] = run_summary(binding, last)
+                summary["last_run"] = run_summary(binding, last, verified_names, discovered_names)
             result[repository_id] = summary
         return result
 
@@ -239,10 +255,16 @@ async def repository_catalog(
 ):
     actor = await principal_user(request)
     rows = await discover(request, actor, refresh)
-    summaries = await binding_summaries(request)
-    owners = sorted({row["owner_login"] for row in rows}, key=str.casefold)
+    summaries = await binding_summaries(
+        request,
+        {
+            (row["installation_id"], row["id"]): (observed_at, row["full_name"])
+            for observed_at, row in rows
+        },
+    )
+    owners = sorted({row["owner_login"] for _, row in rows}, key=str.casefold)
     items = []
-    for repository in rows:
+    for _, repository in rows:
         summary = summaries.get(
             repository["id"],
             {"state": "unconfigured", "binding_id": None, "active_bindings": 0, "last_run": None},
@@ -282,6 +304,29 @@ async def repository_catalog(
     }
 
 
+def legacy_router_job(key, job):
+    if key != "powercell_route":
+        return (
+            re.fullmatch(r"powercell_route_[0-9a-f]{32}(?:_(?:[0-9a-f]{8}|[0-9a-f]{32}))?", key)
+            is not None
+        )
+    outputs, steps = job.get("outputs"), job.get("steps")
+    if not isinstance(outputs, dict) or not isinstance(steps, list):
+        return False
+    runs_on = outputs.get("runs_on")
+    return (
+        isinstance(runs_on, str)
+        and re.fullmatch(r"\$\{\{\s*steps\.route\.outputs\.runs_on\s*}}", runs_on) is not None
+        and any(
+            isinstance(step, dict)
+            and step.get("id") == "route"
+            and isinstance(step.get("env"), dict)
+            and "POWERCELL_ROUTE" in step["env"]
+            for step in steps
+        )
+    )
+
+
 @router.get("/repositories/{repository_id}/configuration")
 async def repository_configuration(
     repository_id: int,
@@ -290,8 +335,6 @@ async def repository_configuration(
     branch: str | None = Query(None, max_length=239),
     binding_id: UUID | None = None,
 ):
-    import re
-
     actor = await principal_user(request)
     repository = await verify_repository(
         request, actor, installation_id, repository_id, require_admin=False
@@ -343,7 +386,7 @@ async def repository_configuration(
                 "workflows",
             )
             definitions = []
-            for workflow in workflows:
+            for _, workflow in workflows:
                 path = workflow["path"]
                 if not re.fullmatch(WORKFLOW, path):
                     continue
@@ -371,15 +414,12 @@ async def repository_configuration(
                         raise ValueError()
                     jobs = [
                         key
-                        for key in parsed.get("jobs", {})
+                        for key, job in parsed["jobs"].items()
                         if isinstance(key, str)
-                        and isinstance(parsed["jobs"][key], dict)
-                        and "uses" not in parsed["jobs"][key]
+                        and isinstance(job, dict)
+                        and "uses" not in job
                         and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", key)
-                        and not re.fullmatch(
-                            r"powercell_route_[0-9a-f]{32}(?:_(?:[0-9a-f]{8}|[0-9a-f]{32}))?",
-                            key,
-                        )
+                        and not legacy_router_job(key, job)
                     ]
                 except (
                     ValueError,
@@ -404,7 +444,7 @@ async def repository_configuration(
         raise HTTPException(503, "GitHub workflow discovery timed out; retry") from error
     return {
         "repository": repository_metadata(repository, {"id": installation_id}, ""),
-        "branches": [row["name"] for row in branches],
+        "branches": [row["name"] for _, row in branches],
         "workflows": definitions,
         **summary,
     }

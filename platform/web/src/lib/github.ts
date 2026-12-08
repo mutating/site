@@ -60,7 +60,10 @@ export type CIRun = {
   reason: string | null;
   isolate_id: string | null;
   url: string;
+  github_job_id?: string;
+  job_url?: string;
   created_at: string;
+  sort_key?: string;
 };
 
 export type RepositoryState = "unconfigured" | "pending" | "connected" | "disabled";
@@ -70,7 +73,7 @@ export type CatalogRepository = GitHubRepository & {
   owner_type: "personal" | "organization";
   state: RepositoryState;
   binding_id: string | null;
-  last_run: (CIRun & { workflow_path: string }) | null;
+  last_run: (CIRun & { workflow_path: string | null }) | null;
 };
 export type RepositoryConfiguration = {
   repository: CatalogRepository;

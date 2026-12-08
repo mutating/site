@@ -143,8 +143,8 @@ async def test_route_and_workflow_have_only_powercell_policy(api, route, ci_peer
     ).status_code == 422
     workflow = (await api.get(f"/v1/github/routes/{route['id']}/workflow")).json()["yaml"]
     assert "fallback" not in workflow.lower()
-    assert "backend" not in workflow and "run_attempt == github.run_attempt" in workflow
-    assert "Re-run the routing job or all jobs" in workflow
+    assert "backend" not in workflow and "github.run_attempt" in workflow
+    assert "ubuntu-24.04-arm" not in workflow and "powercell_route" not in workflow
 
 
 # Assertions: upgrade removes both persisted policies without losing route/run

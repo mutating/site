@@ -115,7 +115,9 @@ async def mac_benchmark(api, user, server, tmp_path, request):
     executable = os.environ.get(f"{prefix}_BENCHMARK_XCTEST")
     library = os.environ.get(f"{prefix}_TEST_RUST_LIBRARY")
     if not executable or not library:
-        pytest.skip("Configure MUTATING_COMPUTE_BENCHMARK_XCTEST and MUTATING_COMPUTE_TEST_RUST_LIBRARY")
+        pytest.skip(
+            "Configure MUTATING_COMPUTE_BENCHMARK_XCTEST and MUTATING_COMPUTE_TEST_RUST_LIBRARY"
+        )
     assert await asyncio.to_thread(Path(executable).is_file), (
         "Configured macOS application test executable is missing"
     )
@@ -124,7 +126,11 @@ async def mac_benchmark(api, user, server, tmp_path, request):
     )
     parameters = getattr(request.node, "callspec", None)
     scenario = parameters.params.get("scenario", "") if parameters else ""
-    if not current and scenario in {"onboarding-fail-bandwidth", "onboarding-full", "settings-cancel-latency"}:
+    if not current and scenario in {
+        "onboarding-fail-bandwidth",
+        "onboarding-full",
+        "settings-cancel-latency",
+    }:
         pytest.skip("This scenario requires the current macOS XCTest executable")
     computer_id = uuid4()
     computer = {"id": str(computer_id)}

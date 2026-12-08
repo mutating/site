@@ -28,9 +28,12 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     and_,
+    case,
     event,
     false,
+    func,
     inspect,
+    literal,
     or_,
     select,
     table,
@@ -44,6 +47,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.engine.base import OptionEngine
 from sqlalchemy.exc import DBAPIError, InvalidRequestError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -864,6 +868,13 @@ class CIReservation(Identity, Base):
     workflow_path: Mapped[str | None] = mapped_column(String(250), nullable=True)
     run_id: Mapped[int] = mapped_column(BigInteger)
     run_attempt: Mapped[int] = mapped_column(Integer)
+    github_job_id: Mapped[int | None] = mapped_column(BigInteger)
+    github_assignment_deadline: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    github_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    github_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    github_completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    github_pending_conclusion: Mapped[str | None] = mapped_column(String(50))
+    github_outcome_deadline: Mapped[datetime | None] = mapped_column(UTCDateTime())
     instance: Mapped[str] = mapped_column(String(100))
     status: Mapped[str] = mapped_column(String(24), default="preparing", index=True)
     reason: Mapped[str | None] = mapped_column(String(100))
@@ -871,15 +882,41 @@ class CIReservation(Identity, Base):
     isolate_id: Mapped[str | None] = mapped_column(ForeignKey("isolates.id"), unique=True)
     command_id: Mapped[str | None] = mapped_column(ForeignKey("commands.id"), unique=True)
     runner_id: Mapped[int | None] = mapped_column(BigInteger)
+    runner_cleanup_pending: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     credentials: Mapped[str | None] = mapped_column(Text)
     deadline: Mapped[datetime] = mapped_column(UTCDateTime())
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
     lease_nonce: Mapped[str | None] = mapped_column(String(64))
     lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
     next_check: Mapped[datetime] = mapped_column(UTCDateTime())
+    check_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     cleaned_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+    def request_check(self, now):
+        """Record an event-driven check even while a provider request is in flight."""
+        self.check_requested = True
+        self.next_check = min(self.next_check, now)
+
+    @classmethod
+    def check_request_values(cls, now):
+        """Apply the same scheduling change in a bulk update."""
+        due_at = literal(now, type_=UTCDateTime())
+        return {
+            cls.check_requested: True,
+            cls.next_check: case((cls.next_check > due_at, due_at), else_=cls.next_check),
+        }
+
+    @hybrid_property
+    def run_created_at(self):
+        return self.github_created_at or self.created_at
+
+    @run_created_at.expression
+    def run_created_at(cls):
+        return func.coalesce(cls.github_created_at, cls.created_at)
 
 
 class GitHubDelivery(Base):
@@ -887,6 +924,7 @@ class GitHubDelivery(Base):
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
     payload_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    completed_attempt: Mapped[str | None] = mapped_column(String(72), index=True)
 
 
 TARIFF_FIELD_TYPES = {"int": int, "decimal": Decimal, "bool": bool}

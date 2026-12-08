@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import time
-from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -19,12 +18,21 @@ from throng_api.artifacts import (
     receive_file,
 )
 from throng_api.availability import sync_capacity
+from throng_api.ci import (
+    await_github_assignment,
+    close_runner_exit,
+    reservation_authorized,
+    retain_runner_for_assignment,
+    runner_dispatch_allowed,
+    timely_runner_exit,
+)
 from throng_api.execution import (
     TASK_TERMINAL,
     check_new_work,
     clean_start,
     complete_task,
     fingerprint,
+    note_command_started,
     remember,
     replay,
     task_for_agent,
@@ -75,27 +83,12 @@ AGENT_SESSION_DOCS = {
 async def delivery_payload(session, task, request):
     """Decrypt runner configuration only for its authenticated assigned agent."""
     result = public(task)
-    if task.kind != "run":
+    if task.kind != "run" or task.status in TASK_TERMINAL:
         return result
-    reservation = await session.scalar(
-        select(CIReservation).where(CIReservation.command_id == task.command_id)
-    )
+    reservation = await task_reservation(session, task)
     if reservation is None:
         return result
-    if task.status in TASK_TERMINAL:
-        return result
-    now = request.app.state.clock()
-    from throng_api.ci import creator_authorized
-    from throng_api.models import CIRoute
-
-    if (
-        request.app.state.github is None
-        or not await creator_authorized(session, await session.get(CIRoute, reservation.route_id))
-        or not reservation.credentials
-        or reservation.status not in {"preparing", "ready", "selected", "running"}
-        or reservation.expires_at <= now
-        or (reservation.status in {"preparing", "ready"} and reservation.deadline <= now)
-    ):
+    if not await runner_task_allowed(session, request, reservation, request.app.state.clock()):
         return None
     credentials = request.app.state.github.unseal(reservation.credentials)
     result["payload"] = {
@@ -103,6 +96,18 @@ async def delivery_payload(session, task, request):
         "env": {**task.payload.get("env", {}), "POWERCELL_GITHUB_JIT_CONFIG": credentials["jit"]},
     }
     return result
+
+
+async def task_reservation(session, task):
+    return await session.scalar(
+        select(CIReservation).where(CIReservation.command_id == task.command_id)
+    )
+
+
+async def runner_task_allowed(session, request, reservation, now):
+    return request.app.state.github is not None and await runner_dispatch_allowed(
+        session, reservation, now
+    )
 
 
 def session_info(computer, now):
@@ -294,11 +299,24 @@ async def acknowledge(task_id: UUID, request: Request):
         now = request.app.state.clock()
         if task.status in TASK_TERMINAL or task.delivered_at is None or task.deadline <= now:
             raise ProtocolError("task_not_awaiting_ack", "Task is not awaiting acknowledgement")
-        task.status = "accepted"
+        isolate = None
         if task.accepted_at is None:
             if task.kind in {"create", "run", "snapshot"} and not computer.can_start_work:
                 raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
-            check_new_work(await session.get(Isolate, task.isolate_id), task.kind, now)
+            isolate = await session.get(Isolate, task.isolate_id)
+            check_new_work(isolate, task.kind, now)
+        if task.kind == "run":
+            reservation = await task_reservation(session, task)
+            if reservation is not None:
+                if not await runner_task_allowed(session, request, reservation, now):
+                    raise ProtocolError("task_not_awaiting_ack", "CI task is no longer authorized")
+                if (
+                    isolate is not None
+                    and reservation.github_job_id is not None
+                    and reservation.status == "preparing"
+                ):
+                    retain_runner_for_assignment(reservation, isolate, reservation.deadline)
+        task.status = "accepted"
         task.accepted_at = task.accepted_at or now
         return public(task)
 
@@ -322,16 +340,11 @@ async def started(task_id: UUID, request: Request):
         if command.started_at is None:
             if not computer.can_start_work:
                 raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
-            check_new_work(await session.get(Isolate, task.isolate_id), task.kind, now)
-            command.started_at = now
+            isolate = await session.get(Isolate, task.isolate_id)
+            check_new_work(isolate, task.kind, now)
             if command.status != "cancel_requested":
-                command.status = "running"
-                task.deadline = now + timedelta(
-                    seconds=command.timeout_seconds
-                    + request.app.state.settings.cancellation_timeout_seconds
-                )
-        task.status = "accepted"
-        task.accepted_at = task.accepted_at or now
+                await await_github_assignment(session, command, isolate, now)
+        note_command_started(command, task, now, request.app.state.settings)
         return public(task)
 
 
@@ -342,9 +355,18 @@ async def complete(task_id: UUID, data: TaskComplete, request: Request):
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request)
         task = await task_for_agent(session, task_id, computer)
-        await complete_task(
-            session, task, data, request.app.state.clock(), request.app.state.settings
-        )
+        now = request.app.state.clock()
+        new_run_receipt = task.kind == "run" and task.completion_hash is None
+        await complete_task(session, task, data, now, request.app.state.settings)
+        if new_run_receipt:
+            reservation = await task_reservation(session, task)
+            if (
+                reservation is not None
+                and timely_runner_exit(reservation, now)
+                and await reservation_authorized(session, reservation)
+            ):
+                # Publish the runner exit with the receipt, before a later GitHub event.
+                close_runner_exit(reservation, now)
         return public(task)
 
 

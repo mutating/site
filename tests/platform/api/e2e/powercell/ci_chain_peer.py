@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -26,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 
 from tests.platform.api.e2e.test_github import connect
-from throng_api import ci_controller
+from throng_api import ci_bootstrap, ci_controller
 from throng_api.app import create_app
 from throng_api.models import AgentTask, CIReservation, Command, Computer, Isolate
 
@@ -50,6 +51,7 @@ class WorkflowChain:
         ]
         self.attempt = 1
         self.online = True
+        self.start_runner = True
         self.create_failure = False
         self.lose_response = False
         self.offline_api = False
@@ -57,13 +59,27 @@ class WorkflowChain:
         self.watch_retry_after = None
         self.oidc_failures = []
         self.on_pump = None
+        self.on_job_read = None
         self.oidc_claims = {}
         self.job = None
         self.jobs = {}
+        self.webhook_jobs = {}
         transport = github.service.client._transport
 
         async def jobs(request):
             """Expose completed jobs with their original attempt and runner identity."""
+            if request.method == "GET" and request.url.path.startswith(
+                "/repos/test-org/repo/actions/jobs/"
+            ):
+                if (request.method, request.url.path) in self.peer.failures:
+                    return await transport.handle_async_request(request)
+                job_id = int(request.url.path.rsplit("/", 1)[-1])
+                job = self.webhook_jobs.get(job_id)
+                if job is not None:
+                    self.peer.calls.append(request)
+                    if self.on_job_read:
+                        await self.on_job_read()
+                    return httpx.Response(200, json=job)
             prefix = "/repos/test-org/repo/actions/runs/1234/attempts/"
             if (
                 request.method == "GET"
@@ -72,8 +88,19 @@ class WorkflowChain:
             ):
                 attempt = int(request.url.path.split("/")[-2])
                 job = self.jobs.get(attempt)
-                rows = [job] if job else []
-                return httpx.Response(200, json={"total_count": len(rows), "jobs": rows})
+                rows = [
+                    item
+                    for item in self.webhook_jobs.values()
+                    if item["run_id"] == 1234 and item["run_attempt"] == attempt
+                ]
+                if job is not None:
+                    rows.append(job)
+                size = int(request.url.params.get("per_page", 30))
+                start = (int(request.url.params.get("page", 1)) - 1) * size
+                return httpx.Response(
+                    200,
+                    json={"total_count": len(rows), "jobs": rows[start : start + size]},
+                )
             return await transport.handle_async_request(request)
 
         github.service.client._transport = httpx.MockTransport(jobs)
@@ -157,31 +184,19 @@ class WorkflowChain:
         document = yaml.load(self.yaml, Loader=yaml.BaseLoader)
         assert document["on"]["push"]["branches"] == [self.route["ref"].removeprefix("refs/heads/")]
         assert "workflow_dispatch" in document["on"]
-        router_job = "powercell_route_" + self.route["id"].replace("-", "")
-        routing = document["jobs"][router_job]
-        assert routing["runs-on"] == "ubuntu-24.04-arm"
-        assert routing["permissions"] == {"id-token": "write"}
-        assert int(routing["timeout-minutes"]) * 60 > self.route["preparation_seconds"] + 10
-        self.routing_step = next(step for step in routing["steps"] if step["id"] == "route")
-        assert self.routing_step["shell"] == "python"
-        job = document["jobs"][self.route["job_key"]]
-        assert job["needs"] == router_job
-        assert routing["outputs"]["run_attempt"] == "${{ github.run_attempt }}"
-        workload = next(
-            row for row in job["strategy"]["matrix"]["include"] if row["role"] == "workload"
-        )
-        assert job["runs-on"] == "${{ fromJSON(matrix.runs_on) }}"
-        assert workload["runs_on"] == (
-            "${{ needs." + router_job + ".outputs.run_attempt == github.run_attempt "
-            "&& needs."
-            + router_job
-            + ".outputs.runs_on || '"
-            + "Re-run the routing job or all jobs to refresh Mutating Compute selection"
-            + "' }}"
-        )
-        self.guard_step = next(
-            step for step in job["steps"] if step.get("env", {}).get("POWERCELL_MODE") == "watch"
-        )
+        assert set(document["jobs"]) == {self.route["job_key"]}
+        self.runs_on = document["jobs"][self.route["job_key"]]["runs-on"]
+
+        # Keep exercising the bootstrap used by workflows already saved on GitHub.
+        script = await asyncio.to_thread(Path(ci_bootstrap.__file__).read_text)
+        env = {
+            "POWERCELL_API": self.github.service.api_origin,
+            "POWERCELL_AUDIENCE": self.github.service.oidc.audience,
+            "POWERCELL_ROUTE": self.route["id"],
+            "POWERCELL_WAIT_SECONDS": str(self.route["preparation_seconds"]),
+        }
+        self.routing_step = {"env": env, "run": script}
+        self.guard_step = {"env": {**env, "POWERCELL_MODE": "watch"}, "run": script}
         self.trace.extend(["oauth", "discover", "bind", "workflow"])
         return self.route
 
@@ -230,6 +245,8 @@ class WorkflowChain:
             elif kind == "run":
                 assert payload["env"] == {"POWERCELL_GITHUB_JIT_CONFIG": "test-private-jit-config"}
                 assert payload["cwd"] == "." and "./run.sh --jitconfig" in payload["command"]
+                if not self.start_runner:
+                    continue
                 started = await self.agent.client.post(
                     f"/agent/v1/tasks/{task['id']}/started", json={}
                 )
@@ -248,7 +265,7 @@ class WorkflowChain:
             else:
                 assert completed.status_code == 200, (kind, completed.text)
 
-    async def pump(self, seconds=2):
+    async def pump(self, seconds=2, *, reconcile_ci=None):
         # Keep the simulated Mac alive through the agent session heartbeat API.
         # Advance in small slices so tests do not accidentally expire its lease.
         if self.agent:
@@ -265,7 +282,7 @@ class WorkflowChain:
             await self.on_pump()
         await schedule(self.app, self.clock)
         await self.deliver_tasks()
-        await ci_controller.run_once(self.app)
+        await (reconcile_ci or ci_controller.run_once)(self.app)
         await schedule(self.app, self.clock)
         await self.deliver_tasks()
 
@@ -363,12 +380,12 @@ class WorkflowChain:
             return {}
         return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
-    async def webhook(self, event, action, item, *, delivery=None):
+    async def webhook(self, event, action, item, *, delivery=None, repository=42, installation=456):
         body = json.dumps(
             {
                 "action": action,
-                "installation": {"id": 456},
-                "repository": {"id": 42},
+                "installation": {"id": installation},
+                "repository": {"id": repository},
                 event: item,
             }
         ).encode()
@@ -420,10 +437,10 @@ class WorkflowChain:
             {"id": 1234, "run_attempt": self.attempt, "conclusion": conclusion},
         )
 
-    async def drain(self):
+    async def drain(self, instance="default"):
         for _ in range(10):
             await self.pump(10)
-            row = await self.state()
+            row = await self.state(instance)
             if row.cleaned_at:
                 break
         # A historical runner ID may remain for exact matching of late events;

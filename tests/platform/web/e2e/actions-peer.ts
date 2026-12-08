@@ -81,7 +81,7 @@ export async function actionsPeer(page: Page) {
       const rows = peer.history.get(path.split("/")[2]) ?? [];
       const offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? 20);
       value = { total_count: rows.length, revisions: rows.slice(offset, offset + limit) };
-    } else if (path.endsWith("/workflow")) value = { yaml: `# ${path}\n# ${url.searchParams.get("workflow_path")}\njobs:\n  ${url.searchParams.get("job_key") ?? "test"}:\n    needs: powercell_route\n` };
+    } else if (path.endsWith("/workflow")) value = { yaml: `# ${path}\n# ${url.searchParams.get("workflow_path")}\njobs:\n  ${url.searchParams.get("job_key") ?? "test"}:\n    runs-on: \${{ github.run_id }}\n    timeout-minutes: 60\n` };
     else if (path.endsWith("/runs")) { const offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? 50); if (limit > 100) { await route.fulfill({ status: 422, headers, json: {} }); return; } value = peer.runs.filter(row => !row.route_id || row.route_id === path.split("/")[2]).slice(offset, offset + limit); }
     else if ((method === "PATCH" || method === "DELETE") && path.startsWith("github/routes/")) {
       const row = peer.bindings.find(row => row.id === path.split("/").at(-1));

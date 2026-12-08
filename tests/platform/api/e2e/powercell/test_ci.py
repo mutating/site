@@ -74,23 +74,35 @@ async def ci_peer(github, api, app, clock):
         deletes=0,
         calls=[],
         run_status="in_progress",
+        run_event="workflow_dispatch",
         run_attempt=1,
         head_repository=42,
         failures={},
         barrier=None,
         jit_callback=None,
+        registry_callback=None,
         jit_response=None,
         full_name="test-org/repo",
+        repository_owner_id=88,
         scoped_repository_id=42,
         busy=False,
         extra_runners=[],
         run_callback=None,
         history={},
+        tags={},
+        installation_admin=True,
+        workflow_paths={},
+        installation_repositories={1: {"total_count": 1, "repositories": [{"id": 42}]}},
     )
 
     async def handler(request):
         peer.calls.append(request)
         path = request.url.path
+        if path == "/app/installations/456/access_tokens" and "repository_ids" not in (
+            payload := json.loads(request.content)
+        ):
+            assert payload == {"permissions": {"metadata": "read"}}
+            return httpx.Response(201, json={"token": "installation-metadata-token"})
         failure = peer.failures.get((request.method, path))
         if failure:
             return httpx.Response(failure, json={"message": "private-provider-error"})
@@ -119,14 +131,36 @@ async def ci_peer(github, api, app, clock):
                     if request.headers.get("authorization") == "Bearer scoped-installation-token"
                     else 42,
                     "full_name": peer.full_name,
-                    "owner": {"id": 88},
+                    "owner": {"id": peer.repository_owner_id},
                     "permissions": {"admin": peer.admin},
                 },
             )
+        if path == "/repositories/42/branches":
+            return httpx.Response(200, json=[{"name": "main"}])
+        if path == "/repositories/42/actions/workflows":
+            return httpx.Response(200, json={"total_count": 0, "workflows": []})
         if path == "/app/installations/456/access_tokens":
+            if not peer.installation_admin and "administration" in payload["permissions"]:
+                return httpx.Response(422)
             return httpx.Response(201, json={"token": "scoped-installation-token"})
         if path == "/installation/token":
             return httpx.Response(204)
+        if path == "/installation/repositories":
+            assert request.headers["authorization"] == "Bearer installation-metadata-token"
+            return httpx.Response(
+                200, json=peer.installation_repositories[int(request.url.params["page"])]
+            )
+        if path.startswith("/repos/test-org/repo/git/ref/tags/"):
+            tag = path.removeprefix("/repos/test-org/repo/git/ref/tags/")
+            if tag not in peer.tags:
+                return httpx.Response(404)
+            return httpx.Response(
+                200, json={"ref": f"refs/tags/{tag}", "object": {"sha": peer.tags[tag]}}
+            )
+        if path.startswith("/repos/test-org/repo/actions/workflows/"):
+            return httpx.Response(
+                200, json={"path": peer.workflow_paths[int(path.rsplit("/", 1)[1])]}
+            )
         if path.startswith("/repos/test-org/repo/actions/runs/1234/attempts/") and path.endswith(
             "/jobs"
         ):
@@ -145,7 +179,7 @@ async def ci_peer(github, api, app, clock):
                     "repository": {"id": 42},
                     "head_repository": {"id": peer.head_repository},
                     "head_branch": "main",
-                    "event": "workflow_dispatch",
+                    "event": peer.run_event,
                     "run_attempt": peer.run_attempt,
                     "path": ".github/workflows/ci.yml",
                     "status": peer.run_status,
@@ -153,21 +187,21 @@ async def ci_peer(github, api, app, clock):
                 },
             )
         if path == "/repos/test-org/repo/actions/runners":
-            return httpx.Response(
-                200,
-                json={
-                    "runners": ([{"id": 55, "name": peer.label}] if peer.registered else [])
-                    + peer.extra_runners,
-                    "total_count": int(peer.registered),
-                },
-            )
+            snapshot = {
+                "runners": ([{"id": 55, "name": peer.label}] if peer.registered else [])
+                + peer.extra_runners,
+                "total_count": int(peer.registered),
+            }
+            if peer.registry_callback:
+                await peer.registry_callback()
+            return httpx.Response(200, json=snapshot)
         if path.endswith("/generate-jitconfig"):
             peer.jit_count += 1
             peer.registered = True
             registration = json.loads(request.content)
             peer.label = registration["name"]
             peer.labels = registration["labels"]
-            assert peer.labels == [peer.label]
+            assert len(peer.labels) == 1 and len(peer.label) <= 64
             if peer.jit_callback:
                 await peer.jit_callback()
             if peer.jit_response is not None:
@@ -553,16 +587,14 @@ async def test_webhook_signature_dedup_and_terminal_order(
 
 
 async def test_workflow_example_and_cross_user_access(api, other_api, route, ci_peer):
-    """Generated YAML uses a routing dependency; another platform owner cannot read it."""
+    """Generate a self-hosted target label without exposing the workflow to other owners."""
     path = f"/v1/github/routes/{route['id']}/workflow"
     response = await api.get(path)
     assert response.status_code == 200, response.text
     example = response.json()["yaml"]
-    assert (
-        "id-token: write" in example
-        and "needs.powercell_route_" + route["id"].replace("-", "") + ".outputs.runs_on" in example
-    )
-    assert route["id"] in example and "client-secret" not in example
+    assert "runs-on:" in example and "mc-" + route["id"].replace("-", "") in example
+    assert "github.run_attempt" in example and "client-secret" not in example
+    assert "id-token" not in example and "ubuntu-24.04-arm" not in example
     assert (await other_api.get(path)).status_code == 404
 
 
@@ -993,6 +1025,7 @@ async def deliver(client, github, payload, event="workflow_job", delivery=None, 
     [
         b"not-json",
         b"[]",
+        b'{"action":[]}',
         b'{"installation":null}',
         b'{"workflow_job":[]}',
         b'{"repositories_removed":{}}',
@@ -1553,6 +1586,7 @@ async def test_workflow_quota_and_cleanup_of_an_unassigned_record(
         row.status, row.cleaned_at, row.finished_at = "preparing", None, None
         row.deadline = clock.now + timedelta(seconds=10)
         row.expires_at = clock.now + timedelta(hours=1)
+    assert await ci_controller.claim_work(app, phase="legacy_admission") is None
     assert await ci_controller.claim_work(app) is None
     response = await client.post(endpoint + "/cancel", headers=headers, json={"instance": "item-0"})
     assert response.status_code == 200

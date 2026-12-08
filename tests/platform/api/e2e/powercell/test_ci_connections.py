@@ -29,6 +29,13 @@ async def test_controller_reuses_connections_without_skipping_authorization(
     await provision_only(client, route, ci_peer, powercell, app, clock)
     service = app.state.github.client
     delegate, closed, calls = service._transport, [], []
+    authorization = [
+        ("GET", "/app/installations/456"),
+        ("GET", "/repositories/42"),
+        ("POST", "/app/installations/456/access_tokens"),
+        ("GET", "/repositories/42"),
+    ]
+    revocations = [("DELETE", "/installation/token")] * 2
 
     class Transport(httpx.AsyncBaseTransport):
         async def handle_async_request(self, request):
@@ -42,14 +49,7 @@ async def test_controller_reuses_connections_without_skipping_authorization(
     try:
         await ci_controller.run_once(app)
         assert closed == [True]
-        assert calls[:5] == [
-            ("GET", "/app/installations/456"),
-            ("GET", "/repositories/42"),
-            ("POST", "/app/installations/456/access_tokens"),
-            ("GET", "/repositories/42"),
-            ("DELETE", "/installation/token"),
-        ]
-        assert calls[-1] == ("DELETE", "/installation/token")
+        assert calls[:4] == authorization and calls[-2:] == revocations
         await schedule(app, clock)
         [run] = (
             await powercell.client.post("/agent/v1/tasks/claim", json={"wait_seconds": 0})
@@ -63,17 +63,11 @@ async def test_controller_reuses_connections_without_skipping_authorization(
         calls.clear()
         await ci_controller.run_once(app)
         assert closed == [True, True]
-        assert calls[:5] == [
-            ("GET", "/app/installations/456"),
-            ("GET", "/repositories/42"),
-            ("POST", "/app/installations/456/access_tokens"),
-            ("GET", "/repositories/42"),
-            ("DELETE", "/installation/token"),
-        ]
-        assert calls[-3:] == [
+        assert calls[:4] == authorization
+        assert calls[-4:] == [
             ("GET", "/repos/test-org/repo/actions/runs/1234/attempts/1"),
             ("GET", "/repos/test-org/repo/actions/runners/55"),
-            ("DELETE", "/installation/token"),
+            *revocations,
         ]
         result = (await reserve(client, route, ci_peer)).json()
         assert result["status"] == "ready"

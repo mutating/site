@@ -11,12 +11,11 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from types import SimpleNamespace
+from pathlib import Path
 
 import pytest
-import yaml
 
-from throng_api.ci_workflow import render
+from throng_api import ci_bootstrap
 
 
 # Assertions: trickling bytes during identity/watch I/O cannot renew the process
@@ -65,16 +64,7 @@ def test_delivered_guard_deadline_interrupts_real_trickling_http(tmp_path, block
     server = ThreadingHTTPServer(("127.0.0.1", 0), Peer)
     thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
     thread.start()
-    route = SimpleNamespace(
-        id="01234567-89ab-cdef-0123-456789abcdef",
-        ref="refs/heads/main",
-        workflow_path=".github/workflows/ci.yml",
-        job_key="test",
-        preparation_seconds=300,
-        timeout_seconds=60,
-    )
-    document = yaml.safe_load(render(route, "https://api.example"))
-    step = document["jobs"]["test"]["steps"][0]
+    source = Path(ci_bootstrap.__file__).read_text()
     script = tmp_path / "delivered-guard.py"
     script.write_text(
         "import signal, urllib.parse, urllib.request\n"
@@ -92,12 +82,15 @@ def test_delivered_guard_deadline_interrupts_real_trickling_http(tmp_path, block
         "headers=dict(request.header_items()), method=request.get_method())\n"
         "        return real_open(forwarded, timeout=timeout)\n"
         "urllib.request.build_opener = lambda *handlers: Boundary()\n"
-        f"exec(compile({step['run']!r}, 'generated-workflow.py', 'exec'), "
+        f"exec(compile({source!r}, 'generated-workflow.py', 'exec'), "
         "{'__name__': '__main__'})\n"
     )
     environment = {
         **os.environ,
-        **step["env"],
+        "POWERCELL_API": "https://api.example",
+        "POWERCELL_AUDIENCE": "https://api.example/v1/github/ci",
+        "POWERCELL_ROUTE": "01234567-89ab-cdef-0123-456789abcdef",
+        "POWERCELL_MODE": "watch",
         "ACTIONS_ID_TOKEN_REQUEST_URL": "https://pipelines.actions.githubusercontent.com/token",
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "private-request-credential",
     }

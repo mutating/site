@@ -5,7 +5,7 @@ import json
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
 from throng_api.availability import sync_capacity
@@ -13,6 +13,7 @@ from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
     AgentTask,
+    CIReservation,
     Command,
     CommandResult,
     Computer,
@@ -29,6 +30,18 @@ from throng_api.workload_images import POWERCELL_GUESTS, supports_image
 
 TERMINAL = frozenset({"completed", "cancelled", "timed_out", "isolate_failed", "failed"})
 TASK_TERMINAL = frozenset({"completed", "failed", "obsolete"})
+
+
+def note_command_started(command, task, now, settings):
+    if command.started_at is None:
+        command.started_at = now
+        if command.status != "cancel_requested":
+            command.status = "running"
+            task.deadline = now + timedelta(
+                seconds=command.timeout_seconds + settings.cancellation_timeout_seconds
+            )
+    task.status = "accepted"
+    task.accepted_at = task.accepted_at or now
 
 
 def fingerprint(data):
@@ -164,6 +177,26 @@ async def release_reservation(session, isolate, now):
             await change_resource(session, row, now, "released", occupied=row.occupied - quantity)
         computer.reserved_disk -= isolate.disk_bytes
         isolate.reserved = False
+        # A dependent CI job can use this capacity within its original preparation window.
+        predecessor = aliased(CIReservation)
+        same_attempt = select(predecessor.id).where(
+            predecessor.isolate_id == isolate.id,
+            predecessor.route_id == CIReservation.route_id,
+            predecessor.run_id == CIReservation.run_id,
+            predecessor.run_attempt == CIReservation.run_attempt,
+            or_(predecessor.github_job_id.is_not(None), CIReservation.github_job_id.is_not(None)),
+        )
+        await session.execute(
+            update(CIReservation)
+            .where(
+                CIReservation.status == "preparing",
+                CIReservation.isolate_id.is_(None),
+                CIReservation.deadline > now,
+                CIReservation.check_requested.is_(False),
+                same_attempt.exists(),
+            )
+            .values(CIReservation.check_request_values(now))
+        )
 
 
 async def ensure_destroy(session, isolate, now, settings):
