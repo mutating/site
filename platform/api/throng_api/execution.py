@@ -351,6 +351,7 @@ async def complete_task(session, task, report, now, settings):
         raise HTTPException(409, "Task has not been delivered")
     isolate = await session.get(Isolate, task.isolate_id)
     command = await session.get(Command, task.command_id) if task.command_id else None
+    task_status = "failed" if report.outcome == "failed" else "completed"
     attachments = {
         row.purpose: row.artifact_id
         for row in (
@@ -380,9 +381,7 @@ async def complete_task(session, task, report, now, settings):
             stderr_artifact_id=attachments.get("stderr"),
         )
     elif task.kind == "cancel":
-        if report.outcome != "completed":
-            await fail_isolate(session, isolate, now, report.error or "cancellation_failed")
-        else:
+        if report.outcome == "completed":
             # finish() owns terminal-result idempotency, including stale callbacks.
             await finish(
                 session,
@@ -396,6 +395,11 @@ async def complete_task(session, task, report, now, settings):
                 stdout_artifact_id=attachments.get("stdout"),
                 stderr_artifact_id=attachments.get("stderr"),
             )
+        elif isolate.status == "destroying":
+            # VM teardown can interrupt the guest RPC. Keep the pending destroy authoritative.
+            task_status = "obsolete"
+        else:
+            await fail_isolate(session, isolate, now, report.error or "cancellation_failed")
     elif task.kind == "create":
         if report.outcome == "completed" and isolate.status == "provisioning":
             check_new_work(isolate, "create", now)
@@ -444,7 +448,7 @@ async def complete_task(session, task, report, now, settings):
             await invalidate_computer(session, computer, now, report.error or "cleanup_failed")
     else:
         raise HTTPException(409, "Unknown task kind")
-    task.status = "completed" if report.outcome != "failed" else "failed"
+    task.status = task_status
     task.completion_hash = report_hash
     task.finished_at = now
     task.error = report.error
@@ -594,8 +598,9 @@ async def tick(session, now, settings):
             <= now
         ):
             isolate = await session.get(Isolate, command.isolate_id)
-            await fail_isolate(session, isolate, now, "cancellation_unconfirmed")
-            await ensure_destroy(session, isolate, now, settings)
+            if isolate.status != "destroying":
+                await fail_isolate(session, isolate, now, "cancellation_unconfirmed")
+                await ensure_destroy(session, isolate, now, settings)
 
     tasks = (
         await session.scalars(
@@ -612,6 +617,9 @@ async def tick(session, now, settings):
         if task.kind == "destroy":
             computer = await session.get(Computer, task.computer_id)
             await invalidate_computer(session, computer, now, "cleanup_unconfirmed")
+        elif isolate.status == "destroying":
+            task.status = "obsolete"
+            task.finished_at = now
         else:
             await fail_isolate(session, isolate, now, f"{task.kind}_timeout")
             await ensure_destroy(session, isolate, now, settings)
