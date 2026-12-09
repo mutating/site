@@ -65,10 +65,11 @@ if [[ "$phase" == all || "$phase" == prepare ]]; then
     "bash '$release/deploy/deploy.sh' '$release_id' prepare"
 fi
 if [[ "$phase" == all || "$phase" == activate ]]; then
-  # Only the monitor is bounded here. A detached activation completes backup and
-  # migration recovery even if CI is cancelled or the SSH connection disappears.
-  if deploy_stage 'Monitor release activation (deadline 420s)' \
-    timeout --kill-after=10s 420s sshpass -e ssh "${ssh_options[@]}" "$target" \
+  # Allow the full 20-minute server lock wait plus time for database maintenance.
+  # The detached activation can finish even if the observer times out.
+  activation_timeout=2400
+  if deploy_stage "Monitor release activation (deadline ${activation_timeout}s)" \
+    timeout --kill-after=10s "${activation_timeout}s" sshpass -e ssh "${ssh_options[@]}" "$target" \
     "bash '$release/deploy/deploy.sh' '$release_id' activate"; then
     :
   else

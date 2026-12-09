@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -10,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -160,6 +162,25 @@ def test_ci_can_run_each_deployment_phase_separately(deployment, phase):
         ]
 
 
+def test_activation_deadlines_allow_a_slow_backup_after_waiting_for_the_lock(deployment):
+    """Leave time for maintenance even if activation uses the full lock wait."""
+    result, actions = run_upload(deployment, "activate")
+    assert result.returncode == 0, result.stderr
+    _, kill_after, deadline, *_ = next(action for action in actions if action[0] == "timeout")
+    observer_seconds = int(deadline.removesuffix("s"))
+    grace_seconds = int(kill_after.removeprefix("--kill-after=").removesuffix("s"))
+    lock_wait = re.search(
+        r"^flock --exclusive --wait (\d+) 9$", (ROOT / "deploy/activate.sh").read_text(), re.M
+    )
+    assert lock_wait is not None
+    assert observer_seconds >= int(lock_wait[1]) + 8 * 60
+
+    job = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text())["jobs"]["deploy"]
+    step = next(step for step in job["steps"] if step.get("run", "").endswith('" activate'))
+    assert step["timeout-minutes"] * 60 > observer_seconds + grace_seconds
+    assert job["timeout-minutes"] > sum(step.get("timeout-minutes", 0) for step in job["steps"])
+
+
 def test_prepare_failure_never_starts_activation(deployment):
     """A failed Python installation leaves the running service alone."""
     checkout, _, _, env, log = deployment
@@ -216,7 +237,7 @@ def test_activation_status_and_log_survive_disconnected_observer(deployment, sta
 
 
 def test_activation_fails_promptly_when_completion_status_cannot_be_written(deployment):
-    """A full disk must not make the observer wait for its entire seven-minute timeout."""
+    """A full disk must not make the observer wait for its entire timeout."""
     checkout, server, _, env, log = deployment
     state = server / "releases/new/.activation"
     started = time.monotonic()
