@@ -89,6 +89,10 @@ async def test_github_confirms_start_when_the_agent_launch_notice_is_delayed(
     task_path = f"/agent/v1/tasks/{task['id']}"
     assert (await powercell.client.post(task_path + "/ack")).status_code == 200
     preparing = await chain.state("job:700")
+    assert (await powercell.client.post(task_path + "/ack")).status_code == 200
+    assert (
+        await chain.state("job:700")
+    ).github_assignment_deadline == preparing.github_assignment_deadline
     assert preparing.status == "preparing"
     actual_start = chain.clock.now if delivery == "after_notice" else None
     if actual_start is not None:

@@ -7,8 +7,54 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete
+
+from throng_api.models import CPU_RESOURCE_ID, Computer, ComputerOwnership
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.mark.parametrize(
+    ("fault", "status", "detail"),
+    [
+        ("isolation", 422, "Isolation mode was not advertised for this computer"),
+        ("inventory", 409, "Computer resource inventory is incomplete"),
+    ],
+)
+async def test_capacity_rejects_an_inconsistent_worker_report(
+    api, agent_api, app, computer, capacity_report, fault, status, detail
+):
+    """Reject unsupported execution policy or missing inventory before publishing capacity."""
+    async with app.state.db.write() as session:
+        row = await session.get(Computer, computer["id"])
+        if fault == "isolation":
+            row.isolation_modes = ["vm"]
+        else:
+            await session.delete(row.resource(CPU_RESOURCE_ID))
+    url = f"/v1/computers/{computer['id']}"
+    before = (await api.get(url)).json()
+    result = await agent_api.post(
+        "/agent/v1/capacity",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={**capacity_report, "revision": 3},
+    )
+    assert result.status_code == status and result.json()["detail"] == detail
+    assert (await api.get(url)).json()["capacity_revision"] == before["capacity_revision"]
+
+
+async def test_unassigned_computer_cannot_store_diagnostics(agent_api, app, computer, clock):
+    """A still-authenticated agent must supply an owner for each new diagnostic."""
+    async with app.state.db.write() as session:
+        await session.execute(
+            delete(ComputerOwnership).where(ComputerOwnership.computer_id == computer["id"])
+        )
+    identifier = str(uuid4())
+    result = await agent_api.put(
+        f"/agent/v1/diagnostics/{identifier}",
+        json={"id": identifier, "created": clock.now.isoformat(), "message": "worker diagnostic"},
+    )
+    assert result.status_code == 409
+    assert result.json()["detail"] == "Computer needs an owner for diagnostics"
 
 
 async def test_capabilities_advertise_the_connection_contract(client, api):

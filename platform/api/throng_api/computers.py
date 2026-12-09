@@ -844,10 +844,6 @@ async def update_owner(
 def check_expected_owner(owner, company_id, user_id, revision):
     if company_id is not None and user_id is not None:
         raise HTTPException(422, "Specify a single expected computer owner")
-    if owner is None:
-        if company_id is not None or user_id is not None or revision not in (None, 0):
-            raise ProtocolError("computer_pool_changed", "Computer pool changed")
-        return
     if (
         (company_id is not None and visible_uuid(owner.company_id) != visible_uuid(company_id))
         or (user_id is not None and visible_uuid(owner.user_id) != visible_uuid(user_id))
