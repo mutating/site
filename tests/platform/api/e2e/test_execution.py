@@ -601,6 +601,46 @@ async def test_concurrent_run_cancel_destroy_keeps_one_result_and_releases_capac
     assert (await api.get(f"/v1/commands/{command['id']}/result")).json() == result
 
 
+@pytest.mark.parametrize("settings", [{"cancellation_timeout_seconds": 4}], indirect=True)
+@pytest.mark.parametrize("cancel_outcome", ["failed", "expired"])
+async def test_unconfirmed_cancel_preserves_in_progress_destroy(
+    api, agent_api, isolate, running_command, clock, cancel_outcome
+):
+    """A failed or expired cancel leaves the original destroy task able to finish."""
+    command_url = f"/v1/commands/{running_command['command']['id']}"
+    isolate_url = f"/v1/isolates/{isolate['id']}"
+    if cancel_outcome == "expired":
+        assert (await api.post(f"{command_url}/cancel")).status_code == 202
+        clock.now += timedelta(seconds=2)
+    assert (await api.delete(isolate_url)).status_code == 202
+    claimed = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 0})
+    tasks = {task["kind"]: f"/agent/v1/tasks/{task['id']}" for task in claimed.json()["tasks"]}
+    for task in (tasks["destroy"], tasks["cancel"]):
+        assert (await agent_api.post(f"{task}/ack")).status_code == 200
+
+    if cancel_outcome == "failed":
+        response = await agent_api.post(
+            f"{tasks['cancel']}/complete",
+            json={"outcome": "failed", "error": "Cancelled: The operation was cancelled"},
+        )
+        assert response.status_code == 200 and response.json()["status"] == "obsolete"
+    else:
+        clock.now += timedelta(seconds=3)
+        for _ in range(100):
+            if (await agent_api.get(tasks["cancel"])).json()["status"] == "obsolete":
+                break
+            await asyncio.sleep(0.01)
+        else:
+            pytest.fail("The controller did not expire the cancel task")
+
+    assert (await api.get(isolate_url)).json()["status"] == "destroying"
+    assert (await agent_api.post(f"{tasks['destroy']}/complete", json={})).status_code == 200
+    state = (await api.get(isolate_url)).json()
+    assert state["status"] == "destroyed" and not state["reserved"] and state["error"] is None
+    result = (await api.get(f"{command_url}/result")).json()
+    assert result["status"] == "cancelled"
+
+
 @pytest.mark.parametrize("command", [{"timeout_seconds": 5}], indirect=True)
 @pytest.mark.parametrize("reason", ["user", "timeout"])
 async def test_run_report_can_confirm_requested_cancellation(

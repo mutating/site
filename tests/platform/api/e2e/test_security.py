@@ -1,8 +1,29 @@
 """Security regressions through the public HTTP API and a real agent session."""
 
 import pytest
+from fastapi import HTTPException
+
+from throng_api.models import Membership
+from throng_api.security import Principal, company_access
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.mark.parametrize("read_permission", ["execution.read", "resources.read"])
+async def test_administrative_access_requires_the_corresponding_write_permission(
+    app, company, membership, other_user, read_permission
+):
+    """A read-only member cannot use an authorization check for administrative access."""
+    async with app.state.db.write() as session:
+        row = await session.get(Membership, membership["id"])
+        row.permissions = [read_permission]
+    member_id = other_user["id"]
+    principal = Principal(member_id, None, member_id, frozenset({"read"}), read_permission)
+    async with app.state.db.read() as session:
+        assert (await company_access(session, principal, company["id"])).id == membership["id"]
+        with pytest.raises(HTTPException) as denied:
+            await company_access(session, principal, company["id"], admin=True)
+        assert denied.value.status_code == 403
 
 
 @pytest.mark.parametrize("settings", [{"max_results_response_bytes": 8192}], indirect=True)

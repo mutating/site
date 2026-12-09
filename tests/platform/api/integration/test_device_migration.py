@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from uuid import uuid4
 
 import anyio
@@ -21,11 +22,13 @@ from sqlalchemy import (
     table,
     text,
 )
+from sqlalchemy.dialects.postgresql import dialect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 
 from throng_api import models
 from throng_api.controller import run_once
+from throng_api.migrations.device_links import legacy_device_link
 from throng_api.models import (
     Computer,
     ComputerOwnership,
@@ -33,6 +36,16 @@ from throng_api.models import (
 )
 
 pytestmark = pytest.mark.anyio
+
+
+def test_device_migration_uses_a_native_uuid_join_on_postgresql():
+    """Keep device migration joins on the indexed UUID columns in PostgreSQL."""
+    computers = table("computers", column("device_id", Uuid()))
+    devices = table("devices", column("id", Uuid()))
+    connection = SimpleNamespace(dialect=dialect())
+    assert legacy_device_link(connection, computers, devices).compare(
+        devices.c.id == computers.c.device_id
+    )
 
 
 @pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)

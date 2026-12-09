@@ -59,6 +59,9 @@ async def test_complete_powercell_workflow(chain, powercell, conclusion):
     assert running.status == "running" and running.expires_at == chain.clock.now + timedelta(
         seconds=60
     )
+    await chain.webhook("workflow_job", "in_progress", chain.job)
+    repeated = await chain.state()
+    assert (repeated.started_at, repeated.expires_at) == (running.started_at, running.expires_at)
     await chain.finish_job(conclusion)
     history = (await chain.api.get(f"/v1/github/routes/{chain.route['id']}/runs")).json()
     assert len(history) == 1

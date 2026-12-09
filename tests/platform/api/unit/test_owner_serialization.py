@@ -3,9 +3,18 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from sqlalchemy.dialects.sqlite import dialect
+
 from throng_api.ci_bindings import actor_summary
 from throng_api.ci_policy import snapshot, visible_configuration
-from throng_api.models import CIRoute, CIRouteRevision, SQLiteStoredOwnerKey, User, visible_uuid
+from throng_api.models import (
+    CIRoute,
+    CIRouteRevision,
+    SQLiteOwnerUUID,
+    SQLiteStoredOwnerKey,
+    User,
+    visible_uuid,
+)
 from throng_api.schemas import UserOut
 from throng_api.serialization import _visible_field, public
 
@@ -25,6 +34,16 @@ def test_visible_uuid_tolerates_invalid_sentinel_storage():
     assert visible_uuid(SQLiteStoredOwnerKey("not-a-uuid")) == "not-a-uuid"
     assert _visible_field(None) is None
     assert _visible_field(7) == 7
+
+
+def test_sqlite_owner_key_retains_a_compact_uuid_urn():
+    """Reading a legacy URN must preserve the key needed for a later SQL lookup."""
+    value = f"urn:uuid:{uuid4().hex}"
+    adapter = SQLiteOwnerUUID(as_uuid=False)
+    db_dialect = dialect()
+    read = adapter.result_processor(db_dialect, None)(value)
+    assert adapter.bind_processor(db_dialect)(read) == value
+    assert visible_uuid(read) == str(UUID(value))
 
 
 def test_user_out_serializes_legacy_owner_ids_canonically():

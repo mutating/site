@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from throng_api.config import Settings
-from throng_api.models import AgentCredential, Computer
+from throng_api.models import AgentCredential, Computer, ConnectionState
 from throng_api.security import digest, hash_password, secret
 
 pytestmark = pytest.mark.anyio
@@ -320,7 +320,8 @@ async def test_membership_removal_keeps_personal_agent_credentials(
     assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
 
 
-async def test_password_change_revokes_agent_credentials(api, client):
+@pytest.mark.parametrize("has_connection_state", [False, True])
+async def test_password_change_revokes_agent_credentials(api, client, app, has_connection_state):
     """Changing a password revokes agent credentials issued by that account.
 
     Why: a compromised session could otherwise leave a durable machine key.
@@ -342,6 +343,9 @@ async def test_password_change_revokes_agent_credentials(api, client):
         )
     ).json()
     credential = (await api.post(f"/v1/computers/{computer['id']}/credentials")).json()
+    if has_connection_state:
+        async with app.state.db.write() as session:
+            session.add(ConnectionState(computer_id=computer["id"], revision=7, cancellable=True))
     headers = {"Authorization": "Bearer " + credential["token"]}
     assert (await client.get("/agent/v1/session", headers=headers)).status_code == 200
     me = (await api.get("/v1/users/me")).json()
@@ -349,6 +353,28 @@ async def test_password_change_revokes_agent_credentials(api, client):
         await api.patch(f"/v1/users/{me['id']}", json={"password": "a replacement password"})
     ).status_code == 200
     assert (await client.get("/agent/v1/session", headers=headers)).status_code == 401
+    if has_connection_state:
+        async with app.state.db.read() as session:
+            state = await session.get(ConnectionState, computer["id"])
+            assert state.revision == 8 and not state.cancellable
+
+
+async def test_empty_computer_edit_preserves_pending_connection(api, app, computer):
+    """Reading an empty patch must not retire the revision of an unbound computer."""
+    computer_id = computer["id"]
+    async with app.state.db.write() as session:
+        session.add(ConnectionState(computer_id=computer_id, revision=7, cancellable=True))
+
+    url = f"/v1/computers/{computer_id}"
+    assert (await api.patch(url, json={})).status_code == 200
+    async with app.state.db.read() as session:
+        state = await session.get(ConnectionState, computer_id)
+        assert state.revision == 7 and state.cancellable
+
+    assert (await api.patch(url, json={"name": "Updated worker"})).status_code == 200
+    async with app.state.db.read() as session:
+        state = await session.get(ConnectionState, computer_id)
+        assert state.revision == 8 and not state.cancellable
 
 
 async def test_user_deletion_revokes_transferred_legacy_credential(

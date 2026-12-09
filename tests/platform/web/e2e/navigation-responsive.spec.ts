@@ -180,13 +180,14 @@ test.describe("responsive account navigation", () => {
     );
     await actionsPeer(page);
     await login(page, account);
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 390, height: 560 });
     await settle(page);
 
     const scroller = page.locator(".sidebar nav");
     expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(
       true,
     );
+    expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true);
     const box = (await scroller.boundingBox())!;
     const touch = await page.context().newCDPSession(page);
     const swipe = async (deltaX: number, deltaY: number) => {
