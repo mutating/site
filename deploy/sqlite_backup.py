@@ -5,12 +5,18 @@ import json
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
+from time import monotonic
 
 from sqlalchemy.engine import make_url
 
 from throng_api.config import Settings
+
+
+def log_duration(message, started):
+    with suppress(OSError):
+        print(f"{message} ({monotonic() - started:.1f}s)", flush=True)
 
 
 def check_space(database):
@@ -77,9 +83,13 @@ def main():
                 closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as source,
                 closing(sqlite3.connect(partial)) as target,
             ):
+                started = monotonic()
                 source.backup(target)
+                log_duration("SQLite page copy finished", started)
+                started = monotonic()
                 if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                     raise RuntimeError("SQLite backup integrity check failed")
+                log_duration("SQLite integrity check passed", started)
             partial.replace(backup)
             mark_complete(directory, backup, "sqlite")
         except BaseException:

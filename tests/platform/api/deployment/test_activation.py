@@ -92,6 +92,7 @@ elif command == "mv":
         capture_output=True,
     )
     actions = [json.loads(line) for line in log.read_text().splitlines()]
+    assert "Waiting for the deployment lock" in result.stdout
     if failure == "concurrent":
         assert result.returncode == 2, result.stderr
         assert current.resolve() == old
@@ -113,5 +114,8 @@ elif command == "mv":
     assert current.resolve() == (old if failure in {"backup", "migrate"} else new)
     assert any("restore" in action for action in maintenance) == (failure == "migrate")
     assert any("migrate" in action for action in maintenance) == (failure != "backup")
+    assert "Creating the SQLite backup" in result.stdout
+    assert ("Applying database migrations" in result.stdout) == (failure != "backup")
+    assert ("Publishing the static site" in result.stdout) == (failure == "")
     assert len(starts) == 1
     assert len(stops) == (2 if failure == "health" else 1)

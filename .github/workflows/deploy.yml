@@ -18,7 +18,7 @@ jobs:
   deploy:
     name: Build and deploy over SSH
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 90
     env:
       DEPLOY_PATH: /var/www/mutating.tech
       SITE_BASE_URL: https://mutating.tech/
@@ -121,7 +121,7 @@ jobs:
         run: bash deploy/upload.sh "${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" prepare
 
       - name: Activate the release and verify startup
-        timeout-minutes: 8
+        timeout-minutes: 41
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}

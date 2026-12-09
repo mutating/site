@@ -16,6 +16,12 @@ backup_script="/usr/local/lib/mutating/sqlite_backup.py"
 release="$deploy_root/releases/$release_id"
 [[ -d "$release" && -f "$release/site/public/index.html" && -r "$server_env" ]] || { echo "Missing release or server environment." >&2; exit 2; }
 [[ "$(realpath "$release")" == "$release" ]] || { echo "Release must not be a symlink." >&2; exit 2; }
+
+activation_log() {
+  printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" || true
+}
+
+activation_log 'Waiting for the deployment lock'
 exec 9>"$deploy_root/deploy.lock"
 flock --exclusive --wait 1200 9
 if [[ -n "${MUTATING_EXPECTED_CURRENT:-}" && "$(readlink -f "$deploy_root/current")" != "$MUTATING_EXPECTED_CURRENT" ]]; then
@@ -24,18 +30,22 @@ if [[ -n "${MUTATING_EXPECTED_CURRENT:-}" && "$(readlink -f "$deploy_root/curren
 fi
 backup_id="$release_id-$(date -u +%Y%m%dT%H%M%S)"
 maintenance=(runuser -u throng -- "$release/platform/api/.venv/bin/python")
+activation_log 'Checking free space for the SQLite backup'
 if ! "${maintenance[@]}" "$backup_script" check-space "$backup_id" --env-file "$server_env"; then
   echo "Backup space check failed; the current service was not stopped." >&2
   exit 1
 fi
+activation_log 'Stopping the service'
 was_running=false
 if systemctl is-active --quiet throng.service; then was_running=true; fi
 systemctl stop throng.service
+activation_log 'Creating the SQLite backup'
 if ! "${maintenance[@]}" "$backup_script" backup "$backup_id" --env-file "$server_env"; then
   echo "Backup failed; migrations were not started." >&2
   if $was_running; then systemctl start throng.service; fi
   exit 1
 fi
+activation_log 'Applying database migrations'
 if ! "${maintenance[@]}" "$release/deploy/run.py" migrate --env-file "$server_env"; then
   echo "Migration failed; restoring the pre-migration SQLite backup." >&2
   # All writers remain stopped, so restoring cannot lose newly accepted requests.
@@ -44,13 +54,16 @@ if ! "${maintenance[@]}" "$release/deploy/run.py" migrate --env-file "$server_en
   exit 1
 fi
 
+activation_log 'Switching to the new release and starting the service'
 ln -sfn "$release" "$deploy_root/current.next"
 mv -Tf "$deploy_root/current.next" "$deploy_root/current"
 systemctl reset-failed throng.service
 systemctl start throng.service
+activation_log 'Waiting for API and dashboard readiness'
 for attempt in $(seq 1 60); do
   if curl --fail --silent --max-time 2 http://127.0.0.1:8000/health/ready --output /dev/null \
     && curl --fail --silent --max-time 2 http://127.0.0.1:8001/login --output /dev/null; then
+    activation_log 'Publishing the static site'
     rsync --archive --checksum --delete-delay --delay-updates --no-links \
       --chmod=D755,F644 "$release/site/public/" /var/www/mutating.tech/
     printf 'Deployed %s; SQLite backup: %s\n' "$release_id" "$backup_id"

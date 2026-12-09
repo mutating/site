@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import re
 import sqlite3
 import sys
 from collections import namedtuple
@@ -50,6 +51,29 @@ def test_insufficient_backup_space_is_detected_before_creating_files(backup, mon
             run(action)
     assert database.read_bytes() == before
     assert not (database.parent / "backups").exists()
+
+
+def test_backup_reports_copy_and_integrity_check_durations(backup, capsys):
+    """Distinguish time spent copying database pages from time spent validating the copy."""
+    _, _, run = backup
+    run("backup")
+    assert re.fullmatch(
+        r"SQLite page copy finished \(\d+\.\d+s\)\n"
+        r"SQLite integrity check passed \(\d+\.\d+s\)\n",
+        capsys.readouterr().out,
+    )
+
+
+def test_backup_completes_if_progress_cannot_be_logged(backup, monkeypatch):
+    """Preserve a valid backup when the activation log cannot be written."""
+    module, database, run = backup
+
+    def unwritable_log(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(module, "print", unwritable_log, raising=False)
+    run("backup")
+    assert (database.parent / "backups/release/.complete.json").is_file()
 
 
 def test_failed_backup_removes_only_its_incomplete_output(backup, monkeypatch):
