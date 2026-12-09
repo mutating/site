@@ -32,7 +32,7 @@ async function personalMetrics(pool: Locator, values: string[], totals: string[]
   await expect(overview.locator(".organization-metric-detail")).toHaveText(totals);
 }
 
-test("allocated limits minus actual reservations are correct in both pools and computer rows", async ({
+test("allocated limits minus actual reservations are correct in both pools and computer details", async ({
   page,
   request,
   account,
@@ -82,26 +82,19 @@ test("allocated limits minus actual reservations are correct in both pools and c
   const personal = page.getByRole("region", { name: "Личный пул" });
   await personalMetrics(personal, ["4", "7,25", "7,5", "2"], ["из 24,5 ядра", "из 25,5 GiB"]);
   await personal.getByRole("link", { name: "Список компьютеров" }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(4);
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "Рабочая станция" })
-      .locator("td.numeric"),
-  ).toHaveText(["6,75 / 8", "6 / 8 GiB"]);
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "Малый узел" })
-      .locator("td.numeric"),
-  ).toHaveText(["0,5 / 0,5", "1,5 / 1,5 GiB"]);
+  const inventory = page.locator(".connected-computer-row");
+  const details = page.locator(".computer-details");
+  await expect(inventory).toHaveCount(4);
+  await inventory.getByRole("link", { name: "Малый узел", exact: true }).click();
+  await expect(details.getByText("0,5 / 0,5", { exact: true })).toBeVisible();
+  await expect(details.getByText("1,5 / 1,5 GiB", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: /К списку компьютеров/ }).click();
+  await inventory.getByRole("link", { name: "Рабочая станция", exact: true }).click();
+  await expect(details.getByText("6,75 / 8", { exact: true })).toBeVisible();
+  await expect(details.getByText("6 / 8 GiB", { exact: true })).toBeVisible();
   await selectLanguage(page);
-  await expect(
-    page
-      .getByRole("row")
-      .filter({ hasText: "Рабочая станция" })
-      .locator("td.numeric"),
-  ).toHaveText(["6.75 / 8", "6 / 8 GiB"]);
+  await expect(details.getByText("6.75 / 8", { exact: true })).toBeVisible();
+  await expect(details.getByText("6 / 8 GiB", { exact: true })).toBeVisible();
   await page.goto("compute/pools/personal");
   await personalMetrics(
     page.getByRole("region", { name: "Personal pool" }),

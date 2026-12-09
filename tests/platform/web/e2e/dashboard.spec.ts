@@ -368,6 +368,7 @@ test("personal and organization capacity stay separate and the personal inventor
   await addComputer(request, account, "offline-personal", undefined, false);
   await addComputer(request, account, "company-only", company.id);
   await login(page, account);
+  await page.goto(`compute/pools/${company.id}`);
   const organization = page.getByRole("region", { name: "Mutating Research" });
   await expect(organization.getByTestId("computer-count")).toHaveText("1");
   await page

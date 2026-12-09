@@ -513,7 +513,8 @@ for (const pool of ["personal", "organization"] as const) {
     await login(page, account);
     const path = `compute/computers?${ownerQuery}&page=2`;
     await page.goto(path);
-    await expect(page.locator("tbody tr")).toHaveCount(1);
+    const rows = page.locator(".connected-computer-row");
+    await expect(rows).toHaveCount(1);
     const link = page.getByRole("link", { name: computer.name, exact: true });
     await link.focus();
     await page.keyboard.press("Enter");
@@ -523,7 +524,8 @@ for (const pool of ["personal", "organization"] as const) {
     await expect(history(page).locator("tbody .numeric")).toHaveText("42");
     await page.getByRole("link", { name: "К списку компьютеров" }).click();
     await expect(page).toHaveURL(`http://127.0.0.1:18101/${path}`);
-    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("link", { name: computer.name, exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Далее" })).toBeDisabled();
   });
 

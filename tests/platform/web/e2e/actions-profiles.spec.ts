@@ -5,12 +5,14 @@ const deploy = ".github/workflows/deploy.yml";
 const ci = ".github/workflows/ci.yml";
 
 /** The preparation explanation must match admission's budget, including GitHub checks before allocation. */
-test("preparation help explains GitHub verification and immediate capacity failure", async ({ page, account }) => {
+test("preparation help explains GitHub verification and capacity refusal", async ({ page, account }) => {
   await actionsPeer(page);
   await login(page, account); await page.goto(repositoryURL);
   await page.locator(".binding-advanced > summary").click();
   await expect(page.locator(".binding-advanced")).toContainText("проверку доступа GitHub");
-  await expect(page.locator(".repository-binding-form")).toContainText("ожидания свободного компьютера нет");
+  const form = page.locator(".repository-binding-form");
+  await expect(form).toContainText("в истории платформы появится отказ");
+  await expect(form).toContainText("оставаться в очереди GitHub до 24 часов");
 });
 
 /** Sparse profiles must survive saving/reloading and show which resources the workflow will receive. */
