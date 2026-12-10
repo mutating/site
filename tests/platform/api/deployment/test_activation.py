@@ -118,4 +118,8 @@ elif command == "mv":
     assert ("Applying database migrations" in result.stdout) == (failure != "backup")
     assert ("Publishing the static site" in result.stdout) == (failure == "")
     assert len(starts) == 1
-    assert len(stops) == (2 if failure == "health" else 1)
+    # A slow controller must not turn into an outage: readiness failure leaves
+    # the already-started service running instead of stopping it again.
+    assert len(stops) == 1
+    if failure == "health":
+        assert "left running for inspection" in result.stderr

@@ -29,8 +29,16 @@ class Database:
             def configure_sqlite(connection, _):
                 cursor = connection.cursor()
                 cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute("PRAGMA busy_timeout=10000")
+                # An 8 MiB diagnostic upload can hold the single SQLite writer
+                # for longer than 10 seconds on a slow disk. Let contending
+                # requests and the controller wait instead of failing and
+                # immediately retrying, which amplifies the herd.
+                cursor.execute("PRAGMA busy_timeout=30000")
                 cursor.execute("PRAGMA journal_mode=WAL")
+                # WAL + NORMAL keeps the database consistent while avoiding an
+                # fsync on every small coordination write. On a slow production
+                # disk FULL made the single writer the bottleneck for every tick.
+                cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.close()
 
     @asynccontextmanager

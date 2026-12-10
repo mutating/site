@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException
 from sqlalchemy import case, func, or_, select
+from sqlalchemy.orm import defer
 
 from throng_api.ci import (
     ACTIVE,
@@ -508,10 +509,25 @@ async def mark_running(session, row, now, settings, *, started_at=None):
 
 
 async def local_tick(app):
+    # The common case is an empty cleanup set. Avoid opening and committing a
+    # write transaction (and paying its fsync) when there is nothing to sweep.
+    async with app.state.db.read() as session:
+        if (
+            await session.scalar(
+                select(CIReservation.id)
+                .where(CIReservation.cleaned_at.is_(None))
+                .limit(1)
+            )
+        ) is None:
+            return
     async with app.state.db.write() as session:
         now, settings = app.state.clock(), app.state.settings
         rows = (
-            await session.scalars(select(CIReservation).where(CIReservation.cleaned_at.is_(None)))
+            await session.scalars(
+                select(CIReservation)
+                .where(CIReservation.cleaned_at.is_(None))
+                .options(defer(CIReservation.credentials))
+            )
         ).all()
         for row in rows:
             isolate = await session.get(Isolate, row.isolate_id) if row.isolate_id else None
@@ -601,6 +617,21 @@ def next_check_after_claim(row, now, interval):
 
 
 async def claim_work(app, *, phase=None):
+    now = app.state.clock()
+    # Most ticks have no due reservation. A read-only pre-check avoids a write
+    # transaction and its commit when the queue is empty.
+    async with app.state.db.read() as session:
+        due = await session.scalar(
+            select(CIReservation.id)
+            .where(
+                or_(CIReservation.cleaned_at.is_(None), CIReservation.runner_cleanup_pending),
+                CIReservation.next_check <= now,
+                or_(CIReservation.lease_until.is_(None), CIReservation.lease_until <= now),
+            )
+            .limit(1)
+        )
+    if due is None:
+        return None
     async with app.state.db.write() as session:
         now = app.state.clock()
         interval = 5
@@ -658,6 +689,7 @@ async def claim_work(app, *, phase=None):
                     CIReservation.id,
                 )
                 .limit(1)
+                .options(defer(CIReservation.credentials))
             )
         ).all()
         for row in rows:
@@ -694,6 +726,9 @@ async def claim_work(app, *, phase=None):
                 **{
                     column.key: getattr(row, column.key)
                     for column in CIReservation.__table__.columns
+                    # The sealed JIT credential is only needed by the delivery
+                    # path; loading it in every controller tick is wasteful.
+                    if column.key != "credentials"
                 }
             ), SimpleNamespace(
                 **{column.key: getattr(route, column.key) for column in CIRoute.__table__.columns}
@@ -1414,7 +1449,11 @@ async def reconciliation_failed(app, work, error, *, removed):
 async def run_once(app, *, phase=None) -> bool:
     if app.state.github is None:
         return False
-    await local_tick(app)
+    # local_tick is global; running it from every phase worker multiplied the
+    # single SQLite writer's load by the number of phases. The shared worker
+    # (phase=None) owns the sweep.
+    if phase is None:
+        await local_tick(app)
     claimed = await claim_work(app, phase=phase)
     if not claimed:
         return False

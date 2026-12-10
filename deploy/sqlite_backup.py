@@ -84,7 +84,9 @@ def main():
                 closing(sqlite3.connect(partial)) as target,
             ):
                 started = monotonic()
-                source.backup(target)
+                # The default pages=100/sleep=0.25 adds an artificial 250 ms pause
+                # per 400 KiB and turns a small database copy into minutes.
+                source.backup(target, pages=-1)
                 log_duration("SQLite page copy finished", started)
                 started = monotonic()
                 if target.execute("PRAGMA integrity_check").fetchone() != ("ok",):

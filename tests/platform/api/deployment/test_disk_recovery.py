@@ -64,6 +64,27 @@ def test_backup_reports_copy_and_integrity_check_durations(backup, capsys):
     )
 
 
+def test_backup_copies_all_pages_without_the_default_throttle(backup, monkeypatch):
+    """Copy every page in one step instead of sleeping 250 ms per 400 KiB."""
+    module, _, run = backup
+    options = {}
+    connect = sqlite3.connect
+
+    class RecordingSource(sqlite3.Connection):
+        def backup(self, target, **kwargs):
+            options.update(kwargs)
+            return super().backup(target, **kwargs)
+
+    def recording(path, *args, **kwargs):
+        if kwargs.get("uri"):
+            kwargs["factory"] = RecordingSource
+        return connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(module.sqlite3, "connect", recording)
+    run("backup")
+    assert options == {"pages": -1}
+
+
 def test_backup_completes_if_progress_cannot_be_logged(backup, monkeypatch):
     """Preserve a valid backup when the activation log cannot be written."""
     module, database, run = backup
