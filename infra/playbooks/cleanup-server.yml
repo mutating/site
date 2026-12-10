@@ -1,0 +1,148 @@
+---
+# Approved cleanup: journal, installer logs, APT cache and verified legacy artifacts.
+# Releases, backups, /var/www, the Python runtime and the live database are untouched.
+- name: Clean disposable server files
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+    ansible_ssh_pipelining: true
+    ansible_remote_tmp: /run/ansible-maintenance
+    ansible_ssh_common_args: >-
+      -o StrictHostKeyChecking=yes -o HostKeyAlias=mutating-production
+      -o UserKnownHostsFile="{{ playbook_dir }}/../../deploy/known_hosts"
+      -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+    cleanup_confirm: ''
+  tasks:
+    - name: Require explicit confirmation for disposable-file cleanup
+      ansible.builtin.assert:
+        that:
+          - cleanup_confirm == 'CLEAN_DISPOSABLE_FILES'
+        fail_msg: >-
+          Pass -e cleanup_confirm=CLEAN_DISPOSABLE_FILES after reviewing the
+          candidates. This playbook does not touch releases, backups, the
+          database or /var/www.
+
+    - name: Read state before cleanup
+      ansible.builtin.shell: |
+        set -u
+        date -u
+        df -h /
+        journalctl --disk-usage || true
+        du -sh /var/log/journal /var/log/installer /var/cache/apt/archives \
+          /var/lib/throng/artifacts /opt/mutating.tech 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: cleanup_before
+      changed_when: false
+
+    - name: Show state before cleanup
+      ansible.builtin.debug:
+        msg: '{{ cleanup_before.stdout_lines }}'
+
+    - name: Vacuum the system journal to 300 MiB
+      ansible.builtin.command:
+        argv: [journalctl, --vacuum-size=300M]
+      register: cleanup_journal
+      changed_when: false
+
+    - name: Show journal vacuum output
+      ansible.builtin.debug:
+        msg: '{{ cleanup_journal.stdout_lines }}'
+
+    - name: Remove installer logs
+      ansible.builtin.file:
+        path: /var/log/installer
+        state: absent
+
+    - name: Remove downloaded APT package archives
+      ansible.builtin.command:
+        argv: [apt-get, clean]
+      changed_when: false
+
+    - name: Hash legacy artifact files and compare them with SQLite
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - |
+            import hashlib
+            import json
+            import sqlite3
+            from pathlib import Path
+
+            root = Path('/var/lib/throng/artifacts')
+            entries = list(root.iterdir()) if root.is_dir() else []
+            files = [path for path in entries if path.is_file()]
+            nonfiles = [path.name for path in entries if not path.is_file()]
+            database = sqlite3.connect(
+                'file:/var/lib/throng/throng.db?mode=ro', uri=True
+            )
+            known = {
+                row[0]
+                for row in database.execute('SELECT sha256 FROM files')
+                if row[0]
+            }
+            database.close()
+            matched = 0
+            unmatched = []
+            for path in files:
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    unmatched.append(path.name)
+                    continue
+                if digest in known:
+                    matched += 1
+                else:
+                    unmatched.append(path.name)
+            print(json.dumps({
+                'total': len(files),
+                'matched': matched,
+                'unmatched': len(unmatched),
+                'nonfiles': nonfiles,
+                'sample_unmatched': unmatched[:20],
+                'safe_to_delete': not nonfiles and not unmatched,
+            }))
+      register: cleanup_artifacts
+      changed_when: false
+
+    - name: Parse legacy artifact audit
+      ansible.builtin.set_fact:
+        legacy_artifacts: '{{ cleanup_artifacts.stdout | from_json }}'
+
+    - name: Show legacy artifact audit
+      ansible.builtin.debug:
+        msg: '{{ legacy_artifacts }}'
+
+    - name: Remove legacy artifact directory only when every hash is in SQLite
+      ansible.builtin.file:
+        path: /var/lib/throng/artifacts
+        state: absent
+      when: legacy_artifacts.safe_to_delete | bool
+
+    - name: Keep legacy artifacts when the audit found unreferenced files
+      ansible.builtin.debug:
+        msg: >-
+          Legacy artifacts were kept: {{ legacy_artifacts.unmatched }} unreferenced
+          file(s), {{ legacy_artifacts.nonfiles | length }} non-file entry/entries.
+      when: not (legacy_artifacts.safe_to_delete | bool)
+
+    - name: Read state after cleanup
+      ansible.builtin.shell: |
+        set -u
+        date -u
+        df -h /
+        journalctl --disk-usage || true
+        du -sh /var/log /var/cache/apt/archives /var/lib/throng 2>/dev/null || true
+        test -e /var/log/installer && echo 'installer_logs_present' || echo 'installer_logs_removed'
+        test -e /var/lib/throng/artifacts && echo 'legacy_artifacts_present' || echo 'legacy_artifacts_removed'
+      args:
+        executable: /bin/bash
+      register: cleanup_after
+      changed_when: false
+
+    - name: Show state after cleanup
+      ansible.builtin.debug:
+        msg: '{{ cleanup_after.stdout_lines }}'
