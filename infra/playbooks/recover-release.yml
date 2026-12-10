@@ -85,17 +85,51 @@
       poll: 5
       when: recovery_current.stdout != '/opt/mutating/releases/' + recovery_release_id
 
+    # An activation that switched /current and then failed its readiness loop
+    # leaves the new release live but the service stopped. Start it in place
+    # instead of repeating the backup and migration.
+    - name: Clear the systemd start limit after an interrupted activation
+      ansible.builtin.command: systemctl reset-failed throng.service
+      changed_when: false
+      failed_when: false
+      when: recovery_current.stdout == '/opt/mutating/releases/' + recovery_release_id
+
+    - name: Start the already-current release
+      ansible.builtin.systemd_service:
+        name: throng.service
+        state: started
+      when: recovery_current.stdout == '/opt/mutating/releases/' + recovery_release_id
+
     - name: Verify API and dashboard readiness
       ansible.builtin.uri:
         url: '{{ item }}'
         status_code: 200
+        timeout: 5
       loop:
         - http://127.0.0.1:8000/health/ready
         - http://127.0.0.1:8001/login
       register: recovery_health
-      retries: 15
+      retries: 300
       delay: 2
       until: recovery_health is succeeded
+      ignore_errors: true
+
+    - name: Read the service log when readiness did not recover
+      ansible.builtin.command: journalctl --unit throng.service --no-pager --lines 200
+      register: recovery_journal
+      changed_when: false
+      when: recovery_health is failed
+
+    - name: Show the service log when readiness did not recover
+      ansible.builtin.debug:
+        msg: '{{ recovery_journal.stdout_lines }}'
+      when: recovery_health is failed
+
+    - name: Require a ready API and dashboard
+      ansible.builtin.assert:
+        that:
+          - recovery_health is succeeded
+        fail_msg: The service was left running for inspection because readiness did not recover.
 
     - name: Check database integrity without changing it
       ansible.builtin.command:

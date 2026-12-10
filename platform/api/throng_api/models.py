@@ -894,7 +894,7 @@ class CIReservation(Identity, Base):
     check_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    cleaned_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    cleaned_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
 
     def request_check(self, now):
         """Record an event-driven check even while a provider request is in flight."""

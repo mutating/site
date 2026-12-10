@@ -60,7 +60,10 @@ mv -Tf "$deploy_root/current.next" "$deploy_root/current"
 systemctl reset-failed throng.service
 systemctl start throng.service
 activation_log 'Waiting for API and dashboard readiness'
-for attempt in $(seq 1 60); do
+# The controller can take several minutes to catch up after a long maintenance
+# window. Do not stop a running service just because readiness is slow: that
+# turns a transient delay into an outage. Leave it running for inspection.
+for attempt in $(seq 1 300); do
   if curl --fail --silent --max-time 2 http://127.0.0.1:8000/health/ready --output /dev/null \
     && curl --fail --silent --max-time 2 http://127.0.0.1:8001/login --output /dev/null; then
     activation_log 'Publishing the static site'
@@ -71,8 +74,12 @@ for attempt in $(seq 1 60); do
   fi
   sleep 1
 done
-systemctl stop throng.service
+if systemctl is-active --quiet throng.service; then
+  echo "Startup did not become ready within the activation window; throng.service is left running for inspection." >&2
+else
+  echo "Startup did not become ready within the activation window; throng.service is not active." >&2
+fi
 journalctl --unit throng.service --no-pager --lines 100 >&2
-echo "Startup failed. Release: $release; backup: $backup_id. Inspect before retrying systemctl start throng." >&2
+echo "Release: $release; backup: $backup_id. Inspect before retrying systemctl start throng." >&2
 # Preserve the migrated database: the new API may already have accepted writes.
 exit 1

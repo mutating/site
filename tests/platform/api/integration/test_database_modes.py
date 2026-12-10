@@ -28,7 +28,7 @@ async def test_memory_database_keeps_foreign_keys_and_transactional_coordination
     await database.check()
     async with database.engine.connect() as connection:
         assert await connection.scalar(text("PRAGMA foreign_keys")) == 1
-        assert await connection.scalar(text("PRAGMA busy_timeout")) == 10000
+        assert await connection.scalar(text("PRAGMA busy_timeout")) == 30000
         assert await connection.scalar(text("PRAGMA journal_mode")) == "memory"
     with pytest.raises(IntegrityError):
         async with database.write() as session:

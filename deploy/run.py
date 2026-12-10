@@ -80,7 +80,10 @@ def main():
         # The API logs route templates. Disable Uvicorn's raw URL logging
         # because some paths carry capabilities, such as CI job credentials.
         api = launch("throng_api.app:app", arguments.api_port, ("--no-access-log",))
-        deadline = time.monotonic() + 60
+        # A cold controller may spend several minutes draining a backlog on a
+        # slow disk before /health/ready turns green. Do not turn that into a
+        # restart loop; the activation wrapper uses the same 15-minute window.
+        deadline = time.monotonic() + 900
         while not stopping.is_set():
             if api.poll() is not None or time.monotonic() >= deadline:
                 logger.error("API failed to become ready")
