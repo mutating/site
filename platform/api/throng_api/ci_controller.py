@@ -514,9 +514,7 @@ async def local_tick(app):
     async with app.state.db.read() as session:
         if (
             await session.scalar(
-                select(CIReservation.id)
-                .where(CIReservation.cleaned_at.is_(None))
-                .limit(1)
+                select(CIReservation.id).where(CIReservation.cleaned_at.is_(None)).limit(1)
             )
         ) is None:
             return
