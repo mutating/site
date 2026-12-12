@@ -480,7 +480,10 @@ Ansible. Журнал показывает начало каждого этап�
 SQLite и проверки целостности копии. Код `0` в `status` подтверждает завершение.
 Helper копирует страницы SQLite одним проходом (`pages=-1`), без искусственной
 задержки 250 мс на каждые 400 КиБ, поэтому копирование не добавляет минуты к
-окну обслуживания.
+окну обслуживания. SQLite работает в WAL с `synchronous=NORMAL`: на медленном
+диске это уменьшает число fsync, база остаётся согласованной, но при аварии
+хоста последние подтверждённые транзакции могут быть потеряны. Для строгой
+durability верните `PRAGMA synchronous=FULL` в `database.py`.
 После успешно применённой миграции неудачный старт оставляет новую БД для
 диагностики. Для отката такого релиза остановите писателей через Ansible,
 сопоставьте выбранный релиз с резервной копией и восстановите пару в рамках одной
@@ -512,12 +515,24 @@ ansible-playbook -i 'ORIGIN_IP,' infra/playbooks/update-deployment-tools.yml -u 
 `recovery_release_id` и `recovery_expected_current_id`. Он проверяет состояние
 предыдущей активации, делает новую копию SQLite и проверяет готовность.
 
+Одноразовые файлы очищает [cleanup-server.yml](../infra/playbooks/cleanup-server.yml):
+журнал systemd до 300 МиБ, `/var/log/installer`, кэш APT и legacy-каталог
+`/var/lib/throng/artifacts` после сверки SHA-256 с `files.sha256`. Playbook не
+трогает релизы, бэкапы, БД, `/var/www` и Python. Запуск требует явного
+подтверждения:
+
+```sh
+LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 ansible-playbook \
+  -i 'ORIGIN_IP,' infra/playbooks/cleanup-server.yml -u root --ask-pass \
+  -e cleanup_confirm=CLEAN_DISPOSABLE_FILES
+```
+
 ## Данные и управление
 
 | Путь | Содержимое |
 | --- | --- |
 | `/var/lib/throng/throng.db` | Рабочая SQLite с возможными файлами WAL и SHM |
-| `/var/lib/throng/artifacts/` | Артефакты и прочие файлы API |
+| `/var/lib/throng/artifacts/` | Legacy-каталог миграции 0034; после успешной миграции удаляется |
 | `/var/lib/throng/backups/` | Копии SQLite, отдельно от артефактов |
 | `/etc/throng/throng.env` | Настройки API, CORS и публичного URL кабинета |
 | `/opt/mutating/releases/` | Код, сборки Hugo и кабинета, окружение Python |

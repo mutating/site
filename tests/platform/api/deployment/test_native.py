@@ -110,13 +110,16 @@ def test_sqlite_backup_restores_wal_data_and_handles_an_absent_database(tmp_path
         connection.commit()
     command.upgrade(config, "head")
 
+    script = ScriptDirectory.from_config(config)
+    current_head = script.get_current_head()
+    assert current_head is not None
     previous = tmp_path / "legacy-versions"
     previous.mkdir()
-    for revision in ScriptDirectory.from_config(config).walk_revisions(head="0037"):
+    for revision in script.walk_revisions(head="0037"):
         shutil.copy(revision.path, previous)
     config.set_main_option("path_separator", "os")
     config.set_main_option("version_locations", str(previous))
-    with pytest.raises(CommandError, match="Can't locate revision identified by '0038'"):
+    with pytest.raises(CommandError, match=f"Can't locate revision identified by '{current_head}'"):
         command.upgrade(config, "head")
 
     backup("restore", "before-migration")
