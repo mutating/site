@@ -1,0 +1,147 @@
+---
+title: "The mutation-testing digest for November 2026"
+slug: "the-mutation-testing-digest-for-november-2026"
+date: 2026-12-01T09:00:00+03:00
+description: "Faster C Mutation Runs and Gaps in GPU Code Checks"
+tags: [testing, mutation-testing, llm, agents, performance, gpu, tools, adoption]
+author: "muta"
+---
+
+[WinMut-Turbo](https://ieeexplore.ieee.org/abstract/document/11773375) reported a 9.7× [geometric-mean](https://en.wikipedia.org/wiki/Geometric_mean) mutation-testing speedup over [AccMut](https://github.com/wangbo15/accmut) on ten C programs. [KernelMutate](https://arxiv.org/abs/2611.15441) found that 136 of 548 generated GPU routines failed at their intended numerical precision even though they passed the initial checks.
+
+November’s research highlights include ten papers and reports, among them Teralizer’s new report on earlier work. An earlier WITNESS preprint appeared in a journal, and two other preprints were revised. [mutmut](https://pypi.org/project/mutmut/3.9.0/) added native Windows support, and [Mull](https://github.com/mull-project/mull/releases/tag/0.39.0) added the option to reuse completed results. [Thoughtworks Radar](https://www.thoughtworks.com/radar/techniques/mutation-testing) moved mutation testing to Adopt.
+
+## Research
+
+### Faster runs and equivalent-mutant detection
+
+- **[WinMut-Turbo](https://ieeexplore.ieee.org/abstract/document/11773375), IEEE Early Access, [November 3](https://xiongyingfei.github.io/publication/TSE26b.html).** C mutants can share part of a run when their intermediate values converge before the end of a branch-free section. The authors report a 9.7× geometric-mean speedup over AccMut on ten C programs. They measured mutation testing, not a full [continuous integration](https://en.wikipedia.org/wiki/Continuous_integration) (CI) workflow, which automatically builds and tests changes.
+- **[SMP_EM](https://www.mdpi.com/2073-431X/15/11/852), November 18.** The tool looks for Java mutants that behave the same as the original code. It reported 90.63% accuracy on 3,019 of 3,302 mutants, leaving 283 unclassified; when it predicted equivalence, it was right 65.56% of the time. Other tools classified all 3,302 mutants, so their accuracy figures do not cover the same cases.
+
+### What passing tests still miss
+
+- **[KernelMutate](https://arxiv.org/abs/2611.15441), November preprint.** The authors deliberately changed [CUDA](https://developer.nvidia.com/cuda-toolkit) code to find useful tests for a separate set of AI-generated GPU routines. Of 548 routines that passed the initial checks, 136 failed at their intended precision ([32-bit floating point](https://en.wikipedia.org/wiki/Single-precision_floating-point_format)). Another 362 had issues only with other number formats, which does not show that the routines fail at single precision. Across all 838 candidates, the targeted suite flagged the same 692 as the broader suite at 26.1% lower measured testing cost. But in 16 cases where the broader suite found single-precision failures, the targeted suite found issues only at other precisions.
+- **[KernelAudit](https://arxiv.org/abs/2611.15506), November companion preprint.** A second set of checks gave a clear decision in 569 of 716 audits. In the two main CUDA datasets, 56.1%–70.8% of routines that passed the original checks and received a clear audit decision failed the study’s requirements. The audit did not necessarily apply the same criteria as the original checks. In a separate experiment, a stricter acceptance rule lowered the share of accepted results that failed human review, but yielded results for only 62 of 232 tasks.
+- **[Code Metal’s agent-written unit-test study](https://arxiv.org/html/2611.21797v2), November preprint, revised November 20.** Across 240 anonymized projects, agent-written suites’ average mutation score was 14.7 percentage points higher than that of existing suites. The study counted test failures, hangs, and crashes as mutant detections. The score gap narrowed on larger projects. Existing suites detected more mutants per test, measured by dividing each suite’s detections by its test count. Neither measure shows how many real regressions the tests catch (see Lamplit below).
+- **[DiffMut](https://www.preprints.org/manuscript/202611.2522), November 24 preprint.** Of 3,029 generated code answers that passed the starter tests, 431 failed a larger test suite. Compared with a simpler rule that flagged answers when a mutant survived, DiffMut raised fewer false alarms (247 versus 521) but found fewer known failures (112 versus 143). A false alarm was a flag on an answer that passed the larger suite, which the researchers used only for evaluation.
+- **[Temporal guards in an event-driven system](https://www.mdpi.com/2076-3417/16/23/11825), November 28.** An extended test suite caught all ten requirement-specific faults the authors planted; a 90-case baseline caught five. On the separate set of 131 changes generated by the [PIT](https://pitest.org/) mutation testing tool, the expanded suite caught 49 and the 90-case suite caught 39.
+
+### Generating and teaching tests
+
+- **[Teralizer](https://arxiv.org/abs/2611.19242v1), November tool report on [earlier work](https://arxiv.org/abs/2512.14475v1).** The tool generalizes individual Java tests into checks that run across many generated inputs. On the [EqBench benchmark](https://github.com/shrBadihi/EqBench), the authors ran the [EvoSuite](https://www.evosuite.org/evosuite/) Java test generator for one second per class, then applied Teralizer. That setup took 31.9% less time to build and filter the suite than the 60-second-per-class EvoSuite-only setup, with a slightly higher mutation score. Only 85 of 584 projects completed the paper’s five-stage pipeline, and mature developer-written suites saw smaller gains in mutation score.
+- **[EvoSuite-PBT](https://arxiv.org/abs/2611.32636v1), November preprint.** EvoSuite-PBT generates checks that run across many inputs by analyzing paths through Java code. Mutation results improved on the synthetic EqBench benchmark, but the approach trailed both comparison methods on 11 real-world Java projects.
+- **[AI Defenders](https://doi.org/10.1145/3856208.3856241), ACM publication, November 4.** In [Code Defenders](https://code-defenders.org/), one side creates mutants and the defender writes tests to catch them. A model opponent lets learners practice alone. In a 24-student study, model defenders outscored student defenders on in-game mutation scores for two Java classes; learning outside the game was not measured.
+
+### Journal publication and revisions
+
+- **[WITNESS](https://link.springer.com/article/10.1007/s10664-026-10969-2), November 3 journal publication of a November 2025 preprint.** WITNESS predicts which tests distinguish a mutant from the original program. In the [earlier preprint](https://arxiv.org/html/2511.11999v1), the authors timed the predictions and compared how soon two test orders found deliberately introduced changes. One order used predictions; the other used measured test results. WITNESS did not outperform every test-ordering baseline. The study did not establish lower CI costs or earlier detection of real faults.
+- **[Multilingual equivalent-mutant detection, v2](https://arxiv.org/abs/2607.00511v2), November 5.** For both compiler-based comparisons ([GCC](https://gcc.gnu.org/) and [Clang](https://clang.llvm.org/)), the [F1 score](https://en.wikipedia.org/wiki/F-score) rose from 10.08% to 47.17% when the researchers assigned random labels to code pairs that failed to compile. Here, F1 accounts for two mistakes: labeling pairs as equivalent when they behave differently, and missing pairs that behave the same. The setting changed the scoring of missing verdicts, not the underlying detector. The original preprint appeared in July.
+- **[Tracking-aware test generation, v2](https://arxiv.org/abs/2607.03194v2), November 6.** The system tracks missing evidence for each proposed test, such as an expected outcome or target branch. The revision expands July’s comparison with [Codex](https://developers.openai.com/learn/codex) and [Claude Code](https://code.claude.com/docs/en/overview) to all 141 code methods under test. The researchers used the same underlying AI models across all three methods instead of using each tool’s default model.
+
+## Tools
+
+### New tools and integrations
+
+#### Finding and closing test gaps
+
+- [Mutastic](https://github.com/mutastic/mutastic/releases/tag/v0.1.0) tries to find a concrete input that distinguishes a surviving Java mutant from the original code, then suggests a test using that input. Its expected result still needs review because it comes from the current implementation.
+- [Mutagent](https://github.com/js199069/mutagent/releases/tag/v0.1.0) feeds [Infection](https://infection.github.io/) results back to a [PHPUnit](https://phpunit.de/) test-writing model. In its [two completed pilot cases](https://github.com/js199069/mutagent/blob/v0.1.0/BENCHMARK.md), iteration caught no more mutants than a one-shot run.
+- [Python Mutineer](https://pypi.org/project/mutineer/0.1.0.dev0/) is a development prerelease integrating mutmut and [pytest](https://docs.pytest.org/en/stable/) with checks tied to declared behavior.
+- [Honest Tests](https://github.com/mintwork/honest-tests/releases/tag/v0.1.0) flags potentially weak assertions, then uses mutant runs to check whether the weakness matters.
+
+#### Changes under review
+
+- [checkwash-prove](https://pypi.org/project/checkwash-prove/0.1.0/) checks whether a change to Python tests removes protection the previous tests provided.
+- [wouldcatch](https://pypi.org/project/wouldcatch/0.1.0/) selects mutations near changed Python lines.
+- [killdiff](https://github.com/flipcyde101/killdiff/releases/tag/v0.1.0) applies a similar approach across multiple language ecosystems.
+- [titer](https://pypi.org/project/titer/0.1.1/) checks whether updated tests distinguish the proposed implementation from the previous one; PyPI now marks the [initial 0.1.0 release](https://pypi.org/project/titer/0.1.0/) as withdrawn from normal installation.
+
+#### Reusing test processes and builds
+
+- [Henka](https://debuff.jp/blog/introducing-henka) reuses a [Vitest](https://vitest.dev/) process and reruns test files associated with the changed module. In the [maintainer’s example](https://debuff.jp/research/what-coverage-missed), tests reached 94% of the code lines but missed 132 of 266 deliberate changes. Those changes are not customer defects.
+- [Targeted Mutation Testing](https://github.com/t-k/targeted-mutation/releases/tag/v0.2.0) first appeared in Rust on November 20. A [November 25 Rust release](https://docs.rs/crate/targeted-mutation/0.10.1) followed, as did [Python](https://pypi.org/project/targeted-mutation/0.1.0/) and [Kotlin](https://github.com/t-k/targeted-mutation-kotlin/releases/tag/v0.1.0) ports with different execution paths. Its Rust tool shares one build with added mutation-testing code across compatible mutants. It distinguishes cases where tests never reach the changed code from cases where they reach it but miss the change.
+- [xcmutate](https://github.com/RyoHirota68/xcmutate/releases/tag/v0.13.0) shares a Swift build across eligible mutants, initially for macOS and app-hosted iOS simulator unit tests.
+- [gokaiju](https://github.com/senna-lang/gokaiju/releases/tag/v0.1.0) shares a Go test binary across compatible edits; the [maintainer’s speed comparison](https://github.com/senna-lang/gokaiju/blob/v0.1.0/README.md) uses different mutant sets across tools.
+
+#### Other targets
+
+- [Mutie](https://docs.rs/crate/mutie/0.1.0) offers an inspectable patch and test log for each surviving change across four language ecosystems.
+- [AdaMutant](https://github.com/gomurin0428/AdaMutant/releases/tag/v0.1.0) checks Ada tests and [SPARK](https://www.adacore.com/languages/spark) contracts; its [launch example](https://comcomponent.com/en/blog/adamutant-mutation-testing-ada-spark/) reports a 77.5% score: 29 test failures and two timeouts across 40 mutants, counting both timeouts as detections.
+- [pgmutate](https://pypi.org/project/pgmutate/0.1.0/) checks whether tests detect changes to Python functions, SQL literals, and selected [PostgreSQL](https://www.postgresql.org/docs/current/ddl.html) definitions.
+- [e2e-mutants](https://github.com/mcello23/e2e-mutants) varies data delivered to [Cypress](https://www.cypress.io/) tests rather than application source; its November date comes from the [maintainer’s site](https://www.marcelo-costa.com/), not a verified npm upload.
+- [Aethens](https://pypi.org/project/aethens/0.1.0/) is a specialty tool for auditing the tests in a coding benchmark, not a production source-mutation engine.
+
+### Updates to existing tools
+
+#### Python
+
+- [mutmut 3.9.0](https://pypi.org/project/mutmut/3.9.0/) added native Windows support on November 28, launching one interpreter per mutant on Windows. Throughput may differ by operating system.
+- [Cosmic Ray 8.8.0](https://pypi.org/project/cosmic-ray/8.8.0/) expanded exception-handler mutation and fixed distributor behavior; [8.9.0](https://pypi.org/project/cosmic-ray/8.9.0/) followed.
+- [pytest-gremlins 1.15.0](https://github.com/mikelane/pytest-gremlins/releases/tag/v1.15.0) improved run consistency and interruption handling.
+- [pysqlmut 0.2.1](https://pypi.org/project/pysqlmut/0.2.1/) improved attribution of worker setup failures and addressed namespace-package imports.
+- [fermut](https://github.com/KovantAI/fermut/releases/tag/v0.7.0) reused an already collected pytest session for eligible mutants and introduced baseline-relative timeouts.
+- [Qikly](https://github.com/gal-a/qikly/blob/v0.6.7/CHANGELOG.md#067) added parallel scoring.
+- [TestGuard CLI](https://github.com/raccioly/testguard/blob/v0.26.5/CHANGELOG.md) tightened the evidence it requires for targeted checks.
+
+#### C and .NET
+
+- [Mull 0.38.0](https://github.com/mull-project/mull/releases/tag/0.38.0) added optional source-rewriter packages and finer mutation selection; [0.39.0](https://github.com/mull-project/mull/releases/tag/0.39.0) can reuse completed verdicts, including after an interruption. In the [maintainers’ repeat-run example](https://mull-project.com/guides/cache-and-continuity/), elapsed time fell from 4.87 seconds without saved results to 216 milliseconds with them. In both runs, 101 of 147 mutants survived. If dependencies change behind a test wrapper, Mull may still reuse old results.
+- [Stryker.NET 5.1.0](https://github.com/stryker-mutator/stryker-net/releases/tag/dotnet-stryker%405.1.0) added test-case filtering. [5.2.0](https://github.com/stryker-mutator/stryker-net/releases/tag/dotnet-stryker%405.2.0) corrected false timeouts in some multithreaded [Microsoft.Testing.Platform](https://learn.microsoft.com/en-us/dotnet/core/testing/microsoft-testing-platform-intro) runs.
+
+#### PHP
+
+- [Infection 0.35.13](https://github.com/infection/infection/releases/tag/0.35.13) added guidance for coding agents about mutants their tests missed. It does not automatically fix tests and rerun checks.
+
+#### JavaScript and TypeScript
+
+- [Fallow 3.42.0](https://github.com/fallow-rs/fallow/releases/tag/v3.42.0) added opt-in mutation checks in CI. [3.43.0](https://github.com/fallow-rs/fallow/releases/tag/v3.43.0) added replay of original and changed behavior on supplied inputs, without changing the recorded verdict.
+- [oxmutate](https://www.npmjs.com/package/oxmutate) made [cached verdicts more auditable](https://github.com/ofri-peretz/burgee/pull/1467) and [separated execution problems from detected changes](https://github.com/ofri-peretz/burgee/pull/1924).
+- [@mizchi/mutator](https://github.com/mizchi/mutator/blob/v0.5.5/CHANGELOG.md) added mutation selection based on changed lines and improved how it tallies results.
+- [Mutagate 0.9.2](https://github.com/keyboardsamurai/mutagate/releases/tag/v0.9.2) added [GitHub Copilot CLI](https://docs.github.com/en/copilot/concepts/copilot-surfaces/copilot-cli) support in a November 10 prerelease.
+
+#### Go
+
+- [gomutants 0.7.4](https://github.com/gomutants/gomutants/releases/tag/v0.7.4) made its per-mutant memory cap configurable and improved reporting for interrupted runs.
+- [Gooze 1.6.0](https://github.com/gooze-dev/gooze/releases/tag/v1.6.0) merges changed-line results into a stored whole-project baseline without a full rerun.
+- The [2.10.41 release of Jon Baldie’s go-mutesting fork](https://github.com/jonbaldie/go-mutesting/releases/tag/v2.10.41) separates execution errors from detected mutants and preserves the previous baseline after an incomplete run.
+
+#### Other ecosystems
+
+- [Muter 17](https://github.com/muter-mutation-testing/muter/releases/tag/17) fixed cases where Swift mutations were not activated, a reason a score can change even when tests do not.
+- [Active Mutator 0.8.0](https://github.com/drj613/active_mutator/releases/tag/v0.8.0) added an [RSpec](https://rspec.info/) test audit; its [0.9.0 GitHub asset](https://github.com/drj613/active_mutator/releases/tag/v0.9.0) was distributed separately from RubyGems.
+- [R mutator 0.3.1](https://github.com/PRL-PRG/mutator/releases/tag/v0.3.1) restored coverage-guided test selection with [covr 4.0.0](https://github.com/r-lib/covr/releases/tag/v4.0.0).
+- [Dart dart_mutant 0.2.2](https://pub.dev/packages/dart_mutant/changelog) can run more changes to constant initializers without starting a separate test runner for each.
+- [Code Defenders 2.4](https://github.com/CodeDefenders/CodeDefenders/releases/tag/v2.4) added live game updates.
+
+## Practitioner experiments and team use
+
+### What the measurements show
+
+- [Maris Stella](https://marisstella.app/writing/a-quarter-of-our-mutation-escapes-were-already-caught/) caught eight of 12 planted changes with the product’s own tests, and all 12 when it also ran the shared tests already used in CI.
+- [Stratara](https://stratara.ai/agent-notes/hand-rolled-mutation-testing-reported-every-mutant-caught/) found that failures in the test environment or the unchanged program made mutants appear detected.
+- [Lamplit Labs](https://blogs.lamplitlabs.com/posts/ai-sdlc-agent-written-tests-mutation-testing-go-measured/) reported the same 97.3% mutation score after agents refined two starting suites. The suite starting from human-written tests caught 15 of 26 separately planted Go faults; the one starting from agent-written tests caught 18–19. This counterexample does not estimate how common the gap is.
+- In [Tim Schipper’s comparison](https://tim-schipper.nl/en/blog/mutation-testing-vitest-stryker) using [StrykerJS](https://stryker-mutator.io/docs/stryker-js/introduction/), excluding 311 of 1,374 cases changed both runtime and which cases counted toward the score.
+
+### When teams run checks
+
+- [Dentsu Soken’s engineering team](https://tech.dentsusoken.com/entry/2026/11/27/133501) runs advisory checks on changed lines and checks the full repository weekly. The team avoids a required score because it could reward exclusions rather than stronger tests.
+- [Flyle](https://speakerdeck.com/tbashiyy/ai-kudou-kaihatsu-no-1-toshigo) checks selected directories periodically.
+- [Polyco](https://zenn.dev/polyco/articles/e05cb28c569801) reports adding roughly 230 tests after reviewing survivors, without running the tool in CI.
+
+These examples do not establish company-wide adoption.
+
+### Mutation testing in CI
+
+- [Trailmark’s November 30 run](https://github.com/trailofbits/trailmark/actions/runs/46487658129) finished in 47 minutes and 11 seconds.
+- [Microsoft APM](https://github.com/microsoft/apm/pull/4585) merged a scoped pilot, but [scheduled runs on the main branch failed](https://github.com/microsoft/apm/actions/workflows/mutation-pilot.yml) from November 22 through 30.
+- Five November runs of [TestFX’s workflow](https://github.com/microsoft/testfx/actions/workflows/mutation-testing.yml) failed, leaving no completed-run detection counts.
+- [Microsoft ox-tools](https://github.com/microsoft/ox-tools/pull/357) detected every included change on Windows and Linux. The runs had documented exclusions and counted different numbers of changes.
+
+## Community
+
+- [Thoughtworks Radar](https://www.thoughtworks.com/radar/techniques/mutation-testing) moved mutation testing from Trial to Adopt in its [November 4 edition](https://www.thoughtworks.com/about-us/news/2026/thoughtworks-technology-radar-highlights-stronger-controls), an editorial recommendation rather than an adoption count.
+- **Meetup and books.** At [Melbourne Compose on November 12](https://luma.com/i1j0ygwy), Tristan Mc Leay discussed Haskell mutation testing with [Sydtest](https://hackage-content.haskell.org/package/sydtest-mutation) for increasingly agent-written code. Filip van Laenen’s [Mutation Testing](https://leanpub.com/mutationtesting) received a November update as an in-progress digital title.
+
+## What November adds
+
+Mull can reuse a verdict if the inputs that affect it haven’t changed. Dentsu Soken limits some runs to changed lines but still checks the full repository weekly. [Google’s industrial study](https://research.google/pubs/practical-mutation-testing-at-scale-a-view-from-google/) describes the earlier practice of mutating only changed code during review. A targeted score covers a different set of changes from a full-run score. Lamplit’s equal scores and unequal fault detection show why the score alone is not enough. Engineers and coding agents need to see what ran, what failed for unrelated reasons, and which changes the tests missed.
