@@ -160,6 +160,7 @@ export interface ConnectedComputer extends ComputerHost {
   pool: ConnectedPool | null;
   pool_membership_id: string | null;
   pool_revision: number;
+  connection_revision: number;
   can_move: boolean;
   pi_equivalent?: number | null;
 }

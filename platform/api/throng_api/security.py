@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
+from uuid import UUID
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
@@ -18,6 +19,7 @@ from throng_api.models import (
     AgentCredential,
     Company,
     Computer,
+    ConnectionState,
     LegacyCredential,
     LoginSession,
     Membership,
@@ -412,18 +414,71 @@ async def issue_token(session, owner, actor_id, name, scopes, expires_at):
     return token, raw
 
 
+def check_installation(state):
+    if state is not None and state.forgotten_at is not None:
+        raise ProtocolError(
+            "computer_forgotten",
+            "This computer has been forgotten",
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+async def reserved_agent_key(session, token_hash, *, assigning_to=None):
+    """Retired keys stay reserved. A pool removal can also leave a live account binding."""
+    reserved = ConnectionState.forgotten_at.is_not(None)
+    if assigning_to is not None:
+        other_bindings = select(Computer.id).where(
+            Computer.id != assigning_to, Computer.connected_user_id.is_not(None)
+        )
+        reserved = or_(reserved, ConnectionState.computer_id.in_(other_bindings))
+    return await session.scalar(
+        select(ConnectionState.computer_id)
+        .where(ConnectionState.credential_hash == token_hash, reserved)
+        .limit(1)
+    )
+
+
+def agent_installation(request):
+    value = request.headers.get("X-PowerCell-Installation")
+    if value is None:
+        return None
+    try:
+        return str(UUID(value))
+    except ValueError:
+        raise HTTPException(401, "Invalid agent credential") from None
+
+
+async def reject_forgotten_agent(session, request):
+    token_hash = digest(bearer(request))
+    installation = agent_installation(request)
+    if installation is None:
+        retired = await reserved_agent_key(session, token_hash)
+    else:
+        # OS profiles share a UUID but can have different generations of
+        # agent keys. Retirement applies to that UUID permanently.
+        state = await session.get(ConnectionState, installation)
+        retired = state is not None and state.forgotten_at is not None
+    if retired:
+        raise ProtocolError(
+            "computer_forgotten", "This computer has been forgotten", status_code=401
+        )
+
+
 async def authenticated_agent(session, request, require_session=True):
+    token_hash = digest(bearer(request))
     result = await session.execute(
         select(Computer, AgentCredential)
         .join(AgentCredential, AgentCredential.computer_id == Computer.id)
         .where(
-            AgentCredential.token_hash == digest(bearer(request)),
+            AgentCredential.token_hash == token_hash,
             AgentCredential.revoked_at.is_(None),
             Computer.deleted_at.is_(None),
         )
     )
     row = result.one_or_none()
-    if row is None:
+    installation = agent_installation(request)
+    if row is None or (installation is not None and installation != row[0].id):
+        await reject_forgotten_agent(session, request)
         raise HTTPException(401, "Invalid agent credential")
     computer, credential = row
     # Disabled computers may finish and clean up work, but receive no new isolates.
@@ -434,8 +489,6 @@ async def authenticated_agent(session, request, require_session=True):
             or request.headers.get("x-agent-session") != computer.session_id
             or computer.lease_expires_at <= request.app.state.clock()
         ):
-            from throng_api.transport import ProtocolError
-
             raise ProtocolError(
                 "session_expired", "Agent session expired; a clean start is required"
             )

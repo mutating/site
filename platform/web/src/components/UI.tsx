@@ -187,6 +187,7 @@ export function ErrorBox({
   retryLabel = "retry",
   conflict = "conflict",
   notFound = "notFound",
+  forbidden = "forbidden",
 }: {
   error: unknown;
   retry?: () => void;
@@ -194,6 +195,7 @@ export function ErrorBox({
   retryLabel?: MessageKey;
   conflict?: MessageKey;
   notFound?: MessageKey;
+  forbidden?: MessageKey;
 }) {
   const { t } = useI18n();
   if (!error) return null;
@@ -204,7 +206,7 @@ export function ErrorBox({
       : status === 409
         ? conflict
         : status === 403
-          ? "forbidden"
+          ? forbidden
           : status === 422
             ? "invalidInput"
             : status === 413
@@ -251,15 +253,17 @@ export function ErrorBox({
     </div>
   );
 }
-export function RetryErrorBox({ error, retry, restoreFocus, retryLabel }: {
+export function RetryErrorBox({ restoreFocus, ...props }: {
   error: unknown;
   retry: () => void;
   restoreFocus: () => void;
   retryLabel?: MessageKey;
+  notFound?: MessageKey;
+  forbidden?: MessageKey;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   useRestoreFocusOnRemoval(button, restoreFocus);
-  return <ErrorBox error={error} retry={retry} retryRef={button} retryLabel={retryLabel} />;
+  return <ErrorBox {...props} retryRef={button} />;
 }
 
 export function Empty({

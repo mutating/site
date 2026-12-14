@@ -1117,6 +1117,59 @@ test("a stale invitation disappears when its action fails", async ({
   ).toBeFocused();
 });
 
+test("declining a replacement invitation in search also updates the cached directory", async ({ page, request, account }) => {
+  const owner = await makeAccount(request);
+  const company = await space(request, owner, "Внешний пул");
+  const first = await invitation(request, owner, account, company.id);
+  await login(page, account);
+  await page.goto("organizations");
+  const row = page.getByRole("article", { name: company.name, exact: true });
+  await expect(row).toHaveAttribute("data-invitation-id", first.id);
+  expect((await request.delete(`${API}/invitations/${first.id}`, { headers: headers(owner) })).status()).toBe(204);
+  const second = await invitation(request, owner, account, company.id);
+  await page.getByRole("searchbox").fill(company.name);
+  await expect(row).toHaveAttribute("data-invitation-id", second.id);
+  await row.getByRole("button", { name: "Отклонить", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Приглашение отклонено.");
+  await page.route("**/v1/organization-directory?*", route => route.fulfill({ status: 503, json: {} }));
+  const create = { name: "Создать организацию", exact: true };
+  await page.getByRole("button", create).click();
+  const dialog = page.getByRole("dialog", create);
+  await dialog.getByLabel("Название организации").fill("Новая команда");
+  await dialog.getByRole("button", create).click();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(page.locator(".organization-row h3")).toHaveText(["Новая команда"], { timeout: 1500 });
+});
+
+test("a delayed invitation response keeps the confirmed membership in a new search", async ({ page, request, account }) => {
+  const owner = await makeAccount(request);
+  const company = await space(request, owner, "Исследования");
+  await invitation(request, owner, account, company.id);
+  await login(page, account);
+  await page.goto("organizations");
+  let applied!: () => void, release!: () => void;
+  const accepted = new Promise<void>(resolve => { applied = resolve; });
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/v1/invitations/*/accept", async route => {
+    const response = await route.fetch();
+    applied();
+    await pending;
+    await route.fulfill({ response });
+  });
+  const row = page.getByRole("article", { name: company.name, exact: true });
+  try {
+    await row.getByRole("button", { name: "Принять приглашение" }).click();
+    await accepted;
+    await page.getByRole("searchbox").fill(company.name);
+    await expect(row.locator("a").first()).toBeVisible();
+    await page.route("**/v1/organization-directory?*", route => route.fulfill({ status: 503, json: {} }));
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(row.locator("a").first()).toBeVisible({ timeout: 1500 });
+});
+
 test("a missing invitation shows the invitation copy", async ({
   page,
   request,

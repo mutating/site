@@ -24,6 +24,7 @@ from throng_api.models import (
     CIReservation,
     CIRoute,
     CIRouteRevision,
+    ComputerOwnership,
     GitHubAccount,
     User,
     visible_uuid,
@@ -83,7 +84,24 @@ async def read_binding(session, request, route_id):
 @router.get("/routes/{route_id}")
 async def get_binding(route_id: UUID, request: Request):
     async with request.app.state.db.read() as session:
-        return public(await read_binding(session, request, route_id))
+        route = await read_binding(session, request, route_id)
+        result = public(route)
+        # Editors without inventory access can still repair saved restrictions.
+        # Never disclose anything beyond the IDs in this binding and pool.
+        selected = set(route.computer_ids)
+        for profile in route.workflow_profiles.values():
+            selected.update(profile.get("computer_ids", []))
+        if selected:
+            available = await session.scalars(
+                select(ComputerOwnership.computer_id).where(
+                    ComputerOwnership.company_id == route.company_id,
+                    ComputerOwnership.user_id == route.user_id,
+                    ComputerOwnership.computer_id.in_(selected),
+                )
+            )
+            if missing := selected.difference(available):
+                result["unavailable_computer_ids"] = sorted(missing)
+        return result
 
 
 @router.patch("/routes/{route_id}")

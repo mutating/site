@@ -147,10 +147,11 @@ export function PoolCard({
   const [denial, setDenial] = useState<ApiError | null>(null);
   const [reportedGrant, setReportedGrant] = useState(-1);
   const restoreInventoryFocus = useRef(false);
-  const state = usePoolRead<{ summary: Summary; history: CapacityHistory | null }>(async (signal) => {
+  const state = usePoolRead<{ summary: Summary | null; history: CapacityHistory | null }>(async (signal) => {
     const now = new Date();
     const from = new Date(now.getTime() - 7 * day);
     const prefix = `${pool.kind}/${pool.id}/resources`;
+    let accessDenied = false;
     function recordRead({ organizationMembershipId: id, poolCheckRevision }: ApiResponse<unknown>) {
       if (!signal.aborted && id && poolCheckRevision !== undefined) {
         onMembershipCheck?.({ id, revision: poolCheckRevision });
@@ -164,6 +165,7 @@ export function PoolCard({
         return result;
       } catch (error) {
         if (!signal.aborted && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          accessDenied = true;
           if (onAccessError?.(error) === false && error.poolCheckRevision !== undefined) {
             throw new OutdatedPoolRead(error.poolCheckRevision);
           }
@@ -176,7 +178,13 @@ export function PoolCard({
       }
     }
     const [summary, history] = await Promise.all([
-      read<Summary>(`${prefix}/summary?only_available=true`),
+      read<Summary>(`${prefix}/summary?only_available=true`).then(result => {
+        // The history request can keep retrying after the current totals arrive.
+        if (chart && !signal.aborted && !accessDenied) {
+          state.update(previous => ({ summary: result.data, history: previous?.history ?? null }));
+        }
+        return result;
+      }),
       chart
         ? read<CapacityHistory>(
             `${prefix}/availability-history?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(now.toISOString())}`,
@@ -201,7 +209,10 @@ export function PoolCard({
     restoreInventoryFocus.current = false;
     if (document.activeElement === document.body || document.activeElement === retry.current) computersLink.current?.focus();
   }, [denied]);
-  useReloadOnComputerPoolChange(userId, state.reload, pool.kind === "companies" ? pool.id : null);
+  useReloadOnComputerPoolChange(userId, ({ forgotten }) => {
+    if (forgotten) state.update(previous => previous && { ...previous, summary: null });
+    state.reload();
+  }, pool.kind === "companies" ? pool.id : null);
   useRefreshWhileVisible(state.reload, chart);
   return (
     <section
@@ -233,7 +244,7 @@ export function PoolCard({
       <ErrorBox error={activeDenial ?? error} retry={state.reload} retryRef={retry} />
       {state.data ? (
         <>
-          <Metrics summary={state.data.summary} compact={chart} />
+          {state.data.summary && <Metrics summary={state.data.summary} compact={chart} />}
           {state.data.history && <CapacityChart history={state.data.history} />}
         </>
       ) : state.loading && !error && !denied && <Loading />}

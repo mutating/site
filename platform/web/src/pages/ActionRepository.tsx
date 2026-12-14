@@ -1,18 +1,60 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { allPages, api, json } from "../lib/api";
-import { useData } from "../lib/useData";
+import { allPages, api, ApiError, json, request, withDeadline } from "../lib/api";
+import { useData, useRefreshWhileVisible } from "../lib/useData";
+import { useReloadOnComputerPoolChange } from "../lib/compute";
 import { COMPUTE_RUNTIME } from "../lib/runtime";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import { catalogReturn, connectionLabel, runLabel, runReason } from "../lib/ci";
 import { GITHUB_DISCOVERY_TIMEOUT_MS, type CIProfile, type CIRoute, type CIRun, type RepositoryConfiguration } from "../lib/github";
-import { WorkflowProfiles } from "../components/WorkflowProfiles";
+import { ComputerSelection, WorkflowProfiles } from "../components/WorkflowProfiles";
 import { Select } from "../components/Select";
 import type { Company, Computer } from "../lib/types";
 import { ErrorBox, Heading, Loading } from "../components/UI";
 
 const GiB = 1024 ** 3;
+
+function canManagePool(company: Company) {
+  return company.my_permissions.includes("resources.manage") && company.my_permissions.includes("execution.run");
+}
+
+async function readPoolPages<T extends { id: string }>(path: string, signal: AbortSignal) {
+  // Overlap pages by one ID so a membership or computer moving across
+  // the boundary cannot silently disappear from the editor.
+  const limit = 200;
+  const separator = path.includes("?") ? "&" : "?";
+  let previous: T[] | undefined;
+  // A split page can interrupt the first read. Allow two complete reads
+  // after it, even if heartbeats keep advancing the global revision.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const rows: T[] = [];
+    let revision = -1;
+    let changed = false;
+    let total: number | null = null;
+    for (let offset = 0; ; offset += limit - 1) {
+      const page = await withDeadline(signal, pageSignal =>
+        request<T[]>(`${path}${separator}limit=${limit}&offset=${offset}`, { signal: pageSignal }));
+      total ??= page.total;
+      if (page.total !== total || (offset && page.data[0]?.id !== rows[offset].id)) break;
+      const checked = page.poolCheckRevision ?? -1;
+      if (offset && revision !== checked) changed = true;
+      revision = checked;
+      rows.push(...page.data.slice(offset ? 1 : 0));
+      if (page.data.length < limit || rows.length === total) {
+        if (total !== null && rows.length !== total) break;
+        // A swap within a page keeps both boundaries intact. The revision
+        // includes unrelated writes, so two matching reads also suffice.
+        if (!changed || (previous?.length === rows.length && previous.every((row, i) => row.id === rows[i].id))) {
+          return { rows, revision };
+        }
+        previous = rows;
+        break;
+      }
+    }
+  }
+  throw new Error("Pool data changed during pagination");
+}
 
 export function ActionRepository() {
   const { user } = useSession();
@@ -50,15 +92,18 @@ function RepositoryEditor() {
   currentSelection.current = selection;
   const lastSelection = useRef(selection);
   useEffect(() => { if (lastSelection.current !== selection) { lastSelection.current = selection; metadata.reload(); } }, [selection]);
-  const companies = useData(signal => allPages<Company>("companies", signal), user!.id);
+  const companies = useData(async signal => (await readPoolPages<Company>("companies", signal)).rows, user!.id, true, { refreshKey: refreshCount });
   const binding = requestedBinding ? data?.bindings.find(row => row.id === requestedBinding) : data?.bindings.find(row => row.id === data.binding_id) ?? data?.bindings.find(row => row.installation_id === data.repository.installation_id);
   const currentInstallation = !binding || binding.installation_id === data?.repository.installation_id;
   const currentBranch = branch ?? binding?.ref.replace(/^refs\/heads\//, "") ?? data?.repository.default_branch;
   const hasSetup = !!binding?.enabled && currentInstallation && (!branch || `refs/heads/${branch}` === binding.ref) && metadata.data?.branch === currentBranch;
   const historyParams = new URLSearchParams(params);
   if (binding) historyParams.set("binding", binding.id);
-  const canManagePool = !binding?.company_id || !!companies.data?.some(row => row.id === binding.company_id && row.my_permissions.includes("resources.manage") && row.my_permissions.includes("execution.run"));
-  const canManage = !!data?.repository.can_administer && canManagePool;
+  const canEditBinding = !binding?.company_id || !!companies.data?.some(row => row.id === binding.company_id && canManagePool(row));
+  const poolsReady = !companies.loading && !companies.error;
+  const checkingPoolAccess = !!binding?.company_id && !poolsReady;
+  const canToggle = binding && !busy && (binding.enabled || !(checkingPoolAccess || binding.active_runs));
+  const canManage = !!data?.repository.can_administer && canEditBinding;
   const setBranch = (value: string) => { setSaved(false); const next = new URLSearchParams(params); next.set("branch", value); setParams(next, { replace: true }); };
   const onSaved = (value: CIRoute, focusTarget: Element | null) => {
     if (!mounted.current) return;
@@ -73,7 +118,7 @@ function RepositoryEditor() {
     setSaved({ selection: JSON.stringify([value.ref.replace(/^refs\/heads\//, ""), value.id]), focusTarget }); metadata.reload();
   };
   async function toggle() {
-    if (!binding || toggling.current) return;
+    if (!canToggle || toggling.current) return;
     const focusTarget = document.activeElement;
     toggling.current = true; setBusy(true); setError(null); setSaved(false);
     try { onSaved(await api<CIRoute>(`github/routes/${binding.id}`, json("PATCH", { revision: binding.revision, enabled: !binding.enabled })), focusTarget); }
@@ -85,7 +130,7 @@ function RepositoryEditor() {
     <Heading index={`03 / ${t("actionsTag")}`} title={data?.repository.full_name ?? t("repositorySettings")}>{t("repositoryCatalogLead")}</Heading>
     <ErrorBox error={metadata.error} retry={refreshMetadata} />
     {!data ? metadata.loading && <Loading /> : <>
-      <div className="repository-settings-toolbar"><span className={`repository-state state-${data.state}`}>{t(connectionLabel[data.state])}</span><div className="form-actions">{hasSetup && <a className="button secondary compact" href="#workflow-setup">{t("bindingJumpToSetup")}</a>}<button className="button secondary compact" disabled={metadata.loading} onClick={reload}>{t("refresh")}</button>{data.bindings.length > 0 && <Link className="button secondary compact" to={`history?${historyParams}`}>{t("bindingHistory")}</Link>}{binding && (binding.enabled ? canManagePool : canManage && currentInstallation) && <button className="button secondary compact" disabled={busy || (!binding.enabled && binding.active_runs)} onClick={toggle}>{t(binding.enabled ? "bindingDisable" : "bindingEnable")}</button>}</div></div>
+      <div className="repository-settings-toolbar"><span className={`repository-state state-${data.state}`}>{t(connectionLabel[data.state])}</span><div className="form-actions">{hasSetup && <a className="button secondary compact" href="#workflow-setup">{t("bindingJumpToSetup")}</a>}<button className="button secondary compact" disabled={metadata.loading} onClick={reload}>{t("refresh")}</button>{data.bindings.length > 0 && <Link className="button secondary compact" to={`history?${historyParams}`}>{t("bindingHistory")}</Link>}{binding && (binding.enabled ? canEditBinding : canManage && currentInstallation) && <button className="button secondary compact" aria-disabled={!canToggle} onClick={toggle}>{t(binding.enabled ? "bindingDisable" : "bindingEnable")}</button>}</div></div>
       {data.last_run && <p className="field-help"><a className="repository-run-result" data-status={data.last_run.status} data-result={data.last_run.reason ?? data.last_run.status} href={data.last_run.job_url ?? data.last_run.url} target="_blank" rel="noreferrer">{data.last_run.github_job_id ? `${t("repositoryLastJob")} · ` : `${t("repositoryLastRun")}: `}{t(runLabel(data.last_run))} · {new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(data.last_run.created_at))}</a></p>}
       <ErrorBox error={error?.selection === selection ? error.failure : null} retry={refreshMetadata} conflict="bindingConflict" />
       {saved && <p role="status" className="binding-save-feedback">{t("bindingSaved")}</p>}
@@ -94,7 +139,9 @@ function RepositoryEditor() {
         {data.repository.can_administer && binding?.company_id && !companies.loading && !canManage && <p role="status" className="muted">{t("bindingPoolReadOnly")}</p>}
         {!currentInstallation && <p role="status" className="muted">{t("bindingOldInstallation")}</p>}
         {binding?.active_runs && <p role="status" className="muted">{t("bindingActiveHelp")}</p>}
-        {companies.loading ? <Loading /> : companies.error ? <ErrorBox error={companies.error} retry={companies.reload} /> : <BindingForm key={binding ? `${binding.id}/${binding.revision}` : `new/${repositoryId}`} metadata={data} binding={binding} companies={companies.data ?? []} branch={branch ?? binding?.ref.replace(/^refs\/heads\//, "") ?? data.repository.default_branch} onBranch={setBranch} onSaved={onSaved} busy={busy} setBusy={setBusy} refreshCount={refreshCount} readOnly={busy || !canManage || !currentInstallation || !!binding?.active_runs || metadata.loading || !!metadata.error} />}
+        <ErrorBox error={companies.error} retry={companies.reload} />
+        {companies.loading && !companies.data && <Loading />}
+        {companies.data && <BindingForm permissions={companies} key={binding ? `${binding.id}/${binding.revision}` : `new/${repositoryId}`} metadata={data} binding={binding} branch={branch ?? binding?.ref.replace(/^refs\/heads\//, "") ?? data.repository.default_branch} onBranch={setBranch} onSaved={onSaved} busy={busy} setBusy={setBusy} refreshCount={refreshCount} readOnly={!canManage || !currentInstallation || !!binding?.active_runs || metadata.loading || !!metadata.error} />}
       </section>
       {binding && <RunHistory binding={binding} refreshCount={refreshCount} />}
       {binding?.enabled && currentInstallation && (branch && `refs/heads/${branch}` !== binding.ref ? <p role="status" className="field-help">{t("bindingSaveToSetup")}</p> : hasSetup && <WorkflowSetup key={`${binding.id}/${binding.revision}/${binding.ref}/${refreshCount}`} binding={binding} workflows={data.workflows} focusFrom={saved ? saved.focusTarget : undefined} />)}
@@ -103,9 +150,11 @@ function RepositoryEditor() {
   </div>;
 }
 
-function BindingForm({ metadata, binding, companies, branch, onBranch, onSaved, busy, setBusy, readOnly, refreshCount }: { metadata: RepositoryConfiguration; binding?: CIRoute; companies: Company[]; branch: string; onBranch: (value: string) => void; onSaved: (value: CIRoute, focusTarget: Element | null) => void; busy: boolean; setBusy: (value: boolean) => void; readOnly: boolean; refreshCount: number }) {
+function BindingForm({ metadata, binding, permissions, branch, onBranch, onSaved, busy, setBusy, readOnly, refreshCount }: { metadata: RepositoryConfiguration; binding?: CIRoute; permissions: ReturnType<typeof useData<Company[]>>; branch: string; onBranch: (value: string) => void; onSaved: (value: CIRoute, focusTarget: Element | null) => void; busy: boolean; setBusy: (value: boolean) => void; readOnly: boolean; refreshCount: number }) {
   const { t } = useI18n();
   const { user } = useSession();
+  const { loading: checkingPermissions, reload: reloadPermissions } = permissions;
+  const companies = permissions.data ?? [];
   const [company, setCompany] = useState(binding?.company_id ?? "");
   const [computers, setComputers] = useState(binding?.computer_ids ?? []);
   const [profiles, setProfiles] = useState(binding?.workflow_profiles ?? {});
@@ -114,14 +163,63 @@ function BindingForm({ metadata, binding, companies, branch, onBranch, onSaved, 
   const [allWorkflows, setAllWorkflows] = useState(!binding || binding.workflow_paths?.length === 0);
   const [error, setError] = useState<unknown>(null);
   const inFlight = useRef(false);
-  const canReadComputers = !company || !!companies.find(row => row.id === company)?.my_permissions.includes("resources.read");
-  const inventory = useData(signal => canReadComputers ? allPages<Computer>(`computers?${company ? `company_id=${company}` : `user_id=${user!.id}`}`, signal) : Promise.resolve([]), `${user!.id}/${company}/${canReadComputers}/${refreshCount}`);
-  const options = inventory.data?.filter(row => row.runtime === COMPUTE_RUNTIME) ?? [];
-  const inventoryUnavailable = !canReadComputers || inventory.loading || !!inventory.error;
-  const unavailableComputers = inventoryUnavailable ? [] : [...computers, ...Object.values(profiles).flatMap(profile => profile.computer_ids ?? [])].filter(id => !options.some(row => row.id === id));
-  const pools = companies.filter(row => row.my_permissions.includes("resources.manage") && row.my_permissions.includes("execution.run") && row.my_permissions.includes("execution.read"));
+  const [forgottenIds, setForgottenIds] = useState(() => new Set<string>());
+  const selectedPool = companies.find(row => row.id === company);
+  const canReadComputers = !company || !!selectedPool?.my_permissions.includes("resources.read");
+  const pools = companies.filter(row => canManagePool(row) && row.my_permissions.includes("execution.read"));
+  const canUsePool = !company || pools.some(row => row.id === company);
+  const poolQuery = company ? `company_id=${company}` : `user_id=${user!.id}`;
+  const targets = selectedComputers(computers, profiles);
+  const lastInventory = useRef<{ pool: string; ids: Set<string>; revision: number; refreshCount: number } | null>(null);
+  const checkBinding = !canReadComputers && targets.length > 0 && canUsePool && company === binding?.company_id;
+  const inventory = useData(async signal => {
+    if (canReadComputers) {
+      const { rows, revision } = await readPoolPages<Computer>(`computers?${poolQuery}`, signal);
+      if (!signal.aborted) lastInventory.current = {
+        pool: poolQuery, revision, refreshCount, ids: new Set(rows.filter(row => row.runtime === COMPUTE_RUNTIME).map(row => row.id)),
+      };
+      return { computers: rows };
+    }
+    // Only saved targets can be checked without inventory access. An explicit
+    // refresh expires old observations about the draft so the server can
+    // validate a returning computer on save. Confirmed retirements stay final.
+    const known = lastInventory.current?.pool === poolQuery ? lastInventory.current : null;
+    if (known && known.refreshCount !== refreshCount) {
+      known.ids = new Set(targets);
+      known.refreshCount = refreshCount;
+    }
+    const saved = checkBinding && binding ? await withDeadline(signal, routeSignal =>
+      api<CIRoute & { unavailable_computer_ids?: string[] }>(`github/routes/${binding.id}`, { signal: routeSignal })) : null;
+    const checked = saved ? selectedComputers(saved.computer_ids, saved.workflow_profiles ?? {}) : [];
+    const unavailable = known ? targets.filter(id => !checked.includes(id) && !known.ids.has(id)) : [];
+    return { computers: [], unavailable: unavailable.concat(saved?.unavailable_computer_ids ?? []) };
+  }, `${user!.id}/${company}/${canReadComputers}/${checkBinding}/${refreshCount}`, true, { retainError: true });
+  useEffect(() => {
+    if (company && inventory.error instanceof ApiError && [403, 404].includes(inventory.error.status)) reloadPermissions();
+  }, [company, inventory.error, reloadPermissions]);
+  useRefreshWhileVisible(inventory.reload, canReadComputers || checkBinding, undefined, inventory.loading);
+  useRefreshWhileVisible(reloadPermissions, !canReadComputers, undefined, checkingPermissions);
+  useReloadOnComputerPoolChange(user!.id, ({ forgotten, computerId, assignment }) => {
+    if (forgotten) setForgottenIds(previous => new Set(previous).add(computerId));
+    const known = lastInventory.current;
+    if (company && assignment && known?.pool === poolQuery && assignment.revision > known.revision) {
+      if (assignment.companyId === company && assignment.assigned !== false) known.ids.add(computerId);
+      else known.ids.delete(computerId);
+    }
+    inventory.reload();
+  }, company || null);
+  const inventoryReadable = canReadComputers && !inventory.error;
+  const options = inventoryReadable ? inventory.data?.computers.filter(row => row.runtime === COMPUTE_RUNTIME && !forgottenIds.has(row.id)) ?? [] : [];
+  const inventoryUnavailable = !inventoryReadable || !inventory.data;
+  // A confirmed retirement is known even without inventory permission.
+  const unavailable = (id: string) => forgottenIds.has(id) || !!inventory.data?.unavailable?.includes(id) || (!inventoryUnavailable && !options.some(row => row.id === id));
+  const poolVerified = (!checkingPermissions && !permissions.error) || (!binding?.company_id && !company);
+  const verified = poolVerified && !!inventory.data && !inventory.loading && !inventory.error;
+  const selection = { computers: options, unavailable, inventoryUnavailable, verified };
+  const invalidSelection = targets.some(unavailable);
+  const canSave = !busy && !readOnly && canUsePool && verified && !invalidSelection && (allWorkflows || paths.length > 0);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (inFlight.current || readOnly || inventory.loading || inventory.error || unavailableComputers.length || (!allWorkflows && !paths.length)) return;
+    event.preventDefault(); if (inFlight.current || !canSave) return;
     const focusTarget = document.activeElement;
     const form = new FormData(event.currentTarget);
     const legacy = binding?.workflow_paths == null && !allWorkflows && paths.length === 1 && paths[0] === binding?.workflow_path;
@@ -146,7 +244,7 @@ function BindingForm({ metadata, binding, companies, branch, onBranch, onSaved, 
       firstInvalid.focus({ preventScroll: true });
       firstInvalid.scrollIntoView({ block: "center" });
     });
-  }} onChange={event => { const form = new FormData(event.currentTarget); setDefaults(previous => ({ ...previous, cpu_millis: Math.round(Number(form.get("cpu")) * 1000), memory_bytes: Math.round(Number(form.get("memory")) * GiB), disk_bytes: Math.round(Number(form.get("disk")) * GiB), preparation_seconds: Number(form.get("wait")), timeout_seconds: Math.round(Number(form.get("duration")) * 60) })); }} aria-busy={busy} className="repository-binding-form">
+  }} onChange={event => { const form = new FormData(event.currentTarget); setDefaults(previous => ({ ...previous, cpu_millis: Math.round(Number(form.get("cpu")) * 1000), memory_bytes: Math.round(Number(form.get("memory")) * GiB), disk_bytes: Math.round(Number(form.get("disk")) * GiB), preparation_seconds: Number(form.get("wait")), timeout_seconds: Math.round(Number(form.get("duration")) * 60) })); }} aria-busy={busy || inventory.loading || checkingPermissions} className="repository-binding-form">
     <fieldset disabled={busy || readOnly}>
       <fieldset className="binding-workflow-selection"><legend>{t("bindingWorkflows")}</legend><label className="binding-check"><input type="checkbox" checked={allWorkflows} onChange={event => setAllWorkflows(event.target.checked)} />{t("bindingAllWorkflows")}</label><p className="field-help">{t("bindingWorkflowsHelp")}</p>
         {!allWorkflows && <div className="binding-workflow-options">{Array.from(new Set([...metadata.workflows.map(row => row.path), ...paths])).map(path => <label className="binding-check" key={path}><input type="checkbox" checked={paths.includes(path)} onChange={event => setPaths(previous => event.target.checked ? [...previous, path] : previous.filter(value => value !== path))} />{path}</label>)}</div>}
@@ -162,18 +260,22 @@ function BindingForm({ metadata, binding, companies, branch, onBranch, onSaved, 
         <label className="field">{t("ciDisk")} · GiB<input name="disk" type="number" min="1" max="1024" step="any" defaultValue={(binding?.disk_bytes ?? 10 * GiB) / GiB} required /></label>
       </div>
       <ErrorBox error={inventory.error} retry={inventory.reload} />
-      {!inventory.loading && !inventory.error && unavailableComputers.length > 0 && <p role="status" className="field-help">{t("bindingComputersChanged")}</p>}
+      {!readOnly && !canUsePool && <p role="status" className="field-help">{t("bindingPoolReadOnly")}</p>}
+      {invalidSelection && <p role="status" className="field-help">{t("bindingComputersChanged")}</p>}
       <details className="binding-advanced"><summary>{t("bindingAdvanced")}</summary>
-        <label className="field">{t("ciComputers")}<Select aria-label={t("ciComputers")}  multiple value={computers} disabled={inventoryUnavailable || !options.length} onChange={event => setComputers(Array.from(event.target.selectedOptions, row => row.value))}>{options.map(row => <option value={row.id} key={row.id}>{row.name || row.id}</option>)}{computers.filter(id => !options.some(row => row.id === id)).map(id => <option key={id} value={id} disabled>{id} · {t(inventoryUnavailable ? "bindingComputerPreserved" : "bindingComputerUnavailable")}</option>)}</Select><small>{t("ciAnyComputer")}</small></label>
-        {canReadComputers && !inventory.loading && !inventory.error && !options.length && <p className="field-help">{t("ciNoComputers")}</p>}
-        {computers.length > 0 && <button type="button" className="text-button" onClick={() => setComputers([])}>{t("ciClearComputers")}</button>}
+        <ComputerSelection {...selection} selected={computers} onChange={setComputers} />
+        {canReadComputers && verified && !options.length && <p className="field-help">{t("ciNoComputers")}</p>}
         <div className="binding-form-grid"><label className="field">{t("bindingPreparation")}<input aria-label={t("bindingPreparation")} name="wait" type="number" min="10" max="300" defaultValue={binding?.preparation_seconds ?? 300} required /><small>{t("bindingPreparationHelp")}</small></label><label className="field">{t("bindingDuration")}<input name="duration" type="number" min="1" max="360" step="any" defaultValue={(binding?.timeout_seconds ?? 3600) / 60} required /></label></div>
       </details><p className="field-help">{t("ciCapacityPolicy")}</p>
-      <WorkflowProfiles profiles={profiles} onChange={setProfiles} defaults={{ ...defaults, computer_ids: computers }} workflows={metadata.workflows.filter(row => allWorkflows || paths.includes(row.path))} computers={options} inventoryReadable={canReadComputers} inventoryUnavailable={inventoryUnavailable} />
+      <WorkflowProfiles {...selection} profiles={profiles} onChange={setProfiles} defaults={{ ...defaults, computer_ids: computers }} workflows={metadata.workflows.filter(row => allWorkflows || paths.includes(row.path))} inventoryReadable={canReadComputers} />
       <ErrorBox error={error} conflict="bindingConflict" />
-      <button className="button primary" disabled={busy || inventory.loading || !!inventory.error || !!unavailableComputers.length || (!allWorkflows && !paths.length)}>{t(busy ? "waiting" : binding ? "bindingSave" : "repositoryConnect")}</button>
+      <button className="button primary" aria-disabled={!canSave} formNoValidate={!canSave}>{t(busy ? "waiting" : binding ? "bindingSave" : "repositoryConnect")}</button>
     </fieldset>
   </form>;
+}
+
+function selectedComputers(defaults: string[], profiles: Record<string, Partial<CIProfile>>) {
+  return defaults.concat(Object.values(profiles).flatMap(profile => profile.computer_ids ?? []));
 }
 
 function WorkflowSetup({ binding, workflows, focusFrom }: { binding: CIRoute; workflows: RepositoryConfiguration["workflows"]; focusFrom?: Element | null }) {

@@ -35,7 +35,10 @@ export function ComputePools() {
     return result.total ?? result.data.length;
   }, userId, true, { retainError: true });
   useRefreshWhileVisible(personal.reload);
-  useReloadOnComputerPoolChange(userId, personal.reload, null);
+  useReloadOnComputerPoolChange(userId, ({ forgotten }) => {
+    if (forgotten) personal.update(null);
+    personal.reload();
+  }, null);
   useReloadOnComputerPoolChange(userId, companies.reload);
   const availableCompanies = companies.data ?? [];
   const personalName = t("personalPool");

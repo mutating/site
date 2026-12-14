@@ -189,7 +189,7 @@ export function Organization({ memberSearchDrafts }: { memberSearchDrafts: Map<s
     });
   }, []);
   const currentCheck = check?.view === view ? check : null;
-  const state = usePoolRead<{ key: string; company: Company | null; check: CompanyCheck | null; poolCheckRevision?: number }>(
+  const state = usePoolRead<{ key: string; company: Company | null; check: CompanyCheck | null; poolCheckRevision?: number; staleCount?: boolean }>(
     async (signal) => {
       try {
         const { data: company, poolCheckRevision } = await withDeadline(signal, (lookupSignal) =>
@@ -232,7 +232,8 @@ export function Organization({ memberSearchDrafts }: { memberSearchDrafts: Map<s
   const company = lookup?.company?.id === companyId ? lookup.company : null;
   const membershipId = company?.my_membership_id;
   const reload = state.reload;
-  useReloadOnComputerPoolChange(userId, ({ assignment }) => {
+  useReloadOnComputerPoolChange(userId, ({ assignment, forgotten }) => {
+    if (forgotten) state.update(current => current && { ...current, staleCount: true });
     if (assignment?.companyId === companyId && assignment.membershipId) {
       const accepted = recordMembership({
         id: assignment.membershipId, revision: assignment.revision, resourcesRead: assignment.canRead,
@@ -392,6 +393,7 @@ export function Organization({ memberSearchDrafts }: { memberSearchDrafts: Map<s
         /> : <OrganizationContent
           key={`${companyId}/${membershipId}`}
           company={company}
+          computerCount={lookup?.staleCount ? undefined : company.computer_count}
           companyRevision={lookup?.poolCheckRevision}
           directorySearch={directorySearch}
           memberSearch={memberSearch}
@@ -454,6 +456,7 @@ export function Organization({ memberSearchDrafts }: { memberSearchDrafts: Map<s
 
 function OrganizationContent({
   company,
+  computerCount,
   companyRevision,
   directorySearch,
   memberSearch,
@@ -481,6 +484,7 @@ function OrganizationContent({
   onAccessRemoved,
 }: {
   company: Company;
+  computerCount?: number;
   companyRevision?: number;
   directorySearch: string;
   memberSearch: MemberSearch;
@@ -780,9 +784,9 @@ function OrganizationContent({
           setSettings(true);
         }}><Icon name="building" size={16} />{t("organizationSettings")}</button>}
       />
-      <PoolOverview state={resources} computerCount={company.computer_count} memberCount={teamCount} access={resourceAccess} />
+      <PoolOverview state={resources} computerCount={computerCount} memberCount={teamCount} access={resourceAccess} />
       <WidgetLayout className="organization-widgets" gap="var(--organization-gap)" primaryWeight={1.32}
-        lead={<PoolComputers state={resources} computerCount={company.computer_count} query={computersQuery.toString()}
+        lead={<PoolComputers state={resources} computerCount={computerCount} query={computersQuery.toString()}
           access={resourceAccess} onAccessError={checkResourceAccess} />}
         aside={<section className="organization-widget organization-people" aria-label={t("organizationTeam")}
             onFocus={keepOrganizationControlVisible} onPointerDownCapture={holdTeamLayout}>

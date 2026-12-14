@@ -14,10 +14,12 @@ from sqlalchemy import select, text
 from tests.platform.api.e2e.test_github import connect
 from throng_api.models import Artifact, CIReservation, FileRecord, GitHubAccount
 
+from .conftest import connect_device
 from .test_ci import ci_peer as ci_peer_fixture
 from .test_ci import github as github_fixture
 from .test_ci import powercell as powercell_fixture
 from .test_ci import reserve
+from .test_forget_computer import forget
 
 pytestmark = [
     pytest.mark.anyio,
@@ -1333,6 +1335,40 @@ async def test_workflow_discovery_excludes_reusable_jobs_that_cannot_run_on_a_po
     )
     assert response.status_code == 200
     assert response.json()["workflows"][0]["jobs"] == ["deploy"]
+
+
+async def test_binding_reports_only_unavailable_targets_after_forgetting_without_inventory_access(
+    api, other_api, catalog_peer, company, membership, github
+):
+    """An editor can repair explicit restrictions without reading the rest of the pool."""
+    first, second, retained, unrelated = (str(uuid4()) for _ in range(4))
+    for identifier in (first, second, retained, unrelated):
+        await connect_device(api, identifier, company_id=company["id"])
+    targets = {
+        "company_id": company["id"],
+        "computer_ids": sorted([first, retained]),
+        "workflow_profiles": {".github/workflows/ci.yml": {"computer_ids": [second]}},
+    }
+    binding = await create(api, **targets)
+    github.peer.user_id = 790
+    await connect(other_api)
+    permissions = ["execution.read", "execution.run", "resources.manage"]
+    change = await api.patch(
+        f"/v1/memberships/{membership['id']}", json={"permissions": permissions}
+    )
+    assert change.status_code == 200, change.text
+    endpoint = f"/v1/github/routes/{binding['id']}"
+    assert (await other_api.get(endpoint)).json() == binding
+    for identifier in (first, second, unrelated):
+        assert (await forget(api, identifier)).status_code == 204
+    rejected = await other_api.patch(
+        endpoint, json={"revision": 1, "configuration": policy(**targets, cpu_millis=3000)}
+    )
+    assert rejected.status_code == 404, rejected.text
+    assert (await other_api.get(endpoint)).json() == {
+        **binding,
+        "unavailable_computer_ids": sorted([first, second]),
+    }
 
 
 async def test_editing_can_select_a_real_computer_in_the_authorized_pool(

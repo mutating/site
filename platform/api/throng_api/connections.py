@@ -1,16 +1,18 @@
 """Power Cell connections keyed by the client installation UUID."""
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import UUID4
 from sqlalchemy import select
 
 from throng_api.benchmarks import archive_runs
 from throng_api.computers import (
     computer_for_user,
+    connected_to_account,
     has_unpooled_account_binding,
     retire_idle_computer,
 )
 from throng_api.database import current_revision
+from throng_api.execution import remember, replay
 from throng_api.models import (
     CPU_RESOURCE_ID,
     MEMORY_RESOURCE_ID,
@@ -20,15 +22,22 @@ from throng_api.models import (
     ConnectionState,
     utcnow,
 )
-from throng_api.powercell import detach_computer
-from throng_api.powercell_schemas import ComputerConnection, ConnectionAttempt, ConnectionRevision
+from throng_api.powercell import detach_computer, settle
+from throng_api.powercell_schemas import (
+    ComputerConnection,
+    ConnectionAttempt,
+    ConnectionRevision,
+    ForgetComputer,
+)
 from throng_api.resource_ledger import add_resource, change_resource, transfer_resources
 from throng_api.security import (
     access_token_scheme,
     authenticate,
+    check_installation,
     owner_access,
     owner_values,
     personal,
+    reserved_agent_key,
 )
 from throng_api.transport import ProtocolError
 from throng_api.workload_images import DEFAULT_POWERCELL_GUEST, IMAGE_ALIASES, POWERCELL_GUESTS
@@ -40,7 +49,17 @@ public_router = APIRouter(tags=["Power Cell capabilities"])
 
 
 @public_router.get("/v1/agent-capabilities")
-async def capabilities():
+async def capabilities(
+    request: Request,
+    response: Response,
+    installation: UUID4 | None = Header(default=None, alias="X-PowerCell-Installation"),
+):
+    # A reinstalled app may derive an ID that was itself forgotten. An active
+    # installation and an unknown ID must return identical capabilities.
+    response.headers["Cache-Control"] = "no-store"
+    if installation is not None:
+        async with request.app.state.db.read() as session:
+            check_installation(await session.get(ConnectionState, str(installation)))
     return {
         "protocol_version": 1,
         "extensions": [
@@ -63,6 +82,7 @@ async def capabilities():
 async def connection_state(session, computer_id):
     computer = await session.get(Computer, computer_id)
     state = await session.get(ConnectionState, computer_id)
+    check_installation(state)
     if state is None:
         # An existing Power Cell registration must have its own connection state.
         if computer is not None and (
@@ -161,6 +181,8 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         user_id = personal(principal)
         identifier = str(computer_id)
         computer, state, credential = await connection_state(session, identifier)
+        if await reserved_agent_key(session, data.credential_hash, assigning_to=identifier):
+            raise ProtocolError("credential_retired", "Generate a new agent credential")
         reject_future_revision(data.expected_revision, state.revision)
         if (
             credential is not None
@@ -241,6 +263,7 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
         if owner is None:
             computer.unassigned_pool_revision = pool_revision
         computer.deleted_at = None
+        state.credential_hash = data.credential_hash
         state.advance(cancellable=True)
         session.add(state)
         computer.reset_capacity_report()
@@ -278,3 +301,40 @@ async def connect_computer(computer_id: UUID4, data: ComputerConnection, request
             )
         )
         return {"computer_id": identifier}
+
+
+@router.post("/connected-computers/{computer_id}/forget", status_code=204)
+async def forget_computer(
+    computer_id: UUID4, data: ForgetComputer, request: Request, idempotency_key: str = Header()
+):
+    """Permanently retire this installation, even when its pool is no longer readable."""
+    identifier = str(computer_id)
+    async with request.app.state.db.write() as session:
+        principal = await authenticate(session, request, "manage")
+        account = personal(principal)
+        operation = "forget_computer"
+        payload = {"computer_id": identifier, "expected_revision": data.expected_revision}
+        if await replay(session, principal.key, operation, idempotency_key, payload):
+            return
+        computer = await session.scalar(
+            connected_to_account(account).where(Computer.id == identifier)
+        )
+        if computer is None:
+            raise HTTPException(404, "Connected computer not found")
+        state = await session.get(ConnectionState, identifier)
+        if state is None:
+            state = ConnectionState(computer_id=identifier, revision=0)
+            session.add(state)
+        if state.revision != data.expected_revision:
+            raise ProtocolError("computer_connection_changed", "Computer connection has changed")
+        now = request.app.state.clock()
+        credential = await session.scalar(
+            select(AgentCredential.token_hash).where(AgentCredential.computer_id == identifier)
+        )
+        state.credential_hash = credential or state.credential_hash
+        state.forgotten_at = now
+        await settle(session, computer, now, "computer_forgotten")
+        await archive_runs(session, identifier, state.revision or 1)
+        await retire_idle_computer(session, computer, now, account)
+        state.advance()
+        remember(session, principal.key, operation, idempotency_key, payload, identifier)

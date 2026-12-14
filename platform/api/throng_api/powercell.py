@@ -50,8 +50,10 @@ from throng_api.security import (
     authenticate,
     authenticated_agent,
     bearer,
+    check_installation,
     digest,
     owner_access,
+    reject_forgotten_agent,
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
@@ -225,6 +227,8 @@ async def recover_unbind(
     async with request.app.state.db.write() as session:
         principal = await authenticate(session, request, "manage")
         payload = data.model_dump(mode="json", exclude_none=True)
+        state = await session.get(ConnectionState, str(computer_id))
+        check_installation(state)
         operation = f"owner_unbind:{computer_id}"
         # A response lost during recovery must remain recoverable after a fresh login.
         identity = digest("powercell.owner-recovery.v1:" + principal.key)
@@ -235,7 +239,6 @@ async def recover_unbind(
             return previous
         identifier = str(computer_id)
         response = {"unbound": True, "computer_id": identifier}
-        state = await session.get(ConnectionState, identifier)
         if state is None:
             if data.protocol_version is not None or data.expected_revision is not None:
                 raise ProtocolError(
@@ -286,6 +289,7 @@ async def disconnect(data: Disconnect, request: Request, idempotency_key: str = 
 async def unbind(data: Cleanup, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
         payload = data.model_dump(mode="json")
+        await reject_forgotten_agent(session, request)
         previous = await mutation_replay(session, request, "unbind", idempotency_key, payload)
         if previous:
             # Only this operation accepts its revoked credential, for this exact request.

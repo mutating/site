@@ -29,7 +29,11 @@ export function Organizations() {
   const query = params.get("q") || "";
   const page = organizationPage(params);
   const state = useOrganizationDirectory(userId, query, page);
-  useReloadOnComputerPoolChange(userId, state.reload);
+  useReloadOnComputerPoolChange(userId, ({ forgotten }) => {
+    // The device may have moved since the confirmation dialog opened.
+    if (forgotten) state.invalidateCounts();
+    state.reload();
+  });
   useRefreshWhileVisible(state.reload);
   const activeView = useRef<{ userId: string; locationKey: string } | null>(null);
   useLayoutEffect(() => {
@@ -149,7 +153,7 @@ export function Organizations() {
         keyboard && focusWasInRow && focusLost
           ? nextFocusTarget(invitation)
           : null;
-      state.remove(invitation.company_id);
+      state.removeInvitation(invitation.id);
       setMessage(
         kind === "accept" ? "invitationAccepted" : "invitationDeclined",
       );
@@ -172,7 +176,7 @@ export function Organizations() {
           keyboard && focusWasInRow && focusLost
             ? { kind: "directory" }
             : null;
-        state.remove(invitation.company_id);
+        state.removeInvitation(invitation.id);
         state.reload();
       } else if (keyboard && focusWasInRow && focusLost) {
         pendingFocus.current = {
@@ -290,7 +294,7 @@ export function Organizations() {
                   }
                   avatarPath={pending ? null : organizationImagePath(entry.company, "avatar")}
                   memberCount={row.member_count}
-                  computerCount={entry.computerCount}
+                  computerCount={state.data?.staleCounts ? null : entry.computerCount}
                   invited={pending}
                 />
               );

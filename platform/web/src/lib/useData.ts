@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export function useRefreshWhileVisible(reload: () => void, enabled = true, refreshMs = 60_000) {
+export function useRefreshWhileVisible(reload: () => void, enabled = true, refreshMs = 60_000, loading = false) {
+  const pending = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => { if (document.visibilityState === "visible") reload(); };
-    const timer = window.setInterval(refresh, refreshMs);
+    if (!enabled) {
+      pending.current = false;
+      return;
+    }
+    // Finish long paginated reads before acting on a wake-up. A periodic
+    // timer alone must never keep a slow inventory in a permanent reload.
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      pending.current = loading;
+      if (!loading) reload();
+    };
+    if (pending.current) refresh();
+    const timer = loading ? undefined : window.setInterval(refresh, refreshMs);
     window.addEventListener("focus", refresh);
     window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -14,7 +25,7 @@ export function useRefreshWhileVisible(reload: () => void, enabled = true, refre
       window.removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [enabled, refreshMs, reload]);
+  }, [enabled, refreshMs, reload, loading]);
 }
 
 export function useData<T>(

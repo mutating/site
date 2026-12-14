@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { ErrorBox, Heading, Icon } from "../components/UI";
 import { api } from "../lib/api";
-import { useComputeCompanies } from "../lib/compute";
+import { useComputeCompanies, useReloadOnComputerPoolChange } from "../lib/compute";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { ConnectedComputerPage } from "../lib/types";
@@ -18,6 +18,10 @@ export function Compute() {
     { retainError: true },
   );
   useRefreshWhileVisible(computers.reload);
+  useReloadOnComputerPoolChange(user!.id, ({ forgotten }) => {
+    if (forgotten) computers.update(null);
+    computers.reload();
+  });
   const format = (value?: number) => value?.toLocaleString(locale) ?? "—";
   const data = computers.error ? null : computers.data;
   const total = data?.total;

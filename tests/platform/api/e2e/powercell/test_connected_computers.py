@@ -82,6 +82,7 @@ async def test_inventory_is_account_scoped_and_reports_leases(
         "pool": {"company_id": None, "name": None},
         "pool_membership_id": None,
         "pool_revision": 0,
+        "connection_revision": 1,
         "can_move": True,
     }
     assert computer["id"] != session["computer_id"]

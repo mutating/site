@@ -51,6 +51,13 @@ test("React pagination clamps the window and disables the edges", () => {
   assert.match(outside, /aria-label="Далее" disabled=""/);
 });
 
+test("React pagination marks each paused button as unavailable without blurring it", () => {
+  const paused = render({ onPageChange: null });
+  assert.equal((paused.match(/<button [^>]*aria-disabled="true"/g) ?? []).length, 7);
+  assert.doesNotMatch(paused, / disabled=""/);
+  assert.doesNotMatch(render(), /aria-disabled/);
+});
+
 test("React pagination accepts a custom window, format and skin", () => {
   const html = render({
     page: 5,
