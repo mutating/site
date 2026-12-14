@@ -15,6 +15,7 @@ async function mockConnected(page: Page, total = TOTAL) {
     pool: null,
     pool_membership_id: null,
     pool_revision: 0,
+    connection_revision: 1,
     can_move: true,
     transfer_pending: false,
   }));

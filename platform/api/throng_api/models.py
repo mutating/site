@@ -523,6 +523,9 @@ class ConnectionState(Base):
     revision: Mapped[int] = mapped_column(BigInteger)
     cancellable: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
+    forgotten_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    credential_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+
     def advance(self, *, cancellable: bool = False) -> None:
         """Start the next revision and retire requests addressed to this one."""
         self.revision += 1

@@ -56,6 +56,10 @@ class ComputerConnection(ComputerCreate, ConnectionAttempt):
         return self
 
 
+class ForgetComputer(Input):
+    expected_revision: int = Field(ge=0, le=2**63 - 2, strict=True)
+
+
 class ConnectionRevision(Input):
     revision: int
     connected: bool

@@ -2,8 +2,9 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import UUID4
 from sqlalchemy import String, and_, cast, delete, func, or_, select, true, union_all, update
 from sqlalchemy.orm import aliased, load_only
 
@@ -58,6 +59,7 @@ from throng_api.security import (
     access_token_scheme,
     authenticate,
     authenticated_snapshot,
+    check_installation,
     company_access,
     digest,
     hash_password,
@@ -132,7 +134,7 @@ async def create_user(data: UserCreate, request: Request):
         return await saved(session, User(**values))
 
 
-async def issue_login(data: Login, request: Request):
+async def issue_login(data: Login, request: Request, installation: UUID4 | None = None):
     async with request.app.state.db.read() as session:
         identifier = data.login.casefold()
         user = await session.scalar(
@@ -147,6 +149,8 @@ async def issue_login(data: Login, request: Request):
         user = await session.get(User, user_id)
         if not user or user.password_hash != encoded:
             raise HTTPException(401, "Credentials changed; retry login")
+        if installation is not None:
+            check_installation(await session.get(ConnectionState, str(installation)))
         now = request.app.state.clock()
         raw = secret("thr_")
         token = LoginSession(
@@ -165,8 +169,12 @@ async def issue_login(data: Login, request: Request):
 
 
 @public_router.post("/auth/login", response_model=out.Login)
-async def login(data: Login, request: Request):
-    issued, _ = await issue_login(data, request)
+async def login(
+    data: Login,
+    request: Request,
+    installation: UUID4 | None = Header(default=None, alias="X-PowerCell-Installation"),
+):
+    issued, _ = await issue_login(data, request, installation)
     return issued
 
 

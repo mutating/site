@@ -182,6 +182,7 @@ const messages = {
   ciComputers: ["Конкретные компьютеры", "Specific computers"],
   ciAnyComputer: ["Без выбора — любой подходящий компьютер пула. Можно выбрать несколько.", "Leave empty to use any suitable computer in the pool. Multiple selection is supported."],
   ciClearComputers: ["Использовать любой компьютер", "Use any computer"],
+  ciRemoveUnavailable: ["Убрать недоступные компьютеры", "Remove unavailable computers"],
   ciAllComputers: ["Любой подходящий компьютер пула", "Any suitable computer in the pool"],
   ciNoComputers: ["В пуле пока нет компьютеров. Привязку можно создать заранее; для запуска понадобится свободный компьютер.", "This pool has no computers yet. You can create a binding now; a run will need an available computer."],
   ciDisk: ["Диск", "Disk"],
@@ -603,6 +604,19 @@ const messages = {
   ],
   computers: ["Компьютеры", "Computers"],
   computer: ["Компьютер", "Computer"],
+  computerPoolRestricted: [
+    "Нет доступа к данным пула. Устройство по-прежнему подключено к вашему аккаунту.",
+    "You no longer have access to the pool details. This device is still connected to your account.",
+  ],
+  forgetComputer: ["Забыть устройство", "Forget device"],
+  forgetComputerWarning: [
+    "Устройство исчезнет из аккаунта и всех пулов. Активные задачи остановятся. При следующей связи с сервером приложение сменит ID устройства и запросит вход. Бенчмарки потребуется пройти заново.",
+    "This device will disappear from your account and all pools. Active tasks will stop. The app will ask you to sign in the next time it contacts the server. The device will get a new ID and will need to run benchmarks again.",
+  ],
+  forgetComputerConflict: [
+    "Подключение изменилось. Закройте окно и обновите страницу устройства.",
+    "The connection has changed. Close this dialog and refresh the device page.",
+  ],
   computerDetails: ["О компьютере", "Computer details"],
   computerId: ["ID компьютера", "Computer ID"],
   operatingSystem: ["Операционная система", "Operating system"],

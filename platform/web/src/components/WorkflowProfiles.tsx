@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n, type MessageKey } from "../lib/i18n";
 import type { CIProfile } from "../lib/github";
 import type { Computer } from "../lib/types";
@@ -20,13 +20,48 @@ function NumericOverride({ field, path, value, inherited, onChange }: { field: N
   return <label className="field">{t(field.label)}{field.key === "memory_bytes" || field.key === "disk_bytes" ? " · GiB" : ""}<input aria-label={`${t(field.label)} · ${path}`} type="number" min={field.min} max={field.max} step={field.step} value={draft} placeholder={String(inherited / field.unit)} onChange={event => { setDraft(event.target.value); onChange(event.target.value === "" ? undefined : Math.round(Number(event.target.value) * field.unit)); }} /><small>{t("bindingProfileInherited")}: {inherited / field.unit}</small></label>;
 }
 
-export function WorkflowProfiles({ profiles, onChange, defaults, workflows, computers, inventoryUnavailable, inventoryReadable }: {
+type Inventory = {
+  computers: Computer[];
+  unavailable: (id: string) => boolean;
+  inventoryUnavailable: boolean;
+  verified: boolean;
+};
+
+export function ComputerSelection({ computers, unavailable, inventoryUnavailable, verified, selected, onChange, path }: Inventory & {
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  path?: string;
+}) {
+  const { t } = useI18n();
+  const remaining = selected.filter(id => !unavailable(id));
+  const label = t("ciComputers");
+  const disabled = inventoryUnavailable || !computers.length;
+  const field = useRef<HTMLLabelElement>(null);
+  const restoreOnRemoval = useCallback((button: HTMLButtonElement | null) => () => {
+    if (button === document.activeElement) field.current?.control?.focus();
+  }, []);
+  return <>
+    <label className="field" ref={field}>{label}
+      <Select multiple aria-label={path ? `${label} · ${path}` : label} value={selected}
+        aria-disabled={disabled} tabIndex={disabled ? -1 : undefined}
+        onChange={event => !disabled && onChange(Array.from(event.target.selectedOptions, row => row.value))}>
+        {computers.map(row => <option key={row.id} value={row.id}>{row.name || row.id}</option>)}
+        {selected.filter(id => !computers.some(row => row.id === id)).map(id =>
+          <option key={id} value={id} disabled>{id} · {t(unavailable(id) ? "bindingComputerUnavailable" : "bindingComputerPreserved")}</option>)}
+      </Select><small>{t("ciAnyComputer")}</small>
+    </label>
+    {remaining.length > 0 && remaining.length < selected.length &&
+      <button ref={restoreOnRemoval} type="button" className="text-button" aria-disabled={!verified}
+        onClick={() => verified && onChange(remaining)}>{t("ciRemoveUnavailable")}</button>}
+    {selected.length > 0 && <button type="button" className="text-button" onClick={() => onChange([])}>{t("ciClearComputers")}</button>}
+  </>;
+}
+
+export function WorkflowProfiles({ profiles, onChange, defaults, workflows, inventoryReadable, ...inventory }: Inventory & {
   profiles: Record<string, Partial<CIProfile>>;
   onChange: (value: Record<string, Partial<CIProfile>>) => void;
   defaults: CIProfile;
   workflows: { path: string; name: string }[];
-  computers: Computer[];
-  inventoryUnavailable: boolean;
   inventoryReadable: boolean;
 }) {
   const { t } = useI18n();
@@ -56,7 +91,10 @@ export function WorkflowProfiles({ profiles, onChange, defaults, workflows, comp
       <div className="binding-form-grid binding-resource-grid">{fields.slice(0, 3).map(field => <NumericOverride key={field.key} field={field} path={path} value={profile[field.key]} inherited={defaults[field.key]} onChange={value => update(path, field.key, value)} />)}</div>
       <div className="binding-form-grid">{fields.slice(3).map(field => <NumericOverride key={field.key} field={field} path={path} value={profile[field.key]} inherited={defaults[field.key]} onChange={value => update(path, field.key, value)} />)}</div>
       <label className="binding-check"><input type="checkbox" checked={profile.computer_ids !== undefined} onChange={event => update(path, "computer_ids", event.target.checked ? [] : undefined)} />{t("bindingProfileComputers")}</label>
-      {profile.computer_ids !== undefined ? <><label className="field">{t("ciComputers")}<Select multiple aria-label={`${t("ciComputers")} · ${path}`} value={profile.computer_ids} disabled={inventoryUnavailable || !computers.length} onChange={event => update(path, "computer_ids", Array.from(event.target.selectedOptions, row => row.value))}>{computers.map(row => <option key={row.id} value={row.id}>{row.name || row.id}</option>)}{profile.computer_ids.filter(id => !computers.some(row => row.id === id)).map(id => <option key={id} value={id} disabled>{id} · {t(inventoryUnavailable ? "bindingComputerPreserved" : "bindingComputerUnavailable")}</option>)}</Select><small>{t("ciAnyComputer")}</small></label>{profile.computer_ids.length > 0 && <button type="button" className="text-button" onClick={() => update(path, "computer_ids", [])}>{t("ciClearComputers")}</button>}{!inventoryUnavailable && profile.computer_ids.some(id => !computers.some(row => row.id === id)) && <p role="status" className="field-help">{t("bindingComputersChanged")}</p>}</> : <p className="field-help">{t("bindingProfileInheritedComputers")}</p>}
+      {profile.computer_ids !== undefined ? <>
+        <ComputerSelection {...inventory} path={path} selected={profile.computer_ids} onChange={ids => update(path, "computer_ids", ids)} />
+        {profile.computer_ids.some(inventory.unavailable) && <p role="status" className="field-help">{t("bindingComputersChanged")}</p>}
+      </> : <p className="field-help">{t("bindingProfileInheritedComputers")}</p>}
     </fieldset>)}
   </section>;
 }

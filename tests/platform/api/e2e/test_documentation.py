@@ -65,7 +65,7 @@ def test_powercell_guide_documents_replay_and_reconnection():
     guide = path.read_text()
     rollout = " ".join(guide.rsplit("\n## ", 1)[1].split())
     assert "powercell.connection.v2" in rollout
-    assert "revision `0037`" in rollout
+    assert "revision `0040`" in rollout
     assert "using the same installation UUID" in rollout
     content = " ".join(guide.split())
     assert "A retry with the same account, key and original revision" in content
@@ -88,7 +88,7 @@ def test_powercell_rollout_explains_which_computers_and_ci_routes_need_attention
     receipts, and unresolved CI selections need an administrator choice.
     """
     rollout = powercell_rollout()
-    assert "миграция `0037` применена" in rollout
+    assert "миграция `0040` применена" in rollout
     assert "миграция `0033` следует за опубликованной ревизией `0029`" in rollout
     assert "сохранённая привязка уже использует установочный UUID как ID компьютера" in rollout
     assert "поддерживаемую ревизию подключения" in rollout
@@ -325,3 +325,11 @@ async def test_documented_binary_uploads_match_real_file_transfers(
     response = await agent_api.get(f"/agent/v1/artifacts/{artifact['id']}/content")
     assert response.headers["content-type"] == "application/octet-stream"
     assert response.content == b"initial state"
+
+
+def test_forget_is_documented_separately_from_unbind():
+    """Keep the account action, recovery signal and reinstall header in the protocol guide."""
+    guide = (ROOT / "platform/api/docs/powercell.md").read_text()
+    assert "POST /v1/connected-computers/{computer_id}/forget" in guide
+    assert "computer_forgotten" in guide
+    assert "X-PowerCell-Installation" in guide

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Pagination } from "@mutating/ui/react";
 import { ComputerInventoryRow } from "../components/ComputerInventoryRow";
+import { displacedComputer, useComputerRowGesture } from "../components/OrganizationResources";
 import { request, allPages, ApiError, withDeadline } from "../lib/api";
 import { computerAvailability } from "../lib/computerAvailability";
 import { poolLabel, poolPath, revealFocusedComputeControl, useReloadOnComputerPoolChange } from "../lib/compute";
@@ -50,6 +51,7 @@ export function PoolComputers() {
   const queryKey = query.toString();
   const title = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const pressedLink = useRef<HTMLElement | null>(null);
   const pagination = useRef<HTMLElement>(null);
   const currentPageButton = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -60,13 +62,19 @@ export function PoolComputers() {
       savedFocus.current = { key: queryKey, element };
     }
   };
-  const state = useData<{ data: Computer[]; total: number | null; queryKey: string; poolCheckRevision?: number }>(
+  const state = useData<{ data: Computer[]; total: number | null; queryKey: string; poolCheckRevision?: number; pageStale?: boolean; displaced?: Computer }>(
     async (signal) => {
       const read = (listSignal: AbortSignal) => request<Computer[]>(
-        `computers?${queryKey}`, { signal: listSignal },
+        `computers?${queryKey}`, { signal: listSignal, retries: recheckingPage ? 0 : undefined },
       );
       try {
         const result = companyId ? await withDeadline(signal, read) : await read(signal);
+        const displaced = await displacedComputer(pressedLink.current, signal, result.data, result.total, async id => {
+          const scope = new URLSearchParams(queryKey);
+          scope.delete("offset");
+          scope.set("computer_id", id);
+          return (await request<Computer[]>(`computers?${scope}`, { signal, retries: 0 })).data;
+        });
         if (!signal.aborted) {
           rememberFocus();
           if (companyId) {
@@ -76,7 +84,7 @@ export function PoolComputers() {
           }
           setLostCompanyId((id) => id === companyId ? null : id);
         }
-        return { ...result, queryKey };
+        return { ...result, queryKey, displaced };
       } catch (error) {
         if (!signal.aborted) {
           rememberFocus();
@@ -111,31 +119,33 @@ export function PoolComputers() {
       state.reload();
     }
   });
-  useReloadOnComputerPoolChange(viewer, ({ computerId, assignment }) => {
-    if (!assignment || (!companyId && userId !== viewer)) {
-      state.reload();
-      return;
-    }
+  useReloadOnComputerPoolChange(viewer, ({ computerId, assignment, forgotten }) => {
     const member = verifiedMembership.current;
-    const checksOrganization = !!companyId && companyId === assignment.companyId && !!assignment.membershipId;
+    const checksOrganization = assignment && !!companyId && companyId === assignment.companyId && !!assignment.membershipId;
     const newerAccess = checksOrganization && (member?.companyId !== companyId || member.revision === undefined ||
       member.revision < assignment.revision);
     if (newerAccess) {
       verifiedMembership.current = { companyId, membershipId: assignment.membershipId!, revision: assignment.revision };
     }
     const hidesOrganization = newerAccess && !assignment.canRead;
-    const leavesScope = assignment.companyId !== companyId || !companyId && (!assignment.canRead || assignment.assigned === false);
+    const leavesScope = forgotten || assignment && (companyId || userId === viewer) &&
+      (assignment.companyId !== companyId || !companyId && (!assignment.canRead || assignment.assigned === false));
     if (hidesOrganization || leavesScope) {
       rememberFocus();
       state.update((current) => {
         if (!current || current.queryKey !== queryKey ||
-            current.poolCheckRevision !== undefined && current.poolCheckRevision >= assignment.revision) return current;
+            assignment && current.poolCheckRevision !== undefined && current.poolCheckRevision >= assignment.revision) return current;
         if (hidesOrganization) return null;
         const remaining = current.data.filter((computer) => computer.id !== computerId);
-        return remaining.length === current.data.length ? current : {
+        const removed = current.data.length - remaining.length;
+        const displaced = current.displaced?.id === computerId ? undefined : current.displaced;
+        if (!removed && !forgotten && displaced === current.displaced) return current;
+        return {
           ...current,
+          displaced,
           data: remaining,
-          total: current.total === null ? null : Math.max(0, current.total - 1),
+          pageStale: current.pageStale || forgotten,
+          total: current.total === null ? null : Math.max(0, current.total - removed),
         };
       });
     }
@@ -143,7 +153,9 @@ export function PoolComputers() {
   }, companyId);
   useRefreshWhileVisible(state.reload);
   // A response from the preceding page must not correct a newer URL.
-  const data = state.data?.queryKey === queryKey ? state.data : null;
+  const current = state.data?.queryKey === queryKey ? state.data : null;
+  const { held, visibleError, holdRowLink } = useComputerRowGesture(queryKey, current, state.error, rememberFocus, pressedLink);
+  const data = held ?? current;
   useLayoutEffect(() => {
     const previous = savedFocus.current;
     savedFocus.current = null;
@@ -154,7 +166,7 @@ export function PoolComputers() {
     if (focused !== document.body && focused !== element) return;
     const fallback = pagination.current?.contains(element) ? currentPageButton.current : title.current;
     fallback?.focus();
-  }, [data, state.error, queryKey]);
+  }, [data, visibleError, queryKey]);
   const updatePage = (value: number) => {
     const next = new URLSearchParams(params);
     next.set("page", String(value));
@@ -162,10 +174,12 @@ export function PoolComputers() {
   };
   const totalPages = Math.max(1, Math.ceil((data?.total || 0) / 10));
   const outsidePages = !!data && page > totalPages;
+  const recheckingPage: boolean = !!current?.pageStale;
+  const verifyEmptyPage = page > 1 && recheckingPage && !current?.data.length;
   const previousPage = useRef(page);
   const firstRow = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (!state.loading && !state.error && outsidePages) {
+    if (outsidePages && !state.loading && (verifyEmptyPage || !state.error)) {
       const next = new URLSearchParams(params);
       next.set("page", String(totalPages));
       navigate({ search: next.toString(), hash: location.hash }, {
@@ -173,7 +187,7 @@ export function PoolComputers() {
         state: location.hash === "#main" ? { ...location.state, keepScroll: true } : location.state,
       });
     }
-  }, [state.loading, state.error, outsidePages, totalPages, params, navigate, location.hash, location.state]);
+  }, [outsidePages, verifyEmptyPage, state.loading, state.error, totalPages, params, navigate, location.hash, location.state]);
   useEffect(() => {
     if (!data || outsidePages || previousPage.current === page) return;
     previousPage.current = page;
@@ -207,25 +221,27 @@ export function PoolComputers() {
       <Heading title={t("computers")} titleRef={title}>
         {t(showAll ? (companyId ? "allOrganizationComputers" : "allPersonalComputers") : "onlineOnly")}
       </Heading>
-      <ErrorBox error={state.error} retry={state.reload} retryRef={retry} />
+      <ErrorBox error={visibleError} retry={state.reload} retryRef={retry} />
       {(!state.error && (outsidePages || !data)) ? (
         <Loading />
       ) : (
         data && !outsidePages && (
           <>
-            <div ref={list} className="connected-computers" aria-busy={state.loading} onFocus={revealFocusedComputeControl}>
+            <div ref={list} className="connected-computers" aria-busy={state.loading} onFocus={revealFocusedComputeControl}
+              onPointerDownCapture={holdRowLink}>
               {data.data.length > 0 ? (
                 <section className="connected-computer-group" aria-label={t("computers")}>
                   <ul>
                     {data.data.map((computer, index) => {
+                      const hidden = held && current?.displaced?.id !== computer.id && !current?.data.some(row => row.id === computer.id);
                       const { status } = computerAvailability(computer);
-                      return <ComputerInventoryRow key={computer.id} computer={computer} host={computer}
+                      return <ComputerInventoryRow key={computer.id} computer={computer} host={computer} hidden={hidden}
                         rowRef={index === 0 ? firstRow : undefined} online={status === "online"}
                         status={t(status === "offline" ? "connectionOffline" : status)}
                         piEquivalent={computer.pi_equivalent}
                         to={{ pathname: `/compute/computers/${encodeURIComponent(computer.id)}`, search: params.toString() }}
                         state={navigationState}
-                        pool={<Link className="connected-pool-link" to={backPath} state={navigationState}>{label}</Link>}
+                        pool={<Link className="connected-pool-link" data-computer-control="pool" to={backPath} state={navigationState}>{label}</Link>}
                       />;
                     })}
                   </ul>
@@ -238,13 +254,14 @@ export function PoolComputers() {
                   {!showAll && t("noComputersLead")}
                 </Empty>
               )}
-              <Pagination page={page} pages={totalPages} onPageChange={updatePage}
-                range={<>{t("page")} {page.toLocaleString(locale)} {t("of")} {totalPages.toLocaleString(locale)}</>}
+              {(!data.pageStale || !state.error) && <Pagination page={page} pages={totalPages}
+                onPageChange={data.pageStale ? null : updatePage}
+                range={data.pageStale ? t("loading") : <>{t("page")} {page.toLocaleString(locale)} {t("of")} {totalPages.toLocaleString(locale)}</>}
                 labels={{ navigation: t("page"), previous: t("previous"), next: t("next"), page: t("page") }}
                 formatNumber={(value) => value.toLocaleString(locale)}
                 className="pagination connected-pagination" buttonClassName="button secondary compact"
                 navRef={pagination} currentRef={currentPageButton}
-              />
+              />}
             </div>
           </>
         )

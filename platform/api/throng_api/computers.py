@@ -173,6 +173,7 @@ async def list_connected_computers(
                 Membership.id,
                 Membership.role,
                 Membership.permissions,
+                ConnectionState.revision,
             )
             .outerjoin(
                 Membership,
@@ -182,6 +183,7 @@ async def list_connected_computers(
                 ),
             )
             .outerjoin(Company, Company.id == Membership.company_id)
+            .outerjoin(ConnectionState, ConnectionState.computer_id == Computer.id)
             .options(raiseload(Computer.resources))
             .order_by(Computer.created_at, Computer.id)
             .limit(limit)
@@ -196,6 +198,7 @@ async def list_connected_computers(
             membership_id,
             role,
             permissions,
+            connection_revision,
         ) in rows:
             pool = None
             can_move = False
@@ -228,6 +231,7 @@ async def list_connected_computers(
                     "pool": pool,
                     "pool_membership_id": membership_id,
                     "pool_revision": revision,
+                    "connection_revision": connection_revision or 0,
                     "can_move": can_move and "manage" in principal.scopes,
                 }
             )
@@ -651,11 +655,21 @@ async def list_computers(
         return rows
 
 
-@router.get("/computers/{computer_id}", response_model=out.ComputerDetails)
+@router.get(
+    "/computers/{computer_id}",
+    response_model=out.ComputerSnapshot,
+    response_model_exclude_unset=True,
+)
 async def get_computer(computer_id: UUID, request: Request, response: Response):
     async with authenticated_snapshot(request) as (session, principal):
         computer = await computer_for_user(session, principal, computer_id, response=response)
-        return computer_view(computer, request.app.state.clock())
+        details = computer_view(computer, request.app.state.clock())
+        if computer.connected_user_id and visible_uuid(computer.connected_user_id) == visible_uuid(
+            principal.user_id
+        ):
+            state = await session.get(ConnectionState, computer.id)
+            details["connection_revision"] = state.revision if state else 0
+        return details
 
 
 @router.patch("/computers/{computer_id}", response_model=out.Computer)

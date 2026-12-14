@@ -342,6 +342,12 @@ def api_requests(
             ("POST", "/v1/invitations/{invitation_id}/link", "manage", {}),
             ("DELETE", "/v1/invitations/{invitation_id}", "manage", {}),
             ("GET", "/v1/connected-computers", "read", {}),
+            (
+                "POST",
+                "/v1/connected-computers/{computer_id}/forget",
+                "manage",
+                {"headers": {"Idempotency-Key": "forget"}, "json": {"expected_revision": 1}},
+            ),
             ("GET", "/v1/connected-computers/{computer_id}/position", "read", {}),
             (
                 "PATCH",

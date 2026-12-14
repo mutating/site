@@ -223,6 +223,10 @@ class ComputerDetails(Computer):
     host_architecture: str | None = None
 
 
+class ComputerSnapshot(ComputerDetails):
+    connection_revision: int | None = None
+
+
 class ComputerListItem(ComputerDetails):
     pi_equivalent: Score | None = None
 
@@ -248,6 +252,7 @@ class ConnectedComputer(VisibleUUIDs):
     pool: ConnectedPool | None
     pool_membership_id: str | None
     pool_revision: int
+    connection_revision: int
     can_move: bool
     pi_equivalent: Score | None = None
 

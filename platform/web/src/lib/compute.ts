@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type FocusEvent } from "react";
 import { allPages, api, ApiError, json, request, type ApiResponse } from "./api";
 import { tabNotifications } from "./tabNotifications";
-import type { Company, ComputerHost } from "./types";
+import type { Company, ComputerHost, ConnectedComputer } from "./types";
 import { useData, useRefreshWhileVisible } from "./useData";
 import { useReloadOnOrganizationChange } from "./useOrganizationDirectory";
 
@@ -73,16 +73,21 @@ type ComputerPoolChange = Partial<PoolDestination> & {
   settledKey?: string;
   assignment?: VerifiedPoolAssignment;
   superseded?: boolean;
+  forgotten?: boolean;
   checkedRevision?: number;
 };
 const computerPoolListeners = new Set<(change: ComputerPoolChange) => void>();
-const poolCheckRevisions = new Map<string, number>();
+const poolCheckRevisions = new Map<string, number | "forgotten">();
 
 function publishComputerPoolChange(change: ComputerPoolChange) {
+  const key = poolMoveKey(change.userId, change.computerId);
+  const previous = poolCheckRevisions.get(key);
+  if (previous === "forgotten") return;
   const revision = change.assignment?.revision ?? change.checkedRevision;
-  if (revision !== undefined) {
-    const key = poolMoveKey(change.userId, change.computerId);
-    const previous = poolCheckRevisions.get(key);
+  if (change.forgotten) {
+    poolCheckRevisions.set(key, "forgotten");
+    if (poolMoves.has(key)) updatePoolMoves(key);
+  } else if (revision !== undefined) {
     if (previous !== undefined && revision <= previous) {
       change = { ...change, assignment: undefined, superseded: true };
     } else if (change.assignment) {
@@ -104,6 +109,7 @@ function receiveComputerPoolChange(change: Partial<ComputerPoolChange> | null) {
     userId: change.userId, computerId: change.computerId, previousCompanyId: change.previousCompanyId,
     companyId: change.companyId === null || typeof change.companyId === "string" ? change.companyId : undefined,
     assignPool: change.assignPool === false ? false : undefined,
+    forgotten: change.forgotten === true,
     previousRevision: typeof change.previousRevision === "number" ? change.previousRevision : undefined,
     checkedRevision: Number.isSafeInteger(change.checkedRevision) ? change.checkedRevision : undefined,
     assignment: assignment && Number.isSafeInteger(assignment.revision) && typeof assignment.canRead === "boolean" &&
@@ -117,10 +123,18 @@ const publishToOtherTabs = tabNotifications("tmc-computer-pool-change", (message
 );
 
 function notifyComputerPoolChange(change: ComputerPoolChange) {
-  const { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision } = change;
-  const event = { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision };
+  const { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision, forgotten } = change;
+  const event = { userId, computerId, previousCompanyId, companyId, assignPool, previousRevision, settledKey, assignment, checkedRevision, forgotten };
   publishComputerPoolChange(event);
   publishToOtherTabs(event);
+}
+
+export async function forgetComputer(userId: string, computer: ConnectedComputer, key: string) {
+  await api<void>(`connected-computers/${encodeURIComponent(computer.id)}/forget`, {
+    ...json("POST", { expected_revision: computer.connection_revision }),
+    headers: { "Idempotency-Key": key },
+  });
+  notifyComputerPoolChange({ userId, computerId: computer.id, previousCompanyId: computer.pool?.company_id ?? null, forgotten: true });
 }
 
 export function useReloadOnComputerPoolChange(userId: string, reload: (change: ComputerPoolChange) => void, companyId?: string | null) {
@@ -209,6 +223,7 @@ export function changeComputerPool(change: ComputerPoolChange, destination: Pool
       if (!(error instanceof ApiError) || [0, 408].includes(error.status) || error.status >= 500) {
         try { return await reconcilePoolMove(move); }
         catch (unsettled) {
+          if (poolMoves.get(key)?.idempotencyKey !== move.idempotencyKey) return false;
           updatePoolMoves(key, { ...move, unsettled: true });
           notifyComputerPoolChange(move);
           throw new PoolMoveCheckError(move.idempotencyKey, unsettled);
@@ -218,8 +233,7 @@ export function changeComputerPool(change: ComputerPoolChange, destination: Pool
         [403, 404].includes(error.status) || error.detail === "Computer pool changed", { checkedRevision: error.poolCheckRevision });
       throw error;
     }
-    finishComputerPoolMove(move, true, { assignment: verifiedPoolAssignment(receipt) });
-    return true;
+    return finishComputerPoolMove(move, true, { assignment: verifiedPoolAssignment(receipt) });
   });
 }
 
@@ -236,9 +250,12 @@ function verifiedPoolAssignment(receipt: ApiResponse<unknown>): VerifiedPoolAssi
 
 function finishComputerPoolMove(move: PoolMove, reload: boolean, confirmation: Pick<ComputerPoolChange, "assignment" | "checkedRevision"> = {}) {
   const key = poolMoveKey(move.userId, move.computerId);
-  if (poolMoves.get(key)?.idempotencyKey !== move.idempotencyKey) return;
+  // A copied tab can confirm the same transfer before our reply arrives.
+  if (!poolMoves.has(key)) return poolCheckRevisions.get(key) !== "forgotten";
+  if (poolMoves.get(key)?.idempotencyKey !== move.idempotencyKey) return false;
   updatePoolMoves(key);
   if (reload) notifyComputerPoolChange({ ...move, settledKey: move.idempotencyKey, ...confirmation });
+  return true;
 }
 
 function withPoolMoveLock<T>(move: PoolMove, run: () => Promise<T>) {
@@ -262,11 +279,11 @@ function requestComputerPoolMove(move: PoolMove, reconcile: boolean) {
 async function reconcilePoolMove(move: PoolMove) {
   const receipt = await requestComputerPoolMove(move, true);
   if (typeof receipt.data !== "boolean") throw new Error("Invalid pool change result");
-  finishComputerPoolMove(move, true, {
+  const current = finishComputerPoolMove(move, true, {
     assignment: receipt.data ? verifiedPoolAssignment(receipt) : undefined,
     checkedRevision: receipt.poolCheckRevision,
   });
-  return receipt.data;
+  return current && receipt.data;
 }
 
 export function reconcileComputerPoolMove(move: PoolMove) {

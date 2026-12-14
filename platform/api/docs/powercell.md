@@ -95,9 +95,47 @@ Moving a connected Mac between pools keeps its Benchset history. A new
 connection for the same UUID starts with a fresh history and archives previous
 measurements.
 
+## Forgetting an installation
+
+Only the connected account can call
+`POST /v1/connected-computers/{computer_id}/forget`. Send an `Idempotency-Key`
+and a JSON body with `expected_revision` equal to the roster item's
+`connection_revision`. For the connected account, `GET /v1/computers/{computer_id}`
+returns the revision with the displayed details. When both snapshots are
+available, use the earlier revision so that a concurrent reconnection
+requires a fresh confirmation. Keep both values unchanged when retrying an uncertain
+response. Success returns 204. A newer binding returns 409. Managing a pool
+alone grants no permission to forget another user's installation.
+
+Forgetting removes the computer from live inventories, settles active work,
+archives measurements and permanently retires the UUID. Historical rows remain.
+Requests authenticated with the retired agent key return 401 with the code
+`computer_forgotten`, including session discovery and unbind retries. Account
+connection and recovery requests for that UUID return 409 with the same code.
+A client with a published or recovered UUID sends it in
+`X-PowerCell-Installation` on `POST /v1/auth/login`. After validating the
+password, the API rejects a forgotten UUID with the same 409 before issuing
+a session. This also covers a reinstall with a restored benchmark archive.
+The agent sends the same installation header alongside its agent key.
+The UUID must match the authenticated computer. Retirement covers every OS
+profile with this UUID, including profiles with earlier keys and unpooled
+devices with no surviving key hash. The header alone grants no access.
+Only this explicit signal triggers replacement. An ordinary 401 never does.
+
+After a reinstall without local data, Android may derive a successor that
+was also forgotten. The app checks each derived UUID with
+`GET /v1/agent-capabilities` and `X-PowerCell-Installation`, without credentials.
+Only a 409 with `computer_forgotten` advances to another UUID. An active UUID
+and an unknown UUID receive the same normal capabilities response.
+
+The app stops work, discards the binding, reports and onboarding state,
+publishes a fresh UUIDv4 and shows sign-in. It must register with a new key,
+measure performance again and avoid restoring prior measurements from backup.
+A paused client can use `GET /agent/v1/session` without opening a lease.
+
 ## Deployment
 
-Apply `throng-api migrate` through revision `0037` with the API stopped and
+Apply `throng-api migrate` through revision `0040` with the API stopped and
 a database backup. Check that the API advertises `powercell.connection.v2`.
 Connect a Mac, run a task from its chosen pool, then unbind and reconnect it
 using the same installation UUID.

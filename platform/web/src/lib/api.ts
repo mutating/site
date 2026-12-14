@@ -66,7 +66,7 @@ function poolCheckRevision(headers: Headers) {
 
 export function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { retries?: number } = {},
   timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<ApiResponse<T>> {
   return requestWithReader<T>(path, options, timeoutMs, response => response.json());

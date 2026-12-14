@@ -10,7 +10,8 @@ export interface PaginationLabels {
 export interface PaginationProps {
   page: number;
   pages: number;
-  onPageChange: (page: number) => void;
+  /** Pass null to pause navigation without losing focus while the page count is refreshed. */
+  onPageChange: ((page: number) => void) | null;
   labels: PaginationLabels;
   /** Pre-formatted range, e.g. "1–10 of 12". Omit to hide the range. */
   range?: ReactNode;
@@ -51,26 +52,28 @@ export function Pagination({
   const size = Math.max(1, Math.trunc(windowSize));
   const first = Math.min(Math.max(1, current - Math.floor(size / 2)), Math.max(1, total - size + 1));
   const numbers = Array.from({ length: Math.min(total, size) }, (_, index) => first + index);
+  const buttonProps = (value: number) => ({
+    type: "button" as const,
+    className: buttonClassName,
+    "aria-disabled": onPageChange ? undefined : true,
+    onClick: () => onPageChange?.(value),
+  });
   return <nav ref={navRef} className={className} aria-label={labels.navigation}>
     {range !== undefined && <span aria-live="polite">{range}</span>}
     <div>
-      <button type="button" className={buttonClassName} aria-label={labels.previous}
-        disabled={current <= 1} onClick={() => onPageChange(current - 1)}>‹</button>
+      <button {...buttonProps(current - 1)} aria-label={labels.previous} disabled={current <= 1}>‹</button>
       {numbers.map((value) => (
         <button
           key={value}
-          type="button"
-          className={buttonClassName}
+          {...buttonProps(value)}
           aria-label={`${labels.page} ${formatNumber(value)}`}
           aria-current={current === value ? "page" : undefined}
           ref={current === value ? currentRef : undefined}
-          onClick={() => onPageChange(value)}
         >
           {formatNumber(value)}
         </button>
       ))}
-      <button type="button" className={buttonClassName} aria-label={labels.next}
-        disabled={current >= total} onClick={() => onPageChange(current + 1)}>›</button>
+      <button {...buttonProps(current + 1)} aria-label={labels.next} disabled={current >= total}>›</button>
     </div>
   </nav>;
 }

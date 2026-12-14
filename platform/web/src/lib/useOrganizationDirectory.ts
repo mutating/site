@@ -11,9 +11,10 @@ import {
 type Item =
   | { kind: "company"; group: 1 | 2; company: Company }
   | { kind: "invitation"; group: 0; invitation: Invitation };
-type Page = { entries: OrganizationEntry[]; total: number; totalAll: number };
+type Page = { entries: OrganizationEntry[]; total: number; totalAll: number; staleCounts?: boolean };
 const pageKey = (user: string, query: string, page: number) =>
   JSON.stringify([user, query, page]);
+const companyIdOf = (entry: OrganizationEntry) => entry.kind === "company" ? entry.id : entry.invitation.company_id;
 
 type OrganizationScopeChange = {
   userId: string;
@@ -210,37 +211,38 @@ export function useOrganizationDirectory(
     setLoading(true);
     setRevision((value) => value + 1);
   }, []);
+  // A successful search refreshes only the visible page. Creation can
+  // bring the cached, unfiltered first page back before its next read.
+  const updatePages = useCallback((update: (page: Page) => Page) => {
+    active.current?.abort();
+    setResult(previous => previous && { ...previous, data: update(previous.data) });
+    if (firstPage.current?.userId === userId)
+      firstPage.current = { userId, data: update(firstPage.current.data) };
+  }, [userId]);
   const remove = useCallback(
-    (companyId: string, membershipId?: string) => {
-      active.current?.abort();
-      const without = (previous: Page): Page => {
-        const entries = previous.entries.filter((entry) => {
-          if (membershipId) {
-            return entry.kind !== "company" || entry.company.my_membership_id !== membershipId;
-          }
-          const id = entry.kind === "company" ? entry.company.id : entry.invitation.company_id;
-          return id !== companyId;
-        });
+    (matches: (entry: OrganizationEntry) => boolean) => {
+      updatePages(previous => {
+        const entries = previous.entries.filter(entry => !matches(entry));
         const difference = previous.entries.length - entries.length;
         return {
+          ...previous,
           entries,
           total: previous.total - difference,
           totalAll: previous.totalAll - difference,
         };
-      };
-      setResult((previous) =>
-        previous?.key === key ? { key, data: without(previous.data) } : previous,
-      );
-      if (firstPage.current?.userId === userId)
-        firstPage.current = { userId, data: without(firstPage.current.data) };
+      });
     },
-    [key, userId],
+    [updatePages],
   );
 
   useEffect(
     () => subscribeToOrganizationChanges((change) => {
       if (change.userId !== userId) return;
-      if (change.type === "removed") remove(change.companyId, change.membershipId);
+      if (change.type === "removed") {
+        remove(entry => change.membershipId
+          ? entry.kind === "company" && entry.company.my_membership_id === change.membershipId
+          : companyIdOf(entry) === change.companyId);
+      }
       reload();
     }),
     [userId, reload, remove],
@@ -286,6 +288,13 @@ export function useOrganizationDirectory(
         };
         setResult({ key, data: next });
         if (!query && page === 1) firstPage.current = { userId, data: next };
+        else if (firstPage.current?.userId === userId) {
+          // A search can reveal a replacement invitation or a membership.
+          // Keep the latest row for that company when creation clears the filter.
+          const latest = new Map(next.entries.map(entry => [companyIdOf(entry), entry]));
+          const cached = firstPage.current.data;
+          firstPage.current = { userId, data: { ...cached, entries: cached.entries.map(entry => latest.get(companyIdOf(entry)) ?? entry) } };
+        }
       } catch (error) {
         if (!controller.signal.aborted) setFailure({ key, error });
       } finally {
@@ -309,6 +318,7 @@ export function useOrganizationDirectory(
       (entry) => entry.kind === "company" && entry.id === company.id,
     );
     const next: Page = {
+      staleCounts: previous?.staleCounts,
       entries: organizationEntries(
         [
           ...entries.flatMap((entry) =>
@@ -336,7 +346,8 @@ export function useOrganizationDirectory(
     error,
     loading: loading || (!data && !error),
     insert,
-    remove,
+    removeInvitation: (id: string) => remove(entry => entry.kind === "invitation" && entry.id === id),
+    invalidateCounts: () => updatePages(page => ({ ...page, staleCounts: true })),
     reload,
   };
 }

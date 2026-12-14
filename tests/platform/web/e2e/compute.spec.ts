@@ -6155,7 +6155,7 @@ test("an already open second tab shows the verified pool after a transfer", asyn
   }
 });
 
-for (const origin of ["list", "dialog"] as const) {
+for (const origin of ["list", "dialog", "retry"] as const) {
   test(`a transfer reconciled in a copied tab clears the previous error in the ${origin}`, async ({ page, request, account }) => {
     const target = await createCompany(request, account, "Пул сборки");
     const computer = await addComputer(request, account, "Мой Mac");
@@ -6190,6 +6190,21 @@ for (const origin of ["list", "dialog"] as const) {
       await second.addInitScript((pending) => {
         if (pending) sessionStorage.setItem("tmc-computer-pool-moves", pending);
       }, saved);
+      if (origin === "retry") {
+        const copied = await holdPoolRead(second, `${endpoint}/reconcile`);
+        const retried = await holdPoolRead(page, `${endpoint}/reconcile`);
+        copied.send();
+        await second.goto("compute/computers");
+        await copied.captured;
+        await dialog.getByRole("alert").getByRole("button").click();
+        copied.deliver();
+        await expect.poll(() => page.evaluate(() => sessionStorage.getItem("tmc-computer-pool-moves"))).toBeNull();
+        retried.send();
+        expect(await (await retried.captured).json()).toBe(true);
+        retried.deliver();
+        await expect(dialog).toHaveCount(0, { timeout: 2000 });
+        return;
+      }
       await second.goto("compute/computers");
       await expect(second.getByRole("link", { name: target.name })).toBeVisible();
       if (origin === "list") {

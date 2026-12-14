@@ -1,16 +1,16 @@
-import { useRef, type RefObject } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { ApiError, request, withDeadline } from "../lib/api";
-import { computerHostLabels, useReloadOnComputerPoolChange } from "../lib/compute";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, request, withDeadline } from "../lib/api";
+import { computerHostLabels, forgetComputer, useReloadOnComputerPoolChange } from "../lib/compute";
 import { computerAvailability } from "../lib/computerAvailability";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { useReloadOnOrganizationChange } from "../lib/useOrganizationDirectory";
 import { useSession } from "../lib/session";
 import { useI18n } from "../lib/i18n";
 import { GiB, number } from "../lib/chart";
-import type { Computer as ComputerData } from "../lib/types";
+import type { Computer as ComputerData, ConnectedComputer, ConnectedComputerPage } from "../lib/types";
 import { Benchmarks } from "../components/Benchmarks";
-import { ErrorBox, Heading, Icon, Loading } from "../components/UI";
+import { ConfirmDialog, Heading, Icon, Loading, RetryErrorBox } from "../components/UI";
 
 export function Computer({ interrupted }: { interrupted: RefObject<boolean> }) {
   const computerId = useParams().computerId!.toLowerCase();
@@ -33,26 +33,62 @@ function ComputerView({ computerId, interrupted }: {
   else if (!back.has("company_id") && !back.has("user_id")) back.set("user_id", viewer);
   const backLink = useRef<HTMLAnchorElement>(null);
   const details = useRef<HTMLDivElement>(null);
-  const retry = useRef<HTMLButtonElement>(null);
+  const restoreRetryFocus = useCallback(() => {
+    if (document.activeElement === document.body) backLink.current?.focus();
+  }, []);
+  const forgetButton = useRef<HTMLButtonElement | null>(null);
+  const returnToButton = useRef(false);
+  // The action can disappear temporarily during a check, or permanently
+  // after another session forgets this device.
+  const restoreForgetFocus = useCallback(() => {
+    returnToButton.current = !forgetButton.current;
+    (forgetButton.current ?? backLink.current)?.focus({ preventScroll: true });
+  }, []);
+  const attachForgetButton = useCallback((button: HTMLButtonElement | null) => {
+    const wasFocused = document.activeElement === forgetButton.current;
+    forgetButton.current = button;
+    if (!button && wasFocused) restoreForgetFocus();
+    else if (button && returnToButton.current) {
+      returnToButton.current = false;
+      if (document.activeElement === backLink.current) restoreForgetFocus();
+    }
+  }, [restoreForgetFocus]);
+  const navigate = useNavigate();
+  const [confirmation, setConfirmation] = useState<{ device: ConnectedComputer; key: string; submitted?: boolean } | null>(null);
+  const connection = useData(
+    signal => withDeadline(signal, ownerSignal =>
+      api<ConnectedComputerPage>(`connected-computers?computer_id=${encodeURIComponent(computerId)}`, { signal: ownerSignal })),
+    `${viewer}/${computerId}`,
+    true,
+    { retainError: true },
+  );
+  // Only a pending or ambiguous request needs its key after the row disappears.
+  useEffect(() => {
+    if (connection.data?.items.length === 0 && !confirmation?.submitted) setConfirmation(null);
+  }, [connection.data, confirmation?.submitted]);
+  // Let the API validate the link. Its replies and tab events always use
+  // canonical UUIDs, even for compact, braced or URN links.
+  const compactId = computerId.replace(/^urn:uuid:|[-{}]/g, "");
+  const matchesId = (id: string) => id.replaceAll("-", "") === compactId;
+  const device = connection.error ? undefined : connection.data?.items.find(item => matchesId(item.id));
   const verifiedOwner = useRef<{ companyId: string | null; membershipId?: string; revision?: number } | null>(null);
   const clearDetails = () => {
-    if (details.current?.contains(document.activeElement)) backLink.current?.focus();
+    const focused = document.activeElement;
+    if (focused !== forgetButton.current && details.current?.contains(focused)) backLink.current?.focus();
     state.update(null);
   };
-  const state = useData<ComputerData>(
+  type ComputerSnapshot = ComputerData & { connection_revision?: number };
+  const state = useData<ComputerSnapshot>(
     async (signal) => {
-      const read = (detailSignal: AbortSignal) => request<ComputerData>(
-        `computers/${encodeURIComponent(computerId)}`, { signal: detailSignal },
-      );
       try {
-        const result = await (companyId ? withDeadline(signal, read) : read(signal));
+        const result = await withDeadline(signal, detailSignal =>
+          request<ComputerSnapshot>(`computers/${encodeURIComponent(computerId)}`, { signal: detailSignal }));
         if (!signal.aborted) {
           verifiedOwner.current = {
             companyId: result.organizationId ?? (result.organizationMembershipId ? companyId : null),
             membershipId: result.organizationMembershipId,
             revision: result.poolCheckRevision ?? verifiedOwner.current?.revision,
           };
-          if (document.activeElement === retry.current) backLink.current?.focus();
         }
         return result.data;
       } catch (error) {
@@ -62,6 +98,12 @@ function ComputerView({ computerId, interrupted }: {
                 revision: error.poolCheckRevision ?? verifiedOwner.current?.revision }
             : null;
           clearDetails();
+          // Ownership may have been read before the device disappeared.
+          // Only show the restricted view after a fresh owner lookup.
+          if (error.status !== 401) {
+            connection.update(null);
+            connection.reload();
+          }
         }
         throw error;
       }
@@ -71,36 +113,60 @@ function ComputerView({ computerId, interrupted }: {
     { retainError: true },
   );
   useReloadOnOrganizationChange(viewer, "all", (change) => {
-    if (change.type === "created") return;
+    if (change.type === "created" || change.type === "renamed") return;
     const owner = verifiedOwner.current;
     const currentCompany = change.companyId === (owner ? owner.companyId : companyId);
-    if (change.type === "removed") {
-      const applies = change.membershipId ? change.membershipId === owner?.membershipId : currentCompany;
-      if (applies) clearDetails();
-      if (applies || currentCompany) state.reload();
-    } else if (currentCompany && change.type !== "renamed") {
-      clearDetails();
-      state.reload();
-    }
+    const applies = change.type === "removed" && change.membershipId
+      ? change.membershipId === owner?.membershipId : currentCompany;
+    if (!applies && !currentCompany) return;
+    if (applies) clearDetails();
+    // Leaving an active pool can also change the connection revision.
+    connection.update(null);
+    connection.reload();
+    state.reload();
   });
   useReloadOnComputerPoolChange(viewer, (change) => {
-    if (change.computerId !== computerId) return;
+    if (!matchesId(change.computerId)) return;
+    if (change.forgotten) {
+      clearDetails();
+      connection.update(null);
+      setConfirmation(null);
+    }
     const revision = verifiedOwner.current?.revision;
     if (change.assignment && (revision === undefined || change.assignment.revision > revision)) {
       verifiedOwner.current = change.assignment;
       if (!change.assignment.canRead) clearDetails();
     }
     state.reload();
+    connection.reload();
   });
   useRefreshWhileVisible(state.reload);
+  useRefreshWhileVisible(connection.reload);
   const reload = () => {
     interrupted.current = false;
     state.update(null);
+    connection.update(null);
     state.reload();
+    connection.reload();
   };
   const computer = state.data;
   const availability = computer && computerAvailability(computer);
   const host = computerHostLabels(computer ?? {});
+  const error = connection.error ?? state.error;
+  const detailsUnavailable = !computer && !!state.error && !(state.error instanceof ApiError && state.error.status === 401);
+  const accessMessage = !connection.error && connection.loading ? "loading" : device ? "computerPoolRestricted" : undefined;
+  const displayedRevision = computer ? computer.connection_revision : device?.connection_revision;
+  const action = device && displayedRevision !== undefined && (
+    <button ref={attachForgetButton} className="button secondary compact danger-text" onClick={(event) => {
+      event.currentTarget.focus();
+      // The detail and ownership reads can straddle a reconnect. Pin the
+      // earlier revision so that either stale snapshot triggers a conflict.
+      const revision = Math.min(displayedRevision, device.connection_revision);
+      setConfirmation({ device: { ...device, connection_revision: revision }, key: crypto.getRandomValues(new Uint32Array(4)).join("-") });
+    }}>
+      {t("forgetComputer")}
+    </button>
+  );
   return (
     <>
       <Link
@@ -111,7 +177,16 @@ function ComputerView({ computerId, interrupted }: {
       >
         ← {t("backComputers")}
       </Link>
-      <ErrorBox error={state.error} retry={reload} retryRef={retry} />
+      {!!error && <RetryErrorBox error={error} retry={state.error ? reload : connection.reload}
+        restoreFocus={restoreRetryFocus} notFound={accessMessage} forbidden={accessMessage} />}
+      {detailsUnavailable && !connection.loading && device ? (
+        <section className="panel computer-identity">
+          <h2>{t("computer")}</h2>
+          {device.name && <p>{device.name}</p>}
+          <p className="muted">{device.id}</p>
+          {action}
+        </section>
+      ) : null}
       {state.loading && !computer && !state.error ? (
         <Loading />
       ) : (
@@ -173,10 +248,36 @@ function ComputerView({ computerId, interrupted }: {
                   </dd>
                 </div>
               </dl>
+              {action}
             </section>
             <Benchmarks key={computerId} computerId={computerId} interrupted={interrupted} />
           </div>
         )
+      )}
+      {confirmation && (
+        <ConfirmDialog
+          title={t("forgetComputer")}
+          restoreFocus={restoreForgetFocus}
+          warning={t("forgetComputerWarning")}
+          value={confirmation.device.name?.trim() || confirmation.device.id.slice(0, 8)}
+          conflict="forgetComputerConflict"
+          onClose={() => setConfirmation(null)}
+          onConfirm={async () => {
+            setConfirmation({ ...confirmation, submitted: true });
+            try {
+              await forgetComputer(viewer, confirmation.device, confirmation.key);
+            } catch (error) {
+              if (error instanceof ApiError && error.status === 409)
+                setConfirmation(current => current?.key === confirmation.key ? { ...current, submitted: false } : current);
+              if (!(error instanceof ApiError) || error.status !== 404) throw error;
+              reload();
+              return;
+            }
+            if (backLink.current?.isConnected) {
+              navigate({ pathname: "/compute/computers", search: fromConnected ? back.toString() : "" }, { replace: true });
+            }
+          }}
+        />
       )}
     </>
   );

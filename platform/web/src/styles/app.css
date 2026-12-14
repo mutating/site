@@ -845,6 +845,9 @@ td small {
   justify-content: center;
   border-radius: 8px;
 }
+.computer-identity {
+  overflow-wrap: anywhere;
+}
 .computer-details,
 .benchmark-panel {
   padding: 25px 27px;
@@ -868,6 +871,9 @@ td small {
   .computer-details dl {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
+.computer-details > button {
+  margin-top: 24px;
 }
 .computer-details dt {
   color: var(--ink-muted);
@@ -2462,7 +2468,7 @@ td small {
 .repository-binding-panel > .muted, .repository-yaml > .muted { font-size: 13px; line-height: 1.6; margin-top: 15px; }
 .repository-binding-form { margin-top: 25px; }
 .repository-binding-form fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
-.repository-binding-form .field :is(input, select):disabled { opacity: 1; color: var(--ink-muted); -webkit-text-fill-color: var(--ink-muted); background-color: var(--surface-raised); }
+.repository-binding-form .field :is(input, select):is(:disabled, [aria-disabled="true"]) { opacity: 1; color: var(--ink-muted); -webkit-text-fill-color: var(--ink-muted); background-color: var(--surface-raised); }
 .repository-binding-form .field .tmc-select > select:disabled { opacity: 0; }
 .binding-workflow-selection legend { font-size: 13px; font-weight: 650; margin-bottom: 14px; }
 .binding-check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 13px; overflow-wrap: anywhere; }

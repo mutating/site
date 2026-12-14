@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams, type Location } from "
 import { Pagination } from "@mutating/ui/react";
 import { ComputerInventoryRow } from "../components/ComputerInventoryRow";
 import { MoveComputerDialog } from "../components/MoveComputerDialog";
-import { usePoolPointerLayout } from "../components/OrganizationResources";
+import { displacedComputer, useComputerRowGesture } from "../components/OrganizationResources";
 import { Empty, ErrorBox, Heading, Loading } from "../components/UI";
 import { api, ApiError, request, withDeadline } from "../lib/api";
 import {
@@ -50,6 +50,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
   const offset = (page - 1) * PAGE_SIZE;
   const key = `${userId}/${page}`;
   const list = useRef<HTMLDivElement>(null);
+  const pressedLink = useRef<HTMLElement | null>(null);
   const pagination = useRef<HTMLElement>(null);
   const listRetry = useRef<HTMLButtonElement>(null);
   const returningComputer = useRef<string | null>(null);
@@ -74,43 +75,37 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
     }
   };
   const state = useData(async (signal) => {
-    const snapshot = await request<ConnectedComputerPage>(`connected-computers?limit=${PAGE_SIZE}&offset=${offset}`, { signal });
-    if (!signal.aborted) {
-      rememberListFocus();
-      if (document.activeElement === listRetry.current) title.current?.focus();
-    }
-    return { key, page: snapshot.data, revision: snapshot.poolCheckRevision, updatingPools: new Map<string, "pool" | "revision">() };
+    const snapshot = await request<ConnectedComputerPage>(`connected-computers?limit=${PAGE_SIZE}&offset=${offset}`, {
+      signal, retries: recheckingPage ? 0 : undefined,
+    }).finally(() => {
+      if (!signal.aborted) rememberListFocus();
+    });
+    const displaced = await displacedComputer(pressedLink.current, signal, snapshot.data.items, snapshot.data.total, async id =>
+      (await request<ConnectedComputerPage>(`connected-computers?computer_id=${encodeURIComponent(id)}`, { signal, retries: 0 })).data.items);
+    if (!signal.aborted && document.activeElement === listRetry.current) title.current?.focus();
+    return { key, page: snapshot.data, displaced, pageStale: false, revision: snapshot.poolCheckRevision, updatingPools: new Map<string, "pool" | "revision">() };
   }, key, true, { retainError: true });
   useRefreshWhileVisible(state.reload);
   const snapshot = state.data?.key === key ? state.data : null;
   const data = snapshot?.page ?? null;
-  const [held, setHeld] = useState<{
-    key: string;
-    page: ConnectedComputerPage;
-    error: unknown;
-    feedback: { movedName?: string; error: unknown };
-  } | null>(null);
-  const currentGesture = held?.key === key ? held : null;
-  const heldPage = currentGesture?.page ?? null;
-  const denied = state.error instanceof ApiError && state.error.status >= 400 && state.error.status < 500;
-  const visibleError = denied || !currentGesture ? state.error : currentGesture.error;
-  const visiblePage = heldPage ?? data;
-  const pages = Math.max(1, Math.ceil((visiblePage?.total ?? 0) / PAGE_SIZE));
-  const outside = !heldPage && data !== null && page > pages;
   const [moving, setMoving] = useState<{ key: string; computer: ConnectedComputer } | null>(null);
-  const [moved, setMoved] = useState<{ key: string; name: string } | null>(null);
+  const [moved, setMoved] = useState<{ key: string; id: string; name: string } | null>(null);
+  const reportMove = ({ id, name }: ConnectedComputer) => setMoved({ key, id, name: name || id.slice(0, 8) });
   const [checkingResult, setCheckingResult] = useState(false);
   const [resultError, setResultError] = useState<{ key: string; move: PoolMove; error: unknown } | null>(null);
   const failedMove = resultError?.key === key && moveFor(resultError.move.computerId)?.idempotencyKey === resultError.move.idempotencyKey
     ? resultError : null;
   const moveFeedback = { movedName: moved?.key === key ? moved.name : undefined, error: failedMove?.error };
-  const visibleFeedback = currentGesture?.feedback ?? moveFeedback;
-  const holdRowLink = usePoolPointerLayout((control) => {
-    if (!data || !["pool", "details"].includes(control.dataset.computerControl ?? "")) return;
-    rememberListFocus();
-    setHeld({ key, page: data, error: state.error, feedback: moveFeedback });
-    return () => setHeld(null);
-  });
+  const { held, visibleError, holdRowLink } = useComputerRowGesture(
+    key, data && { page: data, feedback: moveFeedback }, state.error, rememberListFocus, pressedLink,
+  );
+  const visibleFeedback = held?.feedback ?? moveFeedback;
+  const heldPage = held?.page;
+  const visiblePage = heldPage ?? data;
+  const pages = Math.max(1, Math.ceil((visiblePage?.total ?? 0) / PAGE_SIZE));
+  const verifyEmptyPage: boolean = data !== null && offset > 0 && offset >= data.total;
+  const recheckingPage: boolean = verifyEmptyPage || !!snapshot?.pageStale;
+  const outside = !heldPage && verifyEmptyPage;
   const retryControl = useRef<{ key: string; button: HTMLButtonElement } | null>(null);
   const currentMove = moving?.key === key ? moving : null;
   const listedComputer = data?.items.find((item) => item.id === currentMove?.computer.id);
@@ -142,6 +137,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
       rememberListFocus();
       state.update((current) => current?.key === key ? {
         ...current,
+        displaced: current.displaced && maskPool(current.displaced),
         page: { ...current.page, items: current.page.items.map(maskPool) },
       } : current);
       if (offPageId) {
@@ -156,7 +152,25 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
   const currentPageButton = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const number = (value: number) => value.toLocaleString(locale);
-  useReloadOnComputerPoolChange(userId, ({ computerId, previousCompanyId, previousRevision, assignment, superseded, checkedRevision }) => {
+  useReloadOnComputerPoolChange(userId, ({ computerId, previousCompanyId, previousRevision, assignment, superseded, checkedRevision, forgotten }) => {
+    if (forgotten) {
+      rememberListFocus();
+      setMoved(current => current?.id === computerId ? null : current);
+      setMoving(current => current?.computer.id === computerId ? null : current);
+      state.update(current => {
+        if (!current) return current;
+        const { page } = current;
+        const device = page.items.find(item => item.id === computerId);
+        // Even an off-page removal can change the range and last page.
+        const displaced = current.displaced?.id === computerId ? undefined : current.displaced;
+        return { ...current, displaced, pageStale: true, page: !device ? page : {
+          items: page.items.filter(item => item !== device),
+          total: page.total - 1, online: page.online - Number(device.online),
+        } };
+      });
+      state.reload();
+      return;
+    }
     const revision = assignment?.revision ?? checkedRevision;
     const showsPreviousPool = (row: ConnectedComputer | undefined) => row && (row.pool || row.can_move) &&
       (row.pool?.company_id ?? null) === previousCompanyId &&
@@ -165,7 +179,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
       rememberListFocus();
       state.update((current) => {
         if (current?.key !== key || revision !== undefined && (current.revision ?? -1) >= revision) return current;
-        const shown = current.page.items.find((item) => item.id === computerId);
+        const shown = current.displaced?.id === computerId ? current.displaced : current.page.items.find((item) => item.id === computerId);
         const confirmed = assignment && shown?.pool && assignment.companyId === shown.pool.company_id &&
           (assignment.companyId === null ? assignment.canRead && assignment.assigned !== false
             : assignment.membershipId === shown.pool_membership_id);
@@ -189,7 +203,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
   });
   const settle = async (move: PoolMove, computer: ConnectedComputer) => {
     const applied = await reconcileComputerPoolMove(move);
-    if (applied) setMoved({ key, name: computer.name || computer.id.slice(0, 8) });
+    if (applied) reportMove(computer);
     return applied;
   };
   const updatePage = (value: number, replace = false) => {
@@ -240,7 +254,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
       ? row?.querySelector<HTMLElement>(`[data-computer-control="${CSS.escape(previous.control)}"]:not(:disabled)`)
       : null;
     (control ?? row ?? title.current)?.focus();
-  }, [snapshot, key]);
+  }, [snapshot, key, state.error]);
   useEffect(() => {
     if (!data || outside || pageToFocus.current !== page) return;
     if (document.activeElement === document.body) {
@@ -265,7 +279,9 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
     };
   }, [originComputerId, cancelReturn]);
   useEffect(() => {
-    if (!data || state.loading || state.error) return;
+    // Forgetting the final row can invalidate this offset even when its
+    // refresh fails. The open move still owns focus until it closes.
+    if (!data || state.loading || (state.error && !outside)) return;
     const { items, total } = data;
     const controller = new AbortController();
     let frame: number | undefined;
@@ -351,7 +367,8 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
               <section className="connected-computer-group" key={label} aria-label={label}>
                 <ul>
                   {items.map((computer) => {
-                    const live = heldPage ? data?.items.find((item) => item.id === computer.id) : computer;
+                    const live = !heldPage ? computer : snapshot?.displaced?.id === computer.id
+                      ? snapshot.displaced : data?.items.find((item) => item.id === computer.id);
                     const pool = live ? live.pool : computer.pool;
                     const poolName = pool?.company_id === computer.pool?.company_id ? computer.pool?.name : pool?.name;
                     const name = computer.name || computer.id.slice(0, 8);
@@ -365,7 +382,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                         piEquivalent={attempt || poolUpdate ? null : live?.pi_equivalent}
                         to={{ pathname: `/compute/computers/${encodeURIComponent(computer.id)}`, search: detailsSearch }}
                         pool={updatingPool ? <span>{t("poolUpdating")}</span> : pool ? (
-                          <Link className="connected-pool-link" data-computer-control="pool"
+                          <Link className="connected-pool-link" data-computer-control="pool" data-pool-id={pool.company_id ?? "personal"}
                             to={pool.company_id === null ? poolPath(null) : `/organizations/${encodeURIComponent(pool.company_id)}`}
                             state={{ connectedPoolOrigin: { entry: sourceEntry, userId, computerId: computer.id } }}>
                             {(pool.company_id && poolLabels.get(pool.company_id)) ??
@@ -408,18 +425,18 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                 </ul>
               </section>
             ))}
-            <Pagination
+            {(!snapshot?.pageStale || !state.error) && <Pagination
               page={page}
               pages={pages}
-              onPageChange={updatePage}
-              range={<>{number(offset + 1)}–{number(offset + visiblePage.items.length)} {t("of")} {number(visiblePage.total)}</>}
+              onPageChange={snapshot?.pageStale ? null : updatePage}
+              range={snapshot?.pageStale ? t("loading") : <>{number(offset + 1)}–{number(offset + visiblePage.items.length)} {t("of")} {number(visiblePage.total)}</>}
               labels={{ navigation: t("page"), previous: t("previous"), next: t("next"), page: t("page") }}
               formatNumber={number}
               className="pagination connected-pagination"
               buttonClassName="button secondary compact"
               navRef={pagination}
               currentRef={currentPageButton}
-            />
+            />}
           </div>
         )
       )}
@@ -441,7 +458,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
             if (!await changeComputerPool({ userId, computerId: computer.id, previousCompanyId, previousRevision: computer.pool_revision }, destination)) {
               throw new ApiError(409, "Computer pool change was cancelled");
             }
-            setMoved({ key, name: computer.name || computer.id.slice(0, 8) });
+            reportMove(computer);
           }}
         />
       )}

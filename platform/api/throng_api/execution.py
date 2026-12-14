@@ -254,7 +254,9 @@ async def fail_isolate(session, isolate, now, reason):
     if isolate.status == "destroyed":
         return
     isolate.status = "failed"
-    isolate.error = reason
+    # Forgetting a device releases the reservation without rewriting its failure history.
+    if reason != "computer_forgotten" or not isolate.error:
+        isolate.error = reason
     commands = (
         await session.scalars(
             select(Command).where(Command.isolate_id == isolate.id, Command.status.not_in(TERMINAL))

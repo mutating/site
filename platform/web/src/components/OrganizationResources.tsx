@@ -7,7 +7,7 @@ import { computerAvailability } from "../lib/computerAvailability";
 import { computerHostLabel, usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } from "../lib/compute";
 import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
-import type { CapacityHistory, Computer, ComputerSort, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
+import type { CapacityHistory, Computer, ComputerSort, ConnectedComputer, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { siteURL } from "../lib/site";
 import { CapacityChart } from "./CapacityChart";
@@ -15,7 +15,7 @@ import { Icon, Loading, RetryErrorBox, useModalFocus, useRestoreFocusOnRemoval }
 
 export type OrganizationResourceAccess = "available" | "checking" | "denied" | "unverified";
 type ResourcePool = Pick<Pool, "kind" | "id">;
-type PoolSnapshot = { inventory: Summary; available: Summary; computers: Computer[]; check_revision?: number };
+type PoolSnapshot = { inventory: Summary; available: Summary; computers: Computer[]; check_revision?: number; totalsStale?: boolean };
 type WidgetRead<T> = Pick<ReturnType<typeof useData<T>>, "data" | "error" | "loading" | "reload">;
 type ResourceAccessCheck = (error: ApiError) => boolean;
 
@@ -86,6 +86,62 @@ export function usePoolPointerLayout(holdContent?: (control: HTMLElement) => (()
   };
 }
 
+// Keep the pressed link under the pointer while a different row disappears.
+// Callers hide removed rows immediately and use the held order until release.
+export function useComputerRowGesture<T>(key: string, snapshot: T | null, error: unknown, rememberFocus: () => void,
+  pressedLink: React.RefObject<HTMLElement | null>) {
+  const [press, setPress] = useState<{ key: string; snapshot: T; error: unknown } | null>(null);
+  const holdRowLink = usePoolPointerLayout(control => {
+    if (!snapshot || !["pool", "details"].includes(control.dataset.computerControl ?? "")) return;
+    rememberFocus();
+    pressedLink.current = control;
+    setPress({ key, snapshot, error });
+    return () => {
+      pressedLink.current = null;
+      setPress(null);
+    };
+  });
+  const denied = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const active = snapshot && press?.key === key && !denied ? press : null;
+  return { held: active?.snapshot, visibleError: active ? active.error : error, holdRowLink };
+}
+
+// A deletion on an earlier page can move the pressed row out of this slice.
+// Verify it in the same inventory without adding it to the new page.
+export async function displacedComputer<T extends Computer | ConnectedComputer>(
+  link: HTMLElement | null, signal: AbortSignal, rows: T[], total: number | null, lookup: (id: string) => Promise<T[]>,
+) {
+  const id = link?.closest<HTMLElement>("[data-computer-id]")?.dataset.computerId;
+  if (!link || !id || total === rows.length || rows.some(row => row.id === id)) return;
+  // A release during the lookup must not navigate to a forgotten computer.
+  // Keep the original link (including its router state) for a confirmed row.
+  const poolId = link.dataset.poolId;
+  let click: globalThis.MouseEvent | undefined;
+  const defer = (event: globalThis.MouseEvent) => { event.preventDefault(); click = event; };
+  const cancel = () => { click = undefined; };
+  link.addEventListener("click", defer, { signal });
+  window.addEventListener("pointerdown", cancel);
+  window.addEventListener("keydown", cancel);
+  let row: T | undefined;
+  try {
+    row = (await lookup(id)).find(row => row.id === id);
+  } catch (error) {
+    // A revoked pool takes precedence. A failed row check alone cannot
+    // invalidate a successful page read or confirm the old link.
+    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) throw error;
+  } finally {
+    link.removeEventListener("click", defer);
+    window.removeEventListener("pointerdown", cancel);
+    window.removeEventListener("keydown", cancel);
+  }
+  if (row && click && !signal.aborted && link.isConnected && link.dataset.poolId === poolId) {
+    if (poolId === undefined || ("pool" in row && row.pool && (row.pool.company_id ?? "personal") === poolId)) {
+      link.dispatchEvent(new window.MouseEvent("click", click));
+    }
+  }
+  return row;
+}
+
 function useResourceData<T>(
   pool: ResourcePool,
   read: (signal: AbortSignal) => Promise<T>,
@@ -126,7 +182,15 @@ export function usePoolOverview(pool: ResourcePool, { enabled = true, revision, 
   const companyId = pool.kind === "companies" ? pool.id : null;
   const [departures, setDepartures] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [arrivalRevision, setArrivalRevision] = useState(-1);
-  useReloadOnComputerPoolChange(viewer, ({ computerId, assignment }) => {
+  useReloadOnComputerPoolChange(viewer, ({ computerId, assignment, forgotten }) => {
+    if (forgotten) {
+      // A forgotten ID cannot rejoin this pool at any later revision.
+      setDepartures(previous => new Map(previous).set(computerId, Infinity));
+      // A preview contains at most three computers, so it cannot tell us
+      // how much capacity to subtract. Keep the other cards while refreshing.
+      state.update(current => current && { ...current, totalsStale: true });
+      return;
+    }
     if (!enabled || !assignment) return;
     const snapshotRevision = state.data?.check_revision ?? -1;
     const inPool = assignment.companyId === companyId && assignment.canRead && assignment.assigned !== false;
@@ -134,7 +198,7 @@ export function usePoolOverview(pool: ResourcePool, { enabled = true, revision, 
       setArrivalRevision((previous) => Math.max(previous, assignment.revision));
     }
     setDepartures((previous) => {
-      if (snapshotRevision >= assignment.revision || inPool && !previous.has(computerId) ||
+      if (Math.max(snapshotRevision, previous.get(computerId) ?? -1) >= assignment.revision || inPool && !previous.has(computerId) ||
           !inPool && !!companyId && assignment.companyId === companyId) return previous;
       const next = new Map(previous);
       if (inPool) next.delete(computerId);
@@ -154,7 +218,7 @@ export function PoolOverview({ state, computerCount, memberCount, personal = fal
 }) {
   const { t, locale } = useI18n();
   const resourcesVisible = access === "available";
-  const data = resourcesVisible && !state.error ? state.data : null;
+  const data = resourcesVisible && !state.error && !state.data?.totalsStale ? state.data : null;
   const cpu = data?.inventory.resources.find((resource) => resource.code === "cpu");
   const memory = data?.inventory.resources.find((resource) => resource.code === "memory");
   const freeCpu = data?.available.resources.find((resource) => resource.code === "cpu")?.free ?? 0;
@@ -200,7 +264,8 @@ export function PoolComputers({ state, computerCount, query, personal = false, a
   const denied = state.error instanceof ApiError && state.error.status >= 400 && state.error.status < 500;
   const visible = resourcesVisible && !denied ? held : null;
   const visibleError = visible ? visible.error : state.error;
-  const count = (resourcesVisible && !visibleError ? state.data?.inventory.computer_count : null) ?? computerCount;
+  const count = resourcesVisible && !visibleError && state.data && !state.data.totalsStale
+    ? state.data.inventory.computer_count : computerCount;
   const revision = state.data?.check_revision;
   const departed = useCallback((computerId: string, snapshotRevision?: number) =>
     (state.departures.get(computerId) ?? -1) > (snapshotRevision ?? -1), [state.departures]);

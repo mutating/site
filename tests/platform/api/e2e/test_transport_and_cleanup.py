@@ -75,6 +75,40 @@ async def test_cleanup_acknowledgement_remains_possible_after_isolate_expiry(
 @pytest.mark.parametrize(
     "settings", [{"agent_lease_seconds": 3600, "cancellation_timeout_seconds": 5}], indirect=True
 )
+@pytest.mark.parametrize("reason", ["cleanup_failed", "cleanup_unconfirmed"])
+async def test_failed_provisioning_reports_the_subsequent_worker_failure(
+    api, agent_api, create_task, computer, clock, reason
+):
+    """Expose why a worker went offline when its failed creation also needs cleanup."""
+    path = f"/v1/isolates/{create_task['isolate_id']}"
+    response = await agent_api.post(
+        f"/agent/v1/tasks/{create_task['id']}/complete", json={"outcome": "failed"}
+    )
+    assert response.status_code == 200, response.text
+    assert (await api.get(path)).json()["error"] == "provisioning_failed"
+    claim = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 2})
+    (destroy,) = claim.json()["tasks"]
+    assert destroy["kind"] == "destroy"
+    if reason == "cleanup_failed":
+        response = await agent_api.post(
+            f"/agent/v1/tasks/{destroy['id']}/complete", json={"outcome": "failed"}
+        )
+        assert response.status_code == 200, response.text
+    else:
+        clock.now += timedelta(seconds=5)
+    async with asyncio.timeout(3):
+        while True:
+            worker = await api.get(f"/v1/computers/{computer['id']}")
+            if not worker.json()["online"]:
+                break
+            await asyncio.sleep(0.01)
+    state = (await api.get(path)).json()
+    assert state["reserved"] and state["error"] == reason
+
+
+@pytest.mark.parametrize(
+    "settings", [{"agent_lease_seconds": 3600, "cancellation_timeout_seconds": 5}], indirect=True
+)
 async def test_simultaneous_cleanup_timeouts_invalidate_worker_once_without_releasing_reserves(
     api, agent_api, paired_isolates, computer, clock
 ):
