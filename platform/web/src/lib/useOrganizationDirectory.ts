@@ -164,11 +164,6 @@ export function useOrganizationMembershipCheck(key: string) {
     return revision !== undefined && latest?.key === key && latest.revision !== undefined &&
       (membershipId === undefined || latest.id !== membershipId) && revision < latest.revision;
   }, [key]);
-  const precedesResourcePermissionCheck = useCallback((id: string, revision?: number) => {
-    const latest = permissionCheckedAt.current;
-    return revision !== undefined && latest?.key === key && latest.id === id &&
-      latest.revision !== undefined && revision < latest.revision;
-  }, [key]);
   const newerMemberPermission = useCallback((permission: OrganizationMemberPermission, id: string, revision?: number) => {
     const latest = memberPermissions.current[permission];
     return revision !== undefined && latest?.key === key && latest.id === id &&
@@ -180,7 +175,7 @@ export function useOrganizationMembershipCheck(key: string) {
     memberPermissions.current[permission] = { key, id, revision, allowed };
     return true;
   }, [key, newerMemberPermission]);
-  return { checked, remember, clearPermission, precedesMembershipCheck, precedesResourcePermissionCheck, rememberMemberPermission,
+  return { checked, remember, clearPermission, precedesMembershipCheck, rememberMemberPermission,
     newerMemberPermission,
     resourcesRead: permission?.key === key ? permission.resourcesRead : undefined };
 }

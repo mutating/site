@@ -62,9 +62,32 @@ test("the comparison gallery opens twenty team designs in the same organization"
     await page.getByRole("button", { name: "Участники", exact: true }).click();
     await gallery.first().getByRole("link").click();
     await page.locator(".organization-hero").waitFor();
-    const layout = page.locator(".organization-hero, .organization-overview, .organization-computers, .organization-history-grid");
+    const layout = page.locator(".organization-hero, .organization-overview, .organization-computers, .organization-pool-chart");
     const context = await layout.allTextContents();
     assert.equal(context.length, 4);
+    const chart = page.locator(".organization-pool-chart");
+    await chart.locator("svg.capacity-chart").waitFor();
+    assert.equal(await chart.locator("path[data-series]").count(), 4);
+    const geometry = await page.evaluate(() => {
+      const box = (selector) => {
+        const rect = document.querySelector(selector).getBoundingClientRect();
+        return { x: rect.x, y: rect.y, width: rect.width, right: rect.right, bottom: rect.bottom };
+      };
+      return { computers: box(".organization-computers"), team: box("#team-widget"), chart: box(".organization-pool-chart") };
+    });
+    assert.ok(Math.abs(geometry.chart.x - geometry.computers.x) <= 1);
+    assert.ok(Math.abs(geometry.chart.width - geometry.computers.width) <= 1);
+    assert.ok(Math.abs(geometry.chart.y - geometry.computers.bottom - 17) <= 2);
+    assert.ok(geometry.team.x > geometry.computers.right + 10);
+    assert.ok(Math.abs(geometry.team.y - geometry.computers.y) <= 1);
+    assert.equal(await page.locator(".organization-history-grid, .organization-resource-chart, .load-bars").count(), 0);
+    const cpuStroke = () => chart.locator('path[data-series="cpu_millis"]').evaluate((path) => getComputedStyle(path).stroke);
+    assert.equal(await cpuStroke(), "rgb(200, 35, 112)");
+    await page.getByRole("button", { name: "Тёмная тема" }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+    assert.equal(await cpuStroke(), "rgb(255, 112, 176)");
+    await page.getByRole("button", { name: "Тёмная тема" }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
     for (let number = 61; number <= 80; number++) {
       await choose(page, number);
       assert.deepEqual(await layout.allTextContents(), context);
@@ -76,10 +99,149 @@ test("the comparison gallery opens twenty team designs in the same organization"
   });
 });
 
+test("the organization design gallery renders capacity charts in local themes without overflow", async () => {
+  await withPage("chromium", { width: 1440, height: 1000 }, async (page) => {
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const palette = {
+      light: {
+        cpu: "rgb(200, 35, 112)",
+        reservedCpu: "rgb(134, 35, 78)",
+        memory: "rgb(117, 70, 181)",
+        reservedMemory: "rgb(80, 39, 133)",
+      },
+      dark: {
+        cpu: "rgb(255, 112, 176)",
+        reservedCpu: "rgb(255, 209, 230)",
+        memory: "rgb(196, 164, 251)",
+        reservedMemory: "rgb(211, 198, 255)",
+      },
+    };
+    const expectedThemes = { 1: { light: 2, dark: 2 }, 2: { light: 0, dark: 5 }, 3: { light: 3, dark: 0 } };
+    for (const round of [1, 2, 3]) {
+      await page.goto(new URL(`index.html#round-${round}`, base).href);
+      await page.waitForFunction((number) =>
+        document.querySelector(".gallery-page")?.dataset.round === String(number), round);
+      const cards = page.locator(".variant-card");
+      assert.equal(await cards.count(), 20, `round ${round}`);
+      assert.equal(await page.locator(".load-bars, .organization-history-grid, .organization-resource-chart").count(), 0);
+      const panels = page.locator(".load-panel");
+      assert.ok(await panels.count() > 0, `round ${round} charts`);
+      assert.equal(await panels.evaluateAll((nodes) =>
+        nodes.filter((panel) => !panel.querySelector("svg.capacity-chart")).length), 0, `round ${round}`);
+      assert.ok(await page.locator(".load-panel:not(.load-compact) > .work-action").count() > 0);
+      assert.equal(await page.locator(".load-panel .chart-header h3").first()
+        .evaluate((element) => getComputedStyle(element).marginTop), "0px");
+      assert.ok((await page.locator(".load-panel .chart-tick").first()
+        .evaluate((element) => getComputedStyle(element).fontFamily)).includes("Geist Cyrillic"));
+      const compactPanel = page.locator(".variant-card:has(.load-compact .capacity-chart)").first().locator(".load-panel");
+      const panelBox = await compactPanel.boundingBox();
+      for (const selector of [".chart-legend", ".chart-axis-captions"]) {
+        const element = compactPanel.locator(selector);
+        assert.equal(await element.isVisible(), true, selector);
+        const box = await element.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0, selector);
+        assert.ok(box.x >= panelBox.x - 1 && box.y >= panelBox.y - 1 &&
+          box.x + box.width <= panelBox.x + panelBox.width + 1 &&
+          box.y + box.height <= panelBox.y + panelBox.height + 1, selector);
+      }
+      const chartCards = page.locator(".variant-card:has(.capacity-chart)");
+      assert.equal(await chartCards.count(),
+        expectedThemes[round].light + expectedThemes[round].dark, `round ${round} chart cards`);
+      const themes = { light: 0, dark: 0 };
+      for (let index = 0; index < await chartCards.count(); index++) {
+        const card = chartCards.nth(index);
+        const details = await card.evaluate((element) => {
+          const theme = element.querySelector(".work-design")?.dataset.theme;
+          const panel = element.querySelector(".load-panel");
+          const chartPanel = panel.querySelector(".chart-panel");
+          const chart = panel.querySelector("svg.capacity-chart");
+          const style = (node) => getComputedStyle(node);
+          const group = (code) => {
+            const legend = panel.querySelector(`.chart-legend-group.chart-series--${code}`);
+            const swatches = [...legend.querySelectorAll("button .chart-swatch")].map(style);
+            return {
+              label: style(legend.querySelector(":scope > span")).color,
+              capacity: swatches[0].backgroundColor,
+              reserved: swatches[1].backgroundImage,
+            };
+          };
+          const stroke = (field) => style(chart.querySelector(`path[data-series="${field}"]`)).stroke;
+          const caption = (code) => style(panel.querySelector(`.chart-axis-captions .chart-series--${code}`)).color;
+          return {
+            theme,
+            background: [
+              style(panel).backgroundColor,
+              style(panel).backgroundImage,
+              style(chartPanel).backgroundColor,
+              style(chartPanel).backgroundImage,
+            ],
+            strokes: {
+              cpu: stroke("cpu_millis"),
+              reservedCpu: stroke("cpu_occupied_millis"),
+              memory: stroke("memory_bytes"),
+              reservedMemory: stroke("memory_occupied_bytes"),
+            },
+            legends: { cpu: group("cpu"), memory: group("memory") },
+            captions: { cpu: caption("cpu"), memory: caption("memory") },
+          };
+        });
+        assert.ok(details.theme === "light" || details.theme === "dark", `round ${round} card ${index} theme`);
+        themes[details.theme]++;
+        const expected = palette[details.theme];
+        const context = `round ${round} card ${index} ${details.theme}`;
+        assert.deepEqual(details.strokes, expected, `${context} lines`);
+        assert.equal(details.legends.cpu.label, expected.cpu, `${context} CPU legend label`);
+        assert.equal(details.legends.cpu.capacity, expected.cpu, `${context} CPU capacity swatch`);
+        assert.equal(details.legends.memory.label, expected.memory, `${context} memory legend label`);
+        assert.equal(details.legends.memory.capacity, expected.memory, `${context} memory capacity swatch`);
+        assert.ok(details.legends.cpu.reserved.includes(expected.reservedCpu), `${context} CPU reserved swatch`);
+        assert.ok(details.legends.memory.reserved.includes(expected.reservedMemory), `${context} memory reserved swatch`);
+        assert.deepEqual(details.captions, { cpu: expected.cpu, memory: expected.memory }, `${context} captions`);
+        const backgroundColors = details.background.flatMap((value) =>
+          value.match(/rgba?\([^)]+\)|color\(srgb\s+[^)]+\)/g) ?? []).flatMap((color) => {
+            const rgb = color.match(/^rgba?\(([^)]+)\)$/);
+            if (rgb) {
+              const [red, green, blue, alpha = 1] = rgb[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+              return alpha > 0 ? [{ color, red, green, blue }] : [];
+            }
+            const srgb = color.match(/^color\(srgb\s+([^)]+)\)$/);
+            if (!srgb) return [];
+            const [red, green, blue, alpha = 1] = srgb[1].split(/[\s/]+/).filter(Boolean).map(Number);
+            return alpha > 0 ? [{ color, red: red * 255, green: green * 255, blue: blue * 255 }] : [];
+          });
+        assert.ok(backgroundColors.length > 0, `${context} opaque background color`);
+        for (const { color, red, green, blue } of backgroundColors) {
+          const brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+          if (details.theme === "light") assert.ok(brightness > 200, `${context} light background ${color}`);
+          else assert.ok(brightness < 60, `${context} dark background ${color}`);
+        }
+      }
+      assert.deepEqual(themes, expectedThemes[round], `round ${round} theme counts`);
+      for (const width of [1440, 320]) {
+        await page.setViewportSize({ width, height: 800 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true,
+          `round ${round} at ${width}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+    }
+    assert.deepEqual(errors, []);
+  });
+});
+
 for (const engine of ["chromium", "firefox", "webkit"]) {
   test(`${engine} keeps the mobile labels readable and the whole page on-theme`, async () => {
     await withPage(engine, { width: 320, height: 568 }, async (page) => {
       await page.goto(`${base}#61`);
+      const geometry = await page.evaluate(() => {
+        const box = (selector) => {
+          const rect = document.querySelector(selector).getBoundingClientRect();
+          return { y: rect.y, bottom: rect.bottom };
+        };
+        return { computers: box(".organization-computers"), team: box("#team-widget"), chart: box(".organization-pool-chart") };
+      });
+      assert.ok(Math.abs(geometry.team.y - geometry.computers.bottom - 17) <= 2);
+      assert.ok(Math.abs(geometry.chart.y - geometry.team.bottom - 17) <= 2);
       for (const [number, selector] of [
         [63, ".team-widget [role=tab]"],
         [68, ".team-person-name strong, .team-person .team-role"],

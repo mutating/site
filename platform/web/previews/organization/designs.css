@@ -13,6 +13,12 @@
   --danger: #a10d38;
   --active: #fff0f7;
   --panel-shadow: 0 8px 25px #8a2a5e0a;
+  --line: var(--border);
+  --surface: var(--card);
+  --surface-raised: var(--raised);
+  --bg: var(--canvas);
+  --ink: var(--text);
+  --ink-muted: var(--muted);
 }
 
 [data-theme="dark"] {
@@ -30,6 +36,12 @@
   --danger: #ff8caa;
   --active: #2b1a26;
   --panel-shadow: 0 8px 25px #06030539;
+  --line: var(--border);
+  --surface: var(--card);
+  --surface-raised: var(--raised);
+  --bg: var(--canvas);
+  --ink: var(--text);
+  --ink-muted: var(--muted);
 }
 
 .work-design {
@@ -153,15 +165,12 @@
 .activity-list time strong { font-size: 12px; color: var(--text); }
 .event-icon { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 9px; background: var(--soft); color: var(--accent); }
 .activity-list li:not(:last-child) .event-icon::after { content: ""; position: absolute; top: 38px; left: 82px; width: 1px; height: 18px; background: var(--border); }
-.load-heading { display: flex; justify-content: space-between; gap: 6px; align-items: end; }
-.load-heading > strong { color: var(--text); font-size: 66px; font-weight: 780; letter-spacing: -.085em; line-height: .95; }
-.load-heading > strong small { font-size: 29px; font-weight: 610; letter-spacing: -.06em; }
-.load-bars { height: 152px; display: flex; align-items: end; gap: clamp(2px, .45cqi, 6px); padding: 0 3px; margin: 19px 0 5px; background: repeating-linear-gradient(0deg, var(--border) 0 1px, transparent 1px 25%); border-bottom: 1px solid var(--border); }
-.load-bars i { flex: 1 1 0; height: var(--bar-height); border-radius: 3px 3px 0 0; background: linear-gradient(180deg, var(--pink), color-mix(in srgb, var(--pink) 17%, var(--soft))); }
-.load-bars i:nth-child(3n) { opacity: .78; }
-.chart-axis { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 10px; color: var(--muted); font: 530 10px/1.4 var(--mono); }
-.load-compact .load-bars { height: 109px; }
-.load-panel > .work-action { padding-inline: 0; }
+.preview-chart .chart-panel { margin-top: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.preview-chart .chart-header { padding: 0 0 14px; }
+.preview-chart .chart-content { padding: 9px 0 0; }
+.preview-chart > .work-action { padding-inline: 0; }
+.load-compact .chart-header { padding-bottom: 8px; }
+.load-compact .chart-content { padding-top: 6px; }
 .capacity-amount { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin-top: 11px; }
 .capacity-amount strong { color: var(--accent); font-size: clamp(48px, 8cqi, 104px); font-weight: 810; letter-spacing: -.085em; line-height: .95; }
 .capacity-amount span, .capacity-memory { color: var(--muted); font: 540 12px/1.3 var(--mono); }
@@ -260,8 +269,6 @@
 .design-dispatch .work-lead { --title-size: clamp(31px, 4.7cqi, 64px); padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .dispatch-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--section-gap); }
 .dispatch-grid .load-panel { background: radial-gradient(ellipse at 18% 0%, var(--soft), transparent 64%), var(--card); }
-.dispatch-grid .load-heading { margin-top: 21px; }
-.dispatch-grid .load-bars { height: 181px; }
 .dispatch-grid .work-metric { border-radius: 8px; border-top-color: var(--accent); }
 .dispatch-grid .work-metric strong { color: var(--accent); }
 .design-dispatch .work-panel { border-radius: 10px; }
@@ -327,7 +334,6 @@
 .capacity-grid { display: grid; grid-template-columns: minmax(0, .87fr) minmax(0, 1fr); gap: var(--section-gap); }
 .design-capacity .capacity-meter { background: linear-gradient(140deg, var(--raised), var(--card) 65%); }
 .design-capacity .load-panel { background: color-mix(in srgb, var(--card) 91%, #7bd6b1); }
-.design-capacity .load-bars i { background: linear-gradient(180deg, #40a97e, color-mix(in srgb, #54be90 14%, var(--border))); }
 .design-capacity > .machines-panel { border-radius: 15px; }
 
 /* 08 — Монолит */
@@ -481,7 +487,6 @@
 .mosaic-heading { --title-size: clamp(35px, 6.1cqi, 86px); display: grid; align-content: end; grid-column: 1 / 3; min-height: 268px; gap: 19px; padding: clamp(22px, 3cqi, 41px); border-radius: 17px; background: radial-gradient(ellipse at 100% -5%, #a52e68, transparent 50%), linear-gradient(134deg, #37142f, #190f20); }
 .mosaic-grid .team-panel { grid-column: 3; grid-row: 1; background: color-mix(in srgb, var(--card) 81%, #e983b9); }
 .mosaic-grid .load-panel { grid-column: 1 / 3; grid-row: 2; background: color-mix(in srgb, var(--card) 83%, #8acfb9); }
-.mosaic-grid .load-bars i { background: linear-gradient(180deg, #298765, color-mix(in srgb, #6bb1a1 28%, var(--border))); }
 .mosaic-grid .invitations-panel { grid-column: 3; grid-row: 2; background: var(--raised); }
 .mosaic-grid .machines-panel { grid-column: 1 / 3; }
 .mosaic-grid .access-panel { grid-column: 3; }

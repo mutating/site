@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Brand } from "@mutating/ui/react";
 import { Icon } from "../../src/components/UI";
+import { I18nProvider } from "../../src/lib/i18n";
 import { WorkspaceDialog } from "./dialogs";
 import { OrganizationDesign } from "./layouts";
 import { bases, designs, designsByRound, initialWorkspace, rounds, secondRound, thirdRound, type Design, type Round, type Theme, type Workspace } from "./model";
 import { WorkspaceContext, type DialogState, type Section } from "./parts";
 import "@mutating/ui/styles.css";
+import "../../src/styles/compute.css";
 import "./showcase.css";
 import "./designs.css";
 import "./round-two.css";
@@ -213,4 +215,4 @@ function App() {
   return <><Topbar round={round} />{design ? <Preview design={design} /> : <Gallery round={round} />}</>;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<I18nProvider><App /></I18nProvider>);

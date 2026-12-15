@@ -368,9 +368,8 @@ test("personal and organization capacity stay separate and the personal inventor
   await addComputer(request, account, "offline-personal", undefined, false);
   await addComputer(request, account, "company-only", company.id);
   await login(page, account);
-  await page.goto(`compute/pools/${company.id}`);
-  const organization = page.getByRole("region", { name: "Mutating Research" });
-  await expect(organization.getByTestId("computer-count")).toHaveText("1");
+  await page.goto(`organizations/${company.id}`);
+  await expect(page.locator(".organization-overview-metrics > div").first().locator("dd").first()).toHaveText("1");
   await page
     .getByRole("navigation", { name: "Навигация кабинета" })
     .getByRole("link", { name: "Compute", exact: true })
@@ -475,10 +474,14 @@ test("organization computers include offline and disabled machines while Compute
   await page.getByRole("link", { name: "Compute", exact: true }).click();
   await page.getByRole("link", { name: "Вычислительные пулы", exact: true }).click();
   await page.getByRole("link", { name: `Открыть пул ${name}`, exact: true }).click();
-  await page.getByRole("region", { name, exact: true })
-    .getByRole("link", { name: /Список компьютеров/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/organizations/${id}$`));
+  await page.getByRole("link", { name: /Список компьютеров/ }).click();
+  await expect(page.locator(".connected-computer-row")).toHaveCount(4);
+  await expect(page.getByRole("link", { name: "online-node", exact: true })).toBeVisible();
+  await page.goto(`compute/computers?company_id=${id}`);
   await expect(page.locator(".connected-computer-row")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "online-node", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "offline-node", exact: true })).toHaveCount(0);
 });
 
 test("organization settings actions work while the team panels are loading", async ({

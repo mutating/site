@@ -292,7 +292,7 @@ test("an unknown invitee preserves the draft when the recheck confirms organizat
   const computer = computers.getByRole("link", { name: /Рабочий компьютер/ });
   const accessDenied = computers.getByText("У вас нет права просматривать мощности этой организации.", { exact: true });
   await expect(computer).toBeVisible();
-  const charts = ["История CPU", "История ОЗУ"].map((name) => page.getByRole("region", { name, exact: true }));
+  const charts = page.locator(".organization-pool-chart");
   const companyUrl = `${API}/companies/${company}`;
   for (const method of ["add", "invite"] as const) {
     const form = await openSharing(page, method);
@@ -318,7 +318,7 @@ test("an unknown invitee preserves the draft when the recheck confirms organizat
       await expect(overview).toHaveAttribute("aria-busy", "true");
       await expect(accessDenied).toHaveCount(0);
       await expect(computer).toHaveCount(0);
-      for (const chart of charts) await expect(chart).toBeHidden();
+      await expect(charts).toBeHidden();
       release();
       expect((await recheck).status()).toBe(method === "invite" ? 503 : 200);
       if (method === "invite") {
@@ -336,7 +336,7 @@ test("an unknown invitee preserves the draft when the recheck confirms organizat
       await expect(form.getByRole("alert")).toBeVisible();
       await expect(identifier).toHaveValue("unknown_draft_invitee");
       await expect(role).toHaveValue("admin");
-      for (const chart of charts) await expect(chart).toBeVisible();
+      await expect(charts).toBeVisible();
     } finally {
       release();
       await page.unroute(companyUrl);
@@ -818,11 +818,9 @@ test("restricted manager sees current rights, cannot grant more, and sees capaci
     ).status(),
   ).toBe(201);
   await login(page, bob);
-  await page.goto(`compute/pools/${company.id}`);
-  await expect(page.getByRole("region", { name: company.name })).toContainText(
-    "нет права просматривать мощности",
-  );
   await page.goto(`organizations/${company.id}`);
+  await expect(page.getByText("У вас нет права просматривать мощности этой организации.")).toBeVisible();
+  await expect(page.locator(".organization-pool-chart")).toHaveCount(0);
   const form = await openSharing(page, "link");
   await expect(
     form.getByLabel("Роль", { exact: true }).locator("option"),

@@ -331,30 +331,31 @@ async def user_pool_overview(user_id: UUID, request: Request, sort: ComputerSort
         return await pool_overview(session, owner, request.app.state.clock(), sort=sort)
 
 
-@router.get("/users/{user_id}/resources/pool-snapshot", response_model=out.PersonalPoolSnapshot)
+async def pool_snapshot(session, owner, now, sort: ComputerSort = "id"):
+    overview = await pool_overview(session, owner, now, sort=sort)
+    history = await capacity_history(session, owner, now - timedelta(days=7), now, now)
+    if history["points"]:
+        resources = {resource["code"]: resource for resource in overview["available"]["resources"]}
+        cpu = resources.get("cpu", {})
+        memory = resources.get("memory", {})
+        # A history interval ends on a left-hand limit. Show the current
+        # reading at the final marker, including transfers or lease expiry at now.
+        history["points"][-1] = {
+            "at": now,
+            "cpu_millis": cpu.get("total", 0),
+            "cpu_occupied_millis": cpu.get("occupied", 0),
+            "memory_bytes": memory.get("total", 0),
+            "memory_occupied_bytes": memory.get("occupied", 0),
+        }
+    return {"overview": overview, "history": history}
+
+
+@router.get("/users/{user_id}/resources/pool-snapshot", response_model=out.PoolSnapshot)
 async def user_pool_snapshot(user_id: UUID, request: Request, sort: ComputerSort = "id"):
     """Report personal inventory and seven days of capacity from one current snapshot."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, user_id=user_id)
-        now = request.app.state.clock()
-        overview = await pool_overview(session, owner, now, sort=sort)
-        history = await capacity_history(session, owner, now - timedelta(days=7), now, now)
-        if history["points"]:
-            resources = {
-                resource["code"]: resource for resource in overview["available"]["resources"]
-            }
-            cpu = resources.get("cpu", {})
-            memory = resources.get("memory", {})
-            # A history interval ends on a left-hand limit. Show the current
-            # reading at the final marker, including transfers or lease expiry at now.
-            history["points"][-1] = {
-                "at": now,
-                "cpu_millis": cpu.get("total", 0),
-                "cpu_occupied_millis": cpu.get("occupied", 0),
-                "memory_bytes": memory.get("total", 0),
-                "memory_occupied_bytes": memory.get("occupied", 0),
-            }
-        return {"overview": overview, "history": history}
+        return await pool_snapshot(session, owner, request.app.state.clock(), sort=sort)
 
 
 @router.get("/companies/{company_id}/resources/pool-overview", response_model=out.PoolOverview)
@@ -385,11 +386,7 @@ async def company_pool_snapshot(
     """Сводка, компьютеры и история ресурсов организации из одного снимка."""
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, company_id=company_id, response=response)
-        now = request.app.state.clock()
-        return {
-            "overview": await pool_overview(session, owner, now, sort=sort),
-            "history": await pool_history(session, owner[1], now),
-        }
+        return await pool_snapshot(session, owner, request.app.state.clock(), sort=sort)
 
 
 @router.get("/users/{user_id}/resources/history", response_model=out.ResourceHistory)
@@ -471,10 +468,15 @@ async def company_capacity_history(
     company_id: UUID,
     request: Request,
     response: Response,
-    from_time: datetime = Query(alias="from"),
-    to_time: datetime = Query(alias="to"),
+    from_time: datetime | None = Query(None, alias="from"),
+    to_time: datetime | None = Query(None, alias="to"),
 ):
     async with authenticated_snapshot(request) as (session, principal):
         owner = await report_owner(session, principal, company_id=company_id, response=response)
+        if (from_time is None) != (to_time is None):
+            raise HTTPException(422, "Provide both from and to, or omit both")
+        now = request.app.state.clock()
         response.headers[COMPUTER_POOL_CHECK_REVISION_HEADER] = str(await current_revision(session))
-        return await capacity_history(session, owner, from_time, to_time, request.app.state.clock())
+        return await capacity_history(
+            session, owner, from_time or now - timedelta(days=7), to_time or now, now
+        )

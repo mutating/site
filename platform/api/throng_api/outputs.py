@@ -447,11 +447,6 @@ class CapacityHistory(BaseModel):
     points: list[CapacityPoint]
 
 
-class PersonalPoolSnapshot(BaseModel):
-    overview: PoolOverview
-    history: CapacityHistory
-
-
 class PoolHistoryPoint(BaseModel):
     at: datetime
     cpu_millis: int
@@ -483,7 +478,7 @@ class PoolHistory(BaseModel):
 
 class PoolSnapshot(BaseModel):
     overview: PoolOverview
-    history: PoolHistory
+    history: CapacityHistory
 
 
 class ResourceHistoryPoint(BaseModel):

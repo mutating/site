@@ -304,7 +304,7 @@ export function useResumeComputerPoolMoves(userId: string) {
 }
 
 export function poolPath(companyId: string | null) {
-  return `/compute/pools/${companyId ? encodeURIComponent(companyId) : "personal"}`;
+  return companyId ? `/organizations/${encodeURIComponent(companyId)}` : "/compute/pools/personal";
 }
 
 function poolLabelKey(label: string) {

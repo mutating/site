@@ -79,7 +79,6 @@
 .compute-destination-footer svg { color: var(--hot); flex-shrink: 0; }
 
 .compute-pool-list .organization-computers-metric { grid-column: 5; }
-.compute-pool-back { margin-bottom: 12px; }
 
 .connected-computers {
   display: grid;
@@ -187,164 +186,34 @@
   .move-pool-header .button { min-height: 44px; }
 }
 
-.compute-pools {
-  container: compute-pools / inline-size;
-  --cpu-line: light-dark(#c82370, #ff70b0);
-  --cpu-reserved: light-dark(#86234e, #ffd1e6);
-  --memory-line: light-dark(#7546b5, #c4a4fb);
-  --memory-reserved: light-dark(#502785, #d3c6ff);
-}
-
-.compute-pools :is(a, button, .chart-viewport),
-.personal-pool-detail :is(a, button, .chart-viewport),
+.organization-detail :is(a, button, .chart-viewport),
 .compute-pool-list a,
 .compute-back-link,
 .connected-computers :is(a, button) {
   scroll-margin-top: var(--platform-header-clearance, 110px);
 }
 
-.compute-pools .pool-card {
-  padding: clamp(14px, 2.3cqi, 28px);
-  border-radius: 22px;
-  background:
-    linear-gradient(148deg, color-mix(in srgb, var(--hot) 4%, transparent), transparent 210px),
-    var(--surface);
-  box-shadow: 0 3px 16px color-mix(in srgb, var(--inverse) 3%, transparent);
+.organization-pool-chart { position: relative; }
+
+.chart-refresh-overlay {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  pointer-events: none;
 }
 
-.compute-pools .pool-card-header {
-  flex-flow: row wrap;
-  align-items: center;
-  padding-bottom: clamp(16px, 2cqi, 23px);
-  gap: 10px 16px;
-}
-
-.compute-pools .pool-title {
-  flex: 1 1 230px;
-  gap: 12px;
-}
-
-.compute-pools .pool-title h2 {
-  margin-top: 2px;
-  font-size: clamp(21px, 2.5cqi, 28px);
-}
-
-.compute-pools .pool-card-header .eyebrow {
-  font-size: 9px;
-}
-
-.compute-pools .pool-icon {
-  width: 44px;
-  height: 44px;
-  border-color: color-mix(in srgb, var(--cpu-line) 21%, var(--line));
-  background: color-mix(in srgb, var(--cpu-line) 8%, var(--surface));
-  color: var(--cpu-line);
-  border-radius: 13px;
-}
-
-.compute-pools .pool-card-header > .text-link {
-  gap: 9px;
-  margin: 0;
-  min-height: 40px;
-  max-width: 100%;
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  font-size: 12px;
-}
-
-.compute-pools .pool-card-header > .text-link:hover {
-  color: var(--active-ink);
-  border-color: color-mix(in srgb, var(--cpu-line) 36%, var(--line));
-}
-
-.compute-pools .pool-card-header > .text-link svg {
-  flex-shrink: 0;
-}
-
-.compute-pools .metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.compute-pools .metric {
-  --metric-accent: var(--cpu-line);
-  display: flex;
-  flex-direction: column;
-  padding: clamp(11px, 1.5cqi, 17px);
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--metric-accent) 2.5%, var(--surface));
-}
-
-.compute-pools .metric:nth-child(2) {
-  --metric-accent: var(--memory-line);
-}
-
-.compute-pools .metric:last-child {
-  --metric-accent: var(--ink-muted);
-  grid-column: auto;
-  align-items: stretch;
-  gap: 0;
-}
-
-.compute-pools .metric .metric-label {
-  gap: 6px;
-  margin: 0 0 7px;
-  font-size: 12px;
-  font-weight: 570;
-}
-
-.compute-pools .metric-label svg {
-  color: var(--metric-accent);
-  flex-shrink: 0;
-}
-
-.compute-pools .metric .metric-value {
-  font-size: clamp(24px, 3.2cqi, 34px);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.compute-pools .metric-free,
-.compute-pools .metric-total {
-  white-space: normal;
-}
-
-.compute-pools .metric-value > .metric-total {
-  font-size: clamp(17px, 2.2cqi, 23px);
-}
-
-.compute-pools .metric-value abbr {
-  font-size: 0.92em;
-  text-decoration: none;
-}
-
-.compute-pools .metric small {
-  margin: 4px 0 0;
-  font-size: 11px;
-}
-
-.compute-pools .meter {
-  flex: none;
-  height: 4px;
-  margin: auto 0 0;
-  background: color-mix(in srgb, var(--metric-accent) 10%, var(--line));
-}
-
-.compute-pools .metric:has(.meter) small {
-  margin-bottom: 10px;
-}
-
-.compute-pools .meter > span {
-  border-radius: inherit;
-  background: var(--metric-accent);
-}
+.organization-pool-chart[data-stale="true"] > .chart-panel { opacity: .55; }
 
 .chart-panel {
   container: capacity-chart / inline-size;
+  --cpu-line: light-dark(#c82370, #ff70b0);
+  --cpu-reserved: light-dark(#86234e, #ffd1e6);
+  --memory-line: light-dark(#7546b5, #c4a4fb);
+  --memory-reserved: light-dark(#502785, #d3c6ff);
   margin-top: clamp(12px, 2cqi, 22px);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -362,10 +231,21 @@
 }
 
 .chart-header h3 {
+  margin: 0;
   font-size: 15px;
   font-weight: 670;
   letter-spacing: -0.02em;
 }
+
+.chart-panel--state .chart-state {
+  display: grid;
+  place-items: center;
+  min-height: clamp(240px, 34cqi, 310px);
+  padding: 18px clamp(11px, 2cqi, 20px);
+}
+
+.chart-panel--state .chart-state .loading { padding: 0; }
+.chart-panel--state .chart-state .error-box { width: 100%; margin: 0; }
 
 .chart-period {
   max-width: 100%;
@@ -533,7 +413,7 @@
 
 .chart-tick {
   fill: var(--ink-muted);
-  font-family: var(--font-geist-sans);
+  font-family: var(--font-geist-sans), "Geist Cyrillic", Arial, sans-serif;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -700,43 +580,8 @@
   }
 }
 
-@container compute-pools (max-width: 510px) {
-  .compute-pools .pool-title {
-    flex-basis: 100%;
-  }
-
-  .compute-pools .pool-title + .text-link {
-    margin-left: 56px;
-  }
-
-  .compute-pools .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .compute-pools .metric:last-child {
-    grid-column: 1 / -1;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding-block: 8px;
-  }
-
-  .compute-pools .metric:last-child .metric-label {
-    margin: 0;
-  }
-
-  .compute-pools .metric:last-child small {
-    display: none;
-  }
-}
-
 @media (pointer: coarse) {
   .chart-legend button {
     min-height: 36px;
-  }
-
-  .compute-pools .pool-card-header > .text-link {
-    min-height: 44px;
   }
 }

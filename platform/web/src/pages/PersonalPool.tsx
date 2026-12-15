@@ -23,7 +23,7 @@ export function PersonalPool() {
         <Link className="back-link compute-back-link" to="/compute" state={backState}>← {t("backCompute")}</Link>
         <Link className="back-link compute-back-link" to="/compute/pools" state={backState}>← {t("backPools")}</Link>
       </div>
-      <section className="organization-detail personal-pool-detail" aria-label={name} onFocus={revealFocusedComputeControl}>
+      <section className="organization-detail" aria-label={name} onFocus={revealFocusedComputeControl}>
         <OrganizationHero
           name={name}
           context={t("computeName")}

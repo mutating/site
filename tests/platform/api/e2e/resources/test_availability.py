@@ -397,20 +397,24 @@ async def test_empty_history_validation_and_owner_isolation(
     report = (await api.get(path, params=period)).json()
     assert all(point["cpu_millis"] == point["memory_bytes"] == 0 for point in report["points"])
     assert (await api.get(path)).json() == report
-    for bounds in [
+    invalid = [
         {"from": period["from"]},
         {"to": period["to"]},
         {"from": clock.now.isoformat(), "to": clock.now.isoformat()},
         {"from": "2026-01-01", "to": clock.now.isoformat()},
         {"from": (clock.now - timedelta(days=32)).isoformat(), "to": clock.now.isoformat()},
         {"from": "0001-01-01T00:00:00+12:00", "to": "0001-01-02T00:00:00Z"},
-    ]:
+    ]
+    for bounds in invalid:
         assert (await api.get(path, params=bounds)).status_code == 422
     assert (await other_api.get(path, params=period)).status_code == 404
     company_path = f"/v1/companies/{company['id']}/resources/availability-history"
     chart = await api.get(company_path, params=period)
     missing = await other_api.get(company_path, params=period)
     assert chart.status_code == 200 and missing.status_code == 404
+    assert (await api.get(company_path)).json() == chart.json()
+    for bounds in invalid:
+        assert (await api.get(company_path, params=bounds)).status_code == 422
     revision = "x-computer-pool-check-revision"
     assert int(missing.headers[revision]) >= int(chart.headers[revision])
     assert chart.headers["x-organization-membership-id"] == company["my_membership_id"]
@@ -1059,6 +1063,25 @@ async def test_personal_snapshot_reports_capacity_at_the_exact_expiry(
     assert overview["inventory"]["computer_count"] == 1
     assert overview["available"]["computer_count"] == 0
     assert chart["to_time"] == overview["available"]["as_of"]
+    assert chart["points"][-1]["cpu_millis"] == 0
+    assert chart["points"][-1]["memory_bytes"] == 0
+    assert chart["points"][-2]["cpu_millis"] == 2000
+
+
+async def test_organization_snapshot_reports_capacity_at_the_exact_expiry(
+    api, company, company_agent, dashboard_clock
+):
+    """Keep the organization snapshot aligned with the overview at the lease boundary."""
+    computer = (await api.get(f"/v1/computers/{company_agent['computer']['id']}")).json()
+    dashboard_clock.now = datetime.fromisoformat(computer["lease_expires_at"])
+    report = await api.get(f"/v1/companies/{company['id']}/resources/pool-snapshot")
+    assert report.status_code == 200, report.text
+    snapshot = report.json()
+    overview, chart = snapshot["overview"], snapshot["history"]
+    assert overview["inventory"]["computer_count"] == 1
+    assert overview["available"]["computer_count"] == 0
+    assert chart["to_time"] == overview["available"]["as_of"] == chart["as_of"]
+    assert chart["points"][-1]["at"] == chart["to_time"]
     assert chart["points"][-1]["cpu_millis"] == 0
     assert chart["points"][-1]["memory_bytes"] == 0
     assert chart["points"][-2]["cpu_millis"] == 2000

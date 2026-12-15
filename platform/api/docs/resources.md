@@ -186,8 +186,9 @@ uv run throng-api system-admin <user-uuid> --revoke
 
 `GET /users/{user_id}/resources/availability-history` и
 `GET /companies/{company_id}/resources/availability-history` имеют те же ограничения
-доступа, что и сводки соответствующего владельца. Принимают обязательные `from`, `to`
-с часовым поясом, `from < to`, интервал не более 31 дня. Будущее обрезается по `as_of`.
+доступа, что и сводки соответствующего владельца. Принимают необязательные `from`, `to`
+(оба одновременно) с часовым поясом, `from < to`, интервал не более 31 дня; без них
+возвращаются последние семь дней. Будущее обрезается по `as_of`.
 
 Ответ: `from_time`, `to_time`, `as_of`, `available_from`, `points`. Каждая точка
 содержит `at`, `cpu_millis`, `memory_bytes`, `cpu_occupied_millis`,
@@ -197,8 +198,15 @@ uv run throng-api system-admin <user-uuid> --revoke
 интервала; нулевые по длительности изменения пропускаются. Эти данные подходят для
 одного ступенчатого графика выделенной мощности и резервов задач.
 
-`GET /companies/{company_id}/resources/pool-history` — компактный семидневный
-график пула организации для кабинета. Он возвращает `from_time`, `to_time`,
+`GET /users/{user_id}/resources/pool-snapshot` и
+`GET /companies/{company_id}/resources/pool-snapshot` возвращают `overview` и
+`history` в формате `availability-history` из одного снимка на текущий момент.
+Последняя точка `history` синхронизирована с доступной мощностью `overview`, в том
+числе на границе истечения lease.
+
+`GET /companies/{company_id}/resources/pool-history` — устаревшая компактная
+семидневная ручка для старых клиентов; новый кабинет использует
+`availability-history` и `pool-snapshot`. Она возвращает `from_time`, `to_time`,
 `sampled` и те же четыре поля мощности и резервов в `points`. Ступень
 `cpu_millis`/`memory_bytes` — суммарная выделенная мощность компьютеров, доступных
 планировщику в этот момент; ступень `cpu_occupied_millis`/`memory_occupied_bytes` —

@@ -11,7 +11,7 @@ import {
   test,
   type Account,
 } from "./fixtures";
-import { GiB, historyNow, reserve, seedHistory, useHistoricalPersonalCapacity } from "./resources";
+import { GiB, historyNow, reserve, seedHistory, useHistoricalOrganizationCapacity, useHistoricalPersonalCapacity } from "./resources";
 import { resolve } from "node:path";
 import { openLanguages } from "./header-controls";
 import { openOrganizationMember } from "./organization-controls";
@@ -262,6 +262,7 @@ test("Compute overview, connected computers, pool catalog and transfer dialog", 
   const { language, theme } = info.project.metadata;
   const { screenshot } = await prepareDashboard(page, language, theme);
   const account = await makeAccount(request, "Алиса");
+  const nickname = `alice_pool_${info.project.name.replaceAll("-", "_")}`;
   expect((await request.patch(`${API}/users/${account.id}`, {
     headers: headers(account), data: { last_name: "Волкова" },
   })).status()).toBe(200);
@@ -317,12 +318,20 @@ test("Compute overview, connected computers, pool catalog and transfer dialog", 
   await expect(page.locator(".compute-pool-list [data-testid='organization-computer-count']")).toHaveText(["3", "1"]);
   await screenshot("compute-pools");
   await useHistoricalPersonalCapacity(page, account.id);
+  await useHistoricalOrganizationCapacity(page, company.id);
+  await page.route((url) => url.pathname === "/v1/memberships" &&
+    url.searchParams.get("company_id") === company.id, async (route) => {
+    const response = await route.fetch();
+    const members = await response.json() as Membership[];
+    await route.fulfill({ response, json: members.map((member) =>
+      member.user.id === account.id ? { ...member, user: { ...member.user, nickname } } : member) });
+  });
   await page.goto("compute/pools/personal");
   await expect(page.locator("[data-series]")).toHaveCount(4);
   await expect(page.locator(".organization-computer-identity strong")).toHaveText([personal.name, mini.name, offline.name]);
   await screenshot("compute-personal-pool");
-  await page.goto(`compute/pools/${company.id}`);
-  await expect(page.locator("[data-series]")).toHaveCount(4);
+  await page.goto(`organizations/${company.id}`);
+  await expect(page.locator(".organization-pool-chart [data-series]")).toHaveCount(4);
   await screenshot("compute-organization-pool");
   await page.goto("compute/computers");
   await expect(page.locator(".connected-computer-row")).toHaveCount(3);
@@ -547,26 +556,11 @@ test("auth, every product page, populated and empty pools, and confirmation dial
       || first.user.first_name.localeCompare(second.user.first_name, "ru"));
     await route.fulfill({ response, json: members.slice(0, limit) });
   });
-  // Keep the week and the chart shapes stable when CI runs on a different date.
-  const poolPoints = [
-    [1, 2000, 4, 1500, 2.5], [3, 4000, 12, 2500, 8], [5, 4000, 12, 0, 0],
-    [6, 4000, 12, 0, 0], [8, 4000, 12, 0, 0],
-  ].map(([day, cpu, memory, occupiedCpu, occupiedMemory]) => ({
-    at: new Date(Date.UTC(2026, 0, day)).toISOString(),
-    cpu_millis: cpu,
-    memory_bytes: memory * GiB,
-    cpu_occupied_millis: occupiedCpu,
-    memory_occupied_bytes: occupiedMemory * GiB,
-  }));
-  await page.route(`**/v1/companies/${company.id}/resources/pool-history`, (route) => route.fulfill({ json: {
-    from_time: poolPoints[0].at,
-    to_time: historyNow.toISOString(),
-    points: poolPoints,
-    sampled: false,
-  } }));
+  await useHistoricalOrganizationCapacity(page, company.id);
   await page.goto(`organizations/${company.id}`);
   await expect(page.locator(".member-row")).toHaveCount(5);
-  await expect(page.locator(".organization-history[aria-busy='false']")).toHaveCount(2);
+  await expect(page.locator(".organization-pool-chart[aria-busy='false']")).toHaveCount(1);
+  await expect(page.locator(".organization-pool-chart [data-series]")).toHaveCount(4);
   await expect(page.locator(".organization-computers")).toHaveAttribute("aria-busy", "false");
   await expect(page.locator(".organization-overview")).toHaveAttribute("aria-busy", "false");
   await expect(page.getByRole("tab", { name: language === "ru" ? "Приглашения" : "Invitations", exact: true })).toContainText("1");

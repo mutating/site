@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { API, addComputer, expect, headers, makeAccount, startSession, test, type Account } from "./fixtures";
 import { actionsPeer, binding, repositoryURL } from "./actions-peer";
+import { useHistoricalOrganizationCapacity } from "./resources";
 
 const forget = "Забыть устройство";
 const name = "Личный Mac";
@@ -259,10 +260,10 @@ for (const status of [503, 429, 0]) {
     const companyId = await createCompany(request, account);
     const id = await connect(request, account, companyId, true);
     await startSession(page, account);
-    await page.goto(`compute/pools/${companyId}`);
-    const count = page.getByTestId("computer-count");
+    await page.goto(`organizations/${companyId}`);
+    const count = page.locator(".organization-overview-metrics > div").first().locator("dd").first();
     await expect(count).toHaveText("1");
-    await page.route(`${API}/companies/${companyId}/resources/availability-history?*`, route =>
+    await page.route((url) => url.pathname === `/v1/companies/${companyId}/resources/availability-history`, route =>
       status ? route.fulfill({ status, json: {} }) : route.abort());
     await forgetInTab(await context.newPage(), id);
     // A broken connection can leave the chart retrying in the background.
@@ -1048,14 +1049,15 @@ test("forget keeps the chart selection and keyboard focus in a different pool", 
   const sample = await request.post("http://127.0.0.1:18100/__test__/history", { data: { computer_id: other.id, pattern: "full" } });
   expect(sample.ok()).toBe(true);
   await startSession(page, account);
+  await useHistoricalOrganizationCapacity(page, company);
   await page.clock.install({ time: new Date("2026-01-08T00:00:00Z") });
-  await page.goto(`compute/pools/${company}`);
+  await page.goto(`organizations/${company}`);
   const series = page.getByRole("button", { name: "CPU · мощность", exact: true });
   await series.focus();
   await series.press("Enter");
   await expect(series).toHaveAttribute("aria-pressed", "false");
   await forgetInTab(await context.newPage(), id);
-  await expect(page.locator(".pool-card")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.locator(".organization-pool-chart")).not.toHaveAttribute("aria-busy", "true");
   await expect(series).toHaveAttribute("aria-pressed", "false", { timeout: 2000 });
   await expect(series).toBeFocused();
 });

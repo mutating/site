@@ -139,8 +139,6 @@
 .study-console .study-art { inset-inline-start: 22%; }
 .study-console .study-art::after { background: linear-gradient(90deg, var(--art-background), #2b14279c 60%, transparent); }
 .study-console .load-panel { border-radius: 11px; background: linear-gradient(146deg, var(--soft), var(--card) 62%); }
-.study-console .load-bars { height: 128px; }
-.study-console .load-bars i { background: linear-gradient(180deg, #ec71a9, color-mix(in srgb, #ae5367 23%, var(--card))); }
 
 /* 26 — Светлый атлас */
 .design-atlas-light .study-heading { --art-background: var(--raised); min-height: 290px; align-items: center; border-radius: 14px; background: linear-gradient(105deg, var(--card), var(--raised)); }

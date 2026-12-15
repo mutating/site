@@ -13,8 +13,7 @@ async function createOrganization(request: APIRequestContext, account: Account) 
 function widgets(page: Page) {
   return {
     computers: page.getByRole("region", { name: "Компьютеры", exact: true }),
-    cpu: page.getByRole("region", { name: "История CPU", exact: true }),
-    memory: page.getByRole("region", { name: "История ОЗУ", exact: true }),
+    chart: page.locator(".organization-pool-chart"),
     team: page.getByRole("region", { name: "Команда", exact: true }),
   };
 }
@@ -47,20 +46,12 @@ async function pressThroughLoad(page: Page, browserName: string, control: Locato
   }
 }
 
-async function expectArrangement(page: Page, layout: { twoColumns: boolean; chartPair: boolean }) {
-  const { computers, cpu, memory, team } = widgets(page);
-  const [devices, processor, ram, people] = await Promise.all([computers, cpu, memory, team].map(bounds));
-  expect(processor.y - (layout.twoColumns ? devices.bottom : people.bottom)).toBeCloseTo(17, 1);
-  expect(processor.x).toBeCloseTo(devices.x, 1);
-  if (layout.chartPair) {
-    expect(ram.y).toBeCloseTo(processor.y, 1);
-    expect(ram.x - processor.right).toBeCloseTo(17, 1);
-    expect(ram.right).toBeCloseTo(devices.right, 1);
-  } else {
-    expect(ram.y - processor.bottom).toBeCloseTo(17, 1);
-    expect(ram.x).toBeCloseTo(devices.x, 1);
-    expect(ram.width).toBeCloseTo(devices.width, 1);
-  }
+async function expectArrangement(page: Page, layout: { twoColumns: boolean }) {
+  const { computers, chart, team } = widgets(page);
+  const [devices, capacity, people] = await Promise.all([computers, chart, team].map(bounds));
+  expect(capacity.y - (layout.twoColumns ? devices.bottom : people.bottom)).toBeCloseTo(17, 1);
+  expect(capacity.x).toBeCloseTo(devices.x, 1);
+  expect(capacity.width).toBeCloseTo(devices.width, 1);
   if (layout.twoColumns) {
     expect(people.y).toBeCloseTo(devices.y, 1);
     expect(people.x - devices.right).toBeCloseTo(17, 1);
@@ -100,14 +91,14 @@ test("resource history follows the inventory through empty, loading, populated a
   await startSession(page, account);
   await page.setViewportSize({ width: 1720, height: 800 });
   await page.goto(path);
-  const { computers, cpu, memory, team } = widgets(page);
+  const { computers, chart, team } = widgets(page);
   await expect(computers).toContainText("У организации пока нет компьютеров");
   await expect(computers.locator(".organization-computer-connect")).toBeVisible();
   await expect(team.getByRole("article")).toHaveCount(5);
-  await expect(cpu).toHaveAttribute("aria-busy", "false");
-  await expect(memory).toHaveAttribute("aria-busy", "false");
-  await expectArrangement(page, { twoColumns: true, chartPair: true });
-  expect((await bounds(team)).height).toBeGreaterThan((await bounds(computers)).height + (await bounds(cpu)).height);
+  await expect(chart).toHaveAttribute("aria-busy", "false");
+  await expect(chart.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
+  await expectArrangement(page, { twoColumns: true });
+  expect((await bounds(team)).height).toBeGreaterThan((await bounds(computers)).height);
   await expectBottomSpace(page.locator(".main-content"));
 
   const inventory = (url: URL) => url.pathname === `/v1/companies/${company}/resources/pool-overview`;
@@ -123,31 +114,30 @@ test("resource history follows the inventory through empty, loading, populated a
     try {
       await page.reload();
       await expect(computers).toHaveAttribute("aria-busy", "true");
-      await expectArrangement(page, { twoColumns: true, chartPair: true });
+      await expectArrangement(page, { twoColumns: true });
       release();
       await expect(cards).toHaveCount(count);
     } finally {
       release();
       await page.unroute(inventory);
     }
-    await expectArrangement(page, { twoColumns: true, chartPair: true });
+    await expectArrangement(page, { twoColumns: true });
   }
 
-  for (const [width, twoColumns, chartPair] of [[1170, true, false], [800, false, true], [375, false, false]] as const) {
+  for (const [width, twoColumns] of [[1170, true], [800, false], [375, false]] as const) {
     await page.setViewportSize({ width, height: 800 });
-    await expectArrangement(page, { twoColumns, chartPair });
+    await expectArrangement(page, { twoColumns });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await expectBottomSpace(page.locator(".main-content"));
   await page.setViewportSize({ width: 1170, height: 800 });
-  await expectArrangement(page, { twoColumns: true, chartPair: false });
-  await expect(cpu.locator(".chart-data")).toHaveCount(0);
-  await expect(memory.locator(".chart-data")).toHaveCount(0);
+  await expectArrangement(page, { twoColumns: true });
+  await expect(chart.locator("path[data-series]")).toHaveCount(4);
 
   await page.route(inventory, (route) => route.fulfill({ status: 422, json: { detail: "Unavailable inventory" } }));
   await page.reload();
   await expect(computers.getByRole("alert")).toBeVisible();
-  await expectArrangement(page, { twoColumns: true, chartPair: false });
+  await expectArrangement(page, { twoColumns: true });
 });
 
 test("a narrower organization keeps Team after inventory when history is unavailable", async ({ page, request, account }) => {
@@ -159,10 +149,9 @@ test("a narrower organization keeps Team after inventory when history is unavail
   await startSession(page, member);
   await page.setViewportSize({ width: 1440, height: 800 });
   await page.goto(`organizations/${company}`);
-  const { computers, cpu, memory, team } = widgets(page);
+  const { computers, chart, team } = widgets(page);
   await expect(team.getByRole("article")).toHaveCount(2);
-  await expect(cpu).toHaveCount(0);
-  await expect(memory).toHaveCount(0);
+  await expect(chart).toHaveCount(0);
   expect((await bounds(team)).y).toBeCloseTo((await bounds(computers)).y, 1);
   await page.setViewportSize({ width: 320, height: 800 });
   await expect.poll(() => page.locator(".organization-widgets").evaluate((layout) => {
@@ -180,15 +169,15 @@ for (const target of ["team tab", "member row"] as const) {
     await page.setViewportSize({ width: 390, height: 820 });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const history = `**/companies/${company}/resources/pool-history`;
+    const history = (url: URL) => url.pathname === `/v1/companies/${company}/resources/availability-history`;
     await page.route(history, async (route) => {
       await gate;
       await route.continue();
     });
     try {
       await page.goto(`organizations/${company}`);
-      const { computers, cpu, team } = widgets(page);
-      await expect(cpu).toHaveAttribute("aria-busy", "true");
+      const { computers, chart, team } = widgets(page);
+      await expect(chart).toHaveAttribute("aria-busy", "true");
       await expect(computers).toHaveAttribute("aria-busy", "false");
       await expect(page.locator(".organization-overview")).toHaveAttribute("aria-busy", "false");
       await page.evaluate(() => document.fonts.ready);
@@ -198,11 +187,11 @@ for (const target of ["team tab", "member row"] as const) {
       await control.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }));
       await pressThroughLoad(page, browserName, control, async () => {
         release();
-        await expect(cpu).toHaveAttribute("aria-busy", "false");
+        await expect(chart).toHaveAttribute("aria-busy", "false");
       });
       await expect(control).toHaveAttribute(target === "team tab" ? "aria-selected" : "aria-expanded", "true");
       await expect.poll(() => computers.evaluate((column) => column.style.blockSize)).toBe("");
-      await expectArrangement(page, { twoColumns: false, chartPair: false });
+      await expectArrangement(page, { twoColumns: false });
     } finally {
       release();
     }
@@ -221,14 +210,14 @@ for (const action of ["open", "choose", "open near the edge"] as const) {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     await page.route((url) => opening ? url.pathname === `/v1/companies/${company}/resources/pool-overview`
-      : url.pathname === `/v1/companies/${company}/resources/pool-history`, async (route) => {
+      : url.pathname === `/v1/companies/${company}/resources/availability-history`, async (route) => {
       await gate;
       await route.continue();
     });
     try {
       await page.goto(`organizations/${company}`);
-      const { computers, cpu } = widgets(page);
-      await expect(opening ? computers : cpu).toHaveAttribute("aria-busy", "true");
+      const { computers, chart } = widgets(page);
+      await expect(opening ? computers : chart).toHaveAttribute("aria-busy", "true");
       await expect(page.locator(".organization-overview")).toHaveAttribute("aria-busy", opening ? "true" : "false");
       await switchOrganizationPeople(page, "Приглашения");
       const form = page.getByRole("region", { name: "Добавить участника" });
@@ -254,7 +243,7 @@ for (const action of ["open", "choose", "open near the edge"] as const) {
       await expect.poll(() => computers.evaluate((element) => element.style.blockSize)).toBe("");
       await pressThroughLoad(page, browserName, opening ? face : option, async () => {
         release();
-        await expect(opening ? computers : cpu).toHaveAttribute("aria-busy", "false");
+        await expect(opening ? computers : chart).toHaveAttribute("aria-busy", "false");
       });
       if (opening) {
         await expect(panel).toBeVisible();
@@ -295,8 +284,8 @@ for (const lateWidget of ["charts", "computers"] as const) {
     await startSession(page, account);
     await page.setViewportSize(lateWidget === "computers" ? { width: 320, height: 640 } : { width: 390, height: 820 });
     await page.goto(`organizations/${company}`);
-    const { team, cpu, computers } = widgets(page);
-    const pendingWidget = lateWidget === "computers" ? computers : cpu;
+    const { team, chart, computers } = widgets(page);
+    const pendingWidget = lateWidget === "computers" ? computers : chart;
     const full = team.getByRole("link", { name: "Смотреть всех 6", exact: true });
     await expect(pendingWidget).toHaveAttribute("aria-busy", "false");
     await page.evaluate(() => { document.documentElement.style.setProperty("overflow-anchor", "none"); });
@@ -306,7 +295,7 @@ for (const lateWidget of ["charts", "computers"] as const) {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     await page.route((url) => lateWidget === "computers"
       ? url.pathname === `/v1/companies/${company}/resources/pool-overview`
-      : url.pathname === `/v1/companies/${company}/resources/pool-history`, async (route) => {
+      : url.pathname === `/v1/companies/${company}/resources/availability-history`, async (route) => {
       await gate;
       await route.continue();
     });
@@ -339,7 +328,7 @@ test("scrolling to the end leaves room below auth and account pages", async ({ p
   await startSession(page, account);
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 680 });
-    for (const route of ["", "compute", "compute/computers", "organizations", `organizations/${company}/members`, "profile", "cloud"]) {
+    for (const route of ["", "compute", "compute/computers", "organizations", `organizations/${company}`, `organizations/${company}/members`, "profile", "cloud"]) {
       await page.goto(route);
       await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
       await expectBottomSpace(page.locator(".main-content"));

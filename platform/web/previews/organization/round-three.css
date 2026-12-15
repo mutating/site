@@ -51,14 +51,11 @@
 .design-atlas-porcelain .edition-cover :is(.title-meta, .shortcuts) { justify-content: center; }
 .design-atlas-porcelain .edition-desk .work-panel { border-radius: 19px; }
 .design-atlas-porcelain .edition-desk .capacity-meter { background: color-mix(in srgb, var(--card) 88%, var(--soft)); }
-.design-atlas-porcelain .load-bars i { background: linear-gradient(180deg, #bb6594, color-mix(in srgb, #dd8bb5 24%, var(--card))); }
 
 /* 43 — Светлый пульт */
 .design-atlas-dashboard .edition-cover { --title-size: clamp(31px, 4.9cqi, 68px); --art-start: 39%; --art-opacity: .31; --atlas-crop: 62% 62%; min-height: 164px; padding: clamp(17px, 2.6cqi, 33px); border-radius: 10px; }
 .design-atlas-dashboard .edition-desk .work-panel { border-radius: 10px; }
 .design-atlas-dashboard .capacity-meter { background: linear-gradient(156deg, var(--raised), var(--card) 79%); }
-.design-atlas-dashboard .load-bars { height: 125px; }
-.design-atlas-dashboard .load-bars i { background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 20%, var(--card))); }
 
 /* 44 — Машины на обложке */
 .edition-overlap { display: grid; min-width: 0; }
