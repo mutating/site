@@ -98,6 +98,7 @@ uv run --project platform/web pytest -c platform/web/pyproject.toml tests/platfo
 npm run test:web:unit
 npm run test:web:e2e
 npm run test:web:deploy
+npm run test:web:preview
 ```
 
 Для HTTPS-проверок нужен nginx и OpenSSL. Сетевые тесты используют временные базы
@@ -119,7 +120,8 @@ docker run --rm --ipc=host verification platform/api/.venv/bin/python -m pytest 
 
 В CI каждый push и pull request запускает все прежние группы: сайт, WebGL, SEO,
 API на SQLite в Python 3.11/3.12/3.13, API на PostgreSQL, сервер кабинета, unit,
-пять браузерных конфигураций, HTTPS, общий сервис и визуальные регрессии.
+пять браузерных конфигураций, HTTPS, общий сервис, проверка статических
+превью и визуальные регрессии.
 Фильтрации проверок по изменённым каталогам пока нет. На каждой версии Python
 запускается весь набор тестов API. Покрытие строк и ветвей измеряется на Python
 3.12 с порогом 100% для SQLite и PostgreSQL: на Python 3.11 измеритель теряет

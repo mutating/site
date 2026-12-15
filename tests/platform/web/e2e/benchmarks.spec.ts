@@ -289,7 +289,7 @@ for (const pool of ["personal", "organization"] as const) {
       organization?.id,
     );
     const ownerQuery = organization
-      ? `company_id=${organization.id}`
+      ? `company_id=${organization.id}&only_available=false&sort=online`
       : `user_id=${account.id}&only_available=false`;
     // Insertion order, numeric version order and lexicographic order all differ.
     const versions = [
@@ -378,13 +378,13 @@ for (const pool of ["personal", "organization"] as const) {
       expect(response.status()).toBe(201);
     }
     await login(page, viewer);
-    await page.goto(`compute/pools/${organization?.id ?? "personal"}`);
-    await page
-      .getByRole("region", {
-        name: organization?.name || "Личный пул",
-        exact: true,
-      })
-      .getByRole("link", { name: "Список компьютеров" })
+    if (organization) await page.goto(`organizations/${organization.id}`);
+    else await page.goto("compute/pools/personal");
+    const poolRegion = organization
+      ? page.locator(".organization-detail")
+      : page.getByRole("region", { name: "Личный пул", exact: true });
+    await poolRegion
+      .getByRole("link", { name: "Список компьютеров", exact: true })
       .click();
     await expect(page).toHaveURL(new RegExp(ownerQuery));
     const rows = page.locator(".connected-computer-row");

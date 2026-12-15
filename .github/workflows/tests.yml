@@ -265,6 +265,7 @@ jobs:
       - run: npm run test:web:e2e
       - run: npm run test:web:header-shared
       - run: npm run test:web:deploy
+      - run: npm run test:web:preview
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

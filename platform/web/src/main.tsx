@@ -22,7 +22,7 @@ import { Auth } from "./pages/Auth";
 import { Overview } from "./pages/Overview";
 import { Compute } from "./pages/Compute";
 import { ComputeComputers, connectedListEntry } from "./pages/ConnectedComputers";
-import { ComputePool, ComputePools } from "./pages/ComputePools";
+import { ComputePools } from "./pages/ComputePools";
 import { PersonalPool } from "./pages/PersonalPool";
 import { Computer } from "./pages/Computer";
 import { Organizations } from "./pages/Organizations";
@@ -92,13 +92,23 @@ function NotFound() {
 function LegacyCompute() {
   const location = useLocation();
   const user = useSession().user!;
-  const path = location.pathname.replace(/^\/power-cells/, "") || "";
+  const path = location.pathname.replace(/^\/power-cells/i, "") || "";
   const params = new URLSearchParams(location.search);
   let search = location.search;
-  const legacyInventory = path === "/computers" || path === "/computers/";
+  const legacyInventory = /^\/computers\/?$/i.test(path);
   if (legacyInventory && !params.has("user_id") && !params.has("company_id")) {
     params.set("user_id", user.id);
     search = `?${params}`;
+  }
+  const legacyPool = /^\/pools\/([^/]+)\/?$/i.exec(path)?.[1];
+  let legacyPoolName: string | null = null;
+  try {
+    legacyPoolName = legacyPool === undefined ? null : decodeURIComponent(legacyPool).toLowerCase();
+  } catch {
+    legacyPoolName = null;
+  }
+  if (legacyPool && legacyPoolName && legacyPoolName !== "personal") {
+    return <Navigate to={{ pathname: `/organizations/${legacyPool}`, search, hash: location.hash }} replace />;
   }
   return (
     <Navigate
@@ -190,7 +200,6 @@ function App() {
               <Route path="compute" element={<Compute />} />
               <Route path="compute/pools" element={<ComputePools />} />
               <Route path="compute/pools/personal" element={<PersonalPool />} />
-              <Route path="compute/pools/:poolId" element={<ComputePool />} />
               <Route path="compute/computers" element={<ComputeComputers pendingPoolReturn={navigation.pendingPoolReturn} onPoolReturnFinished={finishPoolReturn} />} />
               <Route path="compute/computers/:computerId" element={<Computer interrupted={interrupted} />} />
               <Route path="power-cells" element={<LegacyCompute />} />

@@ -1,22 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { Brand } from "@mutating/ui/react";
+import { Brand, WidgetLayout } from "@mutating/ui/react";
 import organizationArtwork from "../../src/assets/organization-atlas.webp";
 import { Icon } from "../../src/components/UI";
 import { I18nProvider } from "../../src/lib/i18n";
-import { stepPath } from "../../src/lib/chart";
 import { WorkspaceDialog } from "./dialogs";
 import { machines, stats, type Theme, type Workspace } from "./model";
-import { WorkspaceContext, useWorkspace, type DialogState } from "./parts";
+import { PreviewCapacityChart, WorkspaceContext, useWorkspace, type DialogState } from "./parts";
 import { MemberDirectory } from "./team-directory";
 import { demoSizes, directoryWorkspaces, memberCount, memberDirectoryHref, memberLinkDesigns, memberNumber, memberPreviewLimit, type DemoSize } from "./team-directory-model";
 import { teamDesigns, teamFamilies, teamWorkspace, type TeamDesign } from "./team-model";
 import { TeamWidget, type MemberSearchState, type TeamPane } from "./team-widget";
 import "@mutating/ui/styles.css";
+import "@mutating/ui/styles/widget-layout.css";
 import "./showcase.css";
 import "./designs.css";
 import "../../src/styles/brand.css";
 import "../../src/styles/app.css";
+import "../../src/styles/compute.css";
 import "../../src/styles/organization.css";
 import "./team.css";
 import "./team-directory.css";
@@ -81,39 +82,6 @@ function OrganizationComputers() {
       </li>)}
     </ul>
   </section>;
-}
-
-const start = Date.UTC(2026, 10, 13);
-const day = 86_400_000;
-const resourceCharts = [
-  { kind: "cpu", title: "CPU организации", unit: "ядер", total: [24, 24, 32, 32, 32, stats.totalCpu, stats.totalCpu], free: [16, 12, 16, 21, 17, 19, stats.freeCpu] },
-  { kind: "memory", title: "Память организации", unit: "GiB", total: [48, 48, 72, 72, 72, stats.totalMemory, stats.totalMemory], free: [27, 24, 36, 46, 40, 44, stats.freeMemory] },
-] as const;
-
-function OrganizationHistory() {
-  return <div className="organization-history-grid">
-    {resourceCharts.map(({ kind, title, unit, total, free }) => {
-      const points = total.map((value, index) => ({ at: new Date(start + index * day).toISOString(), total: value, free: free[index] }));
-      const maximum = Math.max(...total);
-      return <section className="organization-widget organization-history" key={kind} aria-label={title}>
-        <header className="organization-widget-header"><h2><Icon name={kind} size={16} />{title}</h2><span className="organization-widget-count">7 дней</span></header>
-        <figure className={`organization-resource-chart ${kind}`}>
-          <figcaption><span><i className="total" />Всего <strong>{total.at(-1)} {unit}</strong></span><span><i className="free" />Свободно <strong>{free.at(-1)} {unit}</strong></span></figcaption>
-          <svg viewBox="0 0 300 120" role="img" aria-label={`${title} за 7 дней`}>
-            {[0, .5, 1].map((fraction) => <g key={fraction}>
-              <line className="chart-grid" x1="24" x2="288" y1={12 + (1 - fraction) * 88} y2={12 + (1 - fraction) * 88} />
-              <text className="tick" x="18" y={15 + (1 - fraction) * 88} textAnchor="end">{fraction * maximum}</text>
-            </g>)}
-            <g transform="translate(24 12)">
-              <path className="total" d={stepPath(points, "total", start, start + 6 * day, maximum, 264, 88)} />
-              <path className="free" d={stepPath(points, "free", start, start + 6 * day, maximum, 264, 88)} />
-            </g>
-            <text className="tick" x="24" y="116">13 нояб.</text><text className="tick" x="288" y="116" textAnchor="end">19 нояб.</text>
-          </svg>
-        </figure>
-      </section>;
-    })}
-  </div>;
 }
 
 function Toolbar({ design, gallery, links, theme, changeTheme, jumpToWidget, reset }: {
@@ -219,13 +187,13 @@ function OrganizationPage({ design, pane, select, sizeControl, memberSearch }: {
     <div className="organization-detail">
       <OrganizationCover />
       <OrganizationOverview />
-      <div className="organization-widgets with-history">
-        <OrganizationComputers />
-        <div id="team-widget" className="organization-people team-widget-position">
+      <WidgetLayout className="organization-widgets" gap="var(--organization-gap)" primaryWeight={1.32}
+        lead={<OrganizationComputers />}
+        aside={<div id="team-widget" className="organization-people team-widget-position">
           <TeamWidget key={design.number} design={design} pane={pane} select={select} memberSearch={memberSearch} />
-        </div>
-        <OrganizationHistory />
-      </div>
+        </div>}>
+        <PreviewCapacityChart />
+      </WidgetLayout>
     </div>
   </PreviewShell>;
 }

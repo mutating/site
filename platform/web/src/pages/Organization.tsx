@@ -22,7 +22,7 @@ import {
   type ApiResponse,
 } from "../lib/api";
 import { useRefreshWhileVisible } from "../lib/useData";
-import { OutdatedPoolRead, usePoolRead, useReloadOnComputerPoolChange } from "../lib/compute";
+import { OutdatedPoolRead, revealFocusedComputeControl, usePoolRead, useReloadOnComputerPoolChange } from "../lib/compute";
 import { useSession } from "../lib/session";
 import {
   notifyOrganizationChange,
@@ -50,7 +50,7 @@ import { keepOrganizationControlVisible, memberDirectoryPageSize, OrganizationMe
 import { OrganizationHero } from "../components/OrganizationHero";
 import { SectionTabs } from "../components/SectionTabs";
 import { OrganizationSettings } from "../components/OrganizationSettings";
-import { OrganizationResourceCharts, PoolComputers, PoolOverview, usePoolOverview, usePoolPointerLayout,
+import { OrganizationPoolCapacityChart, PoolComputers, PoolOverview, usePoolOverview, usePoolPointerLayout,
   type OrganizationResourceAccess } from "../components/OrganizationResources";
 import {
   InvitationExpiry,
@@ -65,7 +65,7 @@ const checkPriority = { section: 0, metadata: 1, update: 2, access: 3 } as const
 type CompanyCheck = { view: symbol; reason: keyof typeof checkPriority };
 type InvitationRefresh = { revision: number; verifyFrom: number; checks: ReadonlyMap<string, InvitationLinkCheck> };
 type InvitationAction = "link" | "revoke";
-const resourceWidgets = ".organization-overview, .organization-computers, .organization-history-grid";
+const resourceWidgets = ".organization-overview, .organization-computers, .organization-pool-chart";
 
 function OrganizationLookupStatus({ error, retry, restoreFocus }: {
   error: unknown;
@@ -772,7 +772,7 @@ function OrganizationContent({
         </section>
   );
   return (
-    <div className="organization-detail">
+    <div className="organization-detail" onFocus={revealFocusedComputeControl}>
       <OrganizationHero
         name={company.name}
         context={t("organizationType")}
@@ -802,7 +802,7 @@ function OrganizationContent({
             </div>}
           </section>}>
         {canReadResources && !resourcesDenied && <Activity mode={resourceAccess === "available" ? "visible" : "hidden"}>
-          <OrganizationResourceCharts companyId={company.id} overview={resources}
+          <OrganizationPoolCapacityChart companyId={company.id} overview={resources}
             onRead={onResourceRead} onAccessError={checkResourceAccess} />
         </Activity>}
       </WidgetLayout>

@@ -383,7 +383,7 @@ function ConnectedComputers({ pendingPoolReturn, onPoolReturnFinished, sourceEnt
                         to={{ pathname: `/compute/computers/${encodeURIComponent(computer.id)}`, search: detailsSearch }}
                         pool={updatingPool ? <span>{t("poolUpdating")}</span> : pool ? (
                           <Link className="connected-pool-link" data-computer-control="pool" data-pool-id={pool.company_id ?? "personal"}
-                            to={pool.company_id === null ? poolPath(null) : `/organizations/${encodeURIComponent(pool.company_id)}`}
+                            to={poolPath(pool.company_id)}
                             state={{ connectedPoolOrigin: { entry: sourceEntry, userId, computerId: computer.id } }}>
                             {(pool.company_id && poolLabels.get(pool.company_id)) ??
                               poolLabel(poolName ?? null, t("personalPool"), t("organizationType"), t("noPool"))}

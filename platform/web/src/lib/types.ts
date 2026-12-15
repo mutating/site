@@ -108,19 +108,6 @@ export interface CapacityHistory {
   available_from: string;
   points: CapacityPoint[];
 }
-export interface PoolHistoryPoint {
-  at: string;
-  cpu_millis: number;
-  cpu_occupied_millis: number;
-  memory_bytes: number;
-  memory_occupied_bytes: number;
-}
-export interface PoolHistory {
-  from_time: string;
-  to_time: string;
-  points: PoolHistoryPoint[];
-  sampled: boolean;
-}
 export type ComputerSort = "id" | "online";
 export interface ComputerHost {
   host_os?: string | null;
@@ -181,5 +168,4 @@ export interface BenchmarkResult {
 export interface Pool {
   id: string;
   kind: "users" | "companies";
-  name: string;
 }

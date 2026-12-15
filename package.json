@@ -20,7 +20,8 @@
     "test:web:e2e": "npm run test:e2e --workspace platform/web",
     "test:web:header-shared": "npm run test:header-shared --workspace platform/web",
     "test:web:deploy": "npm run test:deploy --workspace platform/web",
-    "test:web:visual": "npm run test:visual --workspace platform/web"
+    "test:web:visual": "npm run test:visual --workspace platform/web",
+    "test:web:preview": "npm run test:preview --workspace platform/web"
   },
   "type": "module",
   "dependencies": {

@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { addComputer, API, expect, headers, login, makeAccount, markAccountComputer, password, pauseMutation, startComputerSession, startSession, test, type Account } from "./fixtures";
 import { openUserMenu } from "./header-controls";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
-import { GiB, reserve } from "./resources";
+import { GiB, reserve, useHistoricalOrganizationCapacity } from "./resources";
 
 async function createCompany(request: APIRequestContext, owner: Account, name: string) {
   const response = await request.post(`${API}/companies`, { headers: headers(owner), data: { name } });
@@ -149,10 +149,37 @@ test("Compute uses account status totals and organization rows display actual po
   await expect(poolList.getByRole("article", { name: lab.name }).locator(".organization-monogram img")).toBeVisible();
   await expect(poolList.getByRole("article", { name: admin.name }).locator(".organization-monogram")).toHaveText("ОС");
   await poolList.getByRole("link", { name: `Открыть пул ${restricted.name}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/organizations/${restricted.id}$`));
   await expect(page.getByText("У вас нет права просматривать мощности этой организации.")).toBeVisible();
-  await page.getByRole("link", { name: "← К списку пулов" }).click();
+  await expect(page.locator(".organization-pool-chart")).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/compute\/pools$/);
   await personal.getByRole("link").click();
   await expect(page.getByRole("region", { name: "Личный пул", exact: true }).getByTestId("computer-count")).toHaveText("2");
+});
+
+test("the pool catalog opens organization pages and the standalone pool chart route is gone", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Команда без отдельного графика");
+  await addComputer(request, account, "Рабочий Mac", company.id);
+  await startSession(page, account);
+  await page.goto("compute/pools");
+  const link = page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true });
+  await expect(link).toHaveAttribute("href", `/organizations/${company.id}`);
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/organizations/${company.id}$`));
+  await expect(page.getByRole("heading", { name: `${company.name}.`, exact: true })).toBeVisible();
+  await expect(page.locator(".organization-pool-chart .chart-panel:not(.chart-panel--state)")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Вычислительные пулы.", exact: true })).toHaveCount(0);
+  await expect(page.locator(".pool-card")).toHaveCount(0);
+
+  await page.goto(`compute/pools/${company.id}`);
+  await expect(page.getByText("Страница не найдена", { exact: true })).toBeVisible();
+  await expect(page.locator(".organization-pool-chart, .pool-card")).toHaveCount(0);
+
+  await page.goto("compute/pools/personal");
+  await expect(page).toHaveURL(/\/compute\/pools\/personal$/);
+  await expect(page.getByRole("heading", { name: "Личный пул.", exact: true })).toBeVisible();
+  await expect(page.locator(".organization-pool-chart .chart-panel:not(.chart-panel--state)")).toBeVisible();
 });
 
 test("pool names in the connected list open the organization or the personal workspace", async ({ page, request, account }) => {
@@ -1049,7 +1076,7 @@ for (const entry of ["personal pool catalog", "organization pool catalog", "orga
     const directory = entry === "organization directory";
     const origin = directory ? "/organizations" : "/compute/pools";
     const pool = directory ? `/organizations/${company.id}`
-      : entry === "personal pool catalog" ? "/compute/pools/personal" : `/compute/pools/${company.id}`;
+      : entry === "personal pool catalog" ? "/compute/pools/personal" : `/organizations/${company.id}`;
     await startSession(page, account);
     await page.goto(origin.slice(1));
     await page.locator(`main a[href="${pool}"]`).click();
@@ -1217,10 +1244,9 @@ for (const [scope, gesture] of [["personal", "click"], ["personal", "tap"], ["or
       await route.continue();
     }, { times: 1 });
     const inventory = page.getByRole("region", { name: "Компьютеры", exact: true });
-    const organizationHistory = page.getByRole("region", { name: "История CPU", exact: true });
-    const control = company ? organizationHistory.locator(".organization-resource-chart")
-      : gesture === "click" ? page.getByRole("button", { name: "CPU · мощность", exact: true })
-      : page.getByRole("slider", { name: "Мощности и загрузка" });
+    const chart = page.locator(".organization-pool-chart");
+    const control = gesture === "click" ? chart.getByRole("button", { name: "CPU · мощность", exact: true })
+      : chart.getByRole("slider", { name: "Мощности и загрузка" });
     const touch = gesture === "tap" ? await context.newCDPSession(page) : null;
     try {
       await page.getByRole("link", { name: poolName, exact: true }).first().click();
@@ -1238,8 +1264,7 @@ for (const [scope, gesture] of [["personal", "click"], ["personal", "tap"], ["or
       await expect(inventory.locator(".organization-computer-card")).toHaveCount(3);
       if (touch) {
         await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-        if (company) await expect(control).toBeVisible();
-        else await expect(control.locator(".chart-tooltip")).toBeVisible();
+        await expect(control.locator(".chart-tooltip")).toBeVisible();
       } else {
         await page.mouse.up();
         await expect(control).toHaveAttribute("aria-pressed", "false");
@@ -1521,12 +1546,12 @@ for (const scope of ["personal", "organization"] as const) {
     await page.setViewportSize({ width: 414, height: 896 });
     await page.goto("compute/computers");
     await page.getByRole("link", { name: company?.name ?? "Личный пул", exact: true }).click();
-    const widget = company ? page.locator(".organization-history").last() : page.locator(".personal-pool-history");
-    const target = company ? widget.locator(".organization-resource-chart") : widget.getByRole("button", { name: "CPU · мощность", exact: true });
+    const widget = page.locator(".organization-pool-chart");
+    const target = widget.getByRole("button", { name: "CPU · мощность", exact: true });
     await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    const endpoint = company ? `${API}/companies/${company.id}/resources/pool-history`
+    const endpoint = company ? `${API}/companies/${company.id}/resources/availability-history`
       : `${API}/users/${account.id}/resources/availability-history`;
-    const failed = page.waitForResponse((response) => response.url() === endpoint && response.status() === 503);
+    const failed = page.waitForResponse((response) => endpointMatches(response.url(), endpoint) && response.status() === 503);
     const box = (await target.boundingBox())!;
     const touch = await context.newCDPSession(page);
     try {
@@ -1538,85 +1563,12 @@ for (const scope of ["personal", "organization"] as const) {
       await failed;
       await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      if (!company) await expect(target).toHaveAttribute("aria-pressed", "false");
+      await expect(target).toHaveAttribute("aria-pressed", "false");
       await expect(widget.getByRole("button", { name: /Попробовать снова/ })).toBeVisible();
     } finally {
       await touch.detach();
     }
   });
-}
-
-for (const revoked of ["resource permission", "membership"] as const) {
-  for (const order of ["an earlier summary error", "a later report outage"] as const) {
-    test(`the catalog organization chart keeps inventory unavailable after ${revoked} is revoked with ${order}`, async ({
-      page, request, account,
-    }) => {
-      const owner = await makeAccount(request);
-      const company = await createCompany(request, owner, "Пул с отозванным правом");
-      const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-      await addComputer(request, owner, "Рабочий Mac", company.id);
-      await startSession(page, account);
-      await page.goto("compute/pools");
-      await page.locator(`main a[href="/compute/pools/${company.id}"]`).click();
-      const card = page.getByRole("region", { name: company.name, exact: true });
-      await expect(card.getByTestId("computer-count")).toHaveText("1");
-      const inventory = card.getByRole("link", { name: /Список компьютеров/ });
-      await inventory.focus();
-      await temporaryReadFailure(page, `${API}/companies/${company.id}`);
-      if (revoked === "membership") {
-        expect((await request.delete(`${API}/memberships/${membership}`, { headers: headers(owner) })).status()).toBe(204);
-      } else {
-        expect((await request.patch(`${API}/memberships/${membership}`, {
-          headers: headers(owner), data: { permissions: ["members.read"] },
-        })).status()).toBe(200);
-      }
-      const reports = `${API}/companies/${company.id}/resources`;
-      const summary = `${reports}/summary?only_available=true`;
-      const history = `${reports}/availability-history?*`;
-      const reload = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
-      if (order === "an earlier summary error") {
-        let releaseHistory!: () => void;
-        const held = new Promise<void>((resolve) => { releaseHistory = resolve; });
-        await temporaryReadFailure(page, summary);
-        await page.route(history, async (route) => {
-          await held;
-          await route.continue();
-        }, { times: 1 });
-        try {
-          const failed = page.waitForResponse((response) => response.url() === summary && response.status() === 503);
-          await reload();
-          await failed;
-          await expect(card.getByRole("button", { name: /Попробовать снова/ })).toBeVisible();
-        } finally {
-          releaseHistory();
-        }
-        await expect(inventory).toHaveCount(0);
-      } else {
-        await reload();
-        await expect(inventory).toHaveCount(0);
-        await temporaryReadFailure(page, summary);
-        await temporaryReadFailure(page, history);
-        const failed = page.waitForResponse((response) => response.url() === summary && response.status() === 503);
-        await reload();
-        await failed;
-        await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        await expect(inventory).toHaveCount(0);
-        await page.unroute(history);
-      }
-      await expect(page.getByRole("link", { name: /К списку пулов/ })).toBeFocused();
-      await expect(card.getByTestId("computer-count")).toHaveCount(0);
-      await page.unroute(summary);
-      if (revoked === "membership") {
-        await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-      } else {
-        expect((await request.patch(`${API}/memberships/${membership}`, {
-          headers: headers(owner), data: { permissions: ["resources.read", "members.read"] },
-        })).status()).toBe(200);
-      }
-      await card.getByRole("button", { name: /Попробовать снова/ }).press("Enter");
-      await expect(inventory).toBeFocused();
-    });
-  }
 }
 
 test("a temporary connected-list error preserves a tap already on its pool link", async ({
@@ -1757,8 +1709,8 @@ test("a background organization details error preserves a press on the history c
   await page.setViewportSize({ width: 414, height: 896 });
   await page.goto("compute/computers");
   await page.getByRole("link", { name: company.name, exact: true }).click();
-  const widget = page.getByRole("region", { name: "История CPU", exact: true });
-  const toggle = widget.locator(".organization-resource-chart");
+  const widget = page.locator(".organization-pool-chart");
+  const toggle = widget.getByRole("slider", { name: "Мощности и загрузка" });
   await toggle.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const box = (await toggle.boundingBox())!;
   const endpoint = `${API}/companies/${company.id}`;
@@ -2590,11 +2542,12 @@ for (const view of ["team list", "catalog chart"] as const) {
     } else {
       await page.goto("compute/pools");
       await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-      await expect(page.getByTestId("computer-count")).toHaveText("1");
+      await expect(page).toHaveURL(new RegExp(`/organizations/${company.id}$`));
+      await expect(page.locator(".organization-overview-metrics dd").first()).toHaveText("1");
     }
     const metadata = `${API}/companies/${company.id}`;
     const data = roster ? `${API}/memberships?company_id=${company.id}`
-      : `${API}/companies/${company.id}/resources/summary?only_available=true`;
+      : `${API}/companies/${company.id}/resources/pool-overview`;
     const other = await context.newPage();
     const previousExit = `${API}/memberships/${previous}`;
     const exit = await pauseMutation(other, previousExit, { pause: "response" });
@@ -2619,7 +2572,8 @@ for (const view of ["team list", "catalog chart"] as const) {
         response.headers()["x-organization-membership-id"] === current);
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await (await verified).finished();
-      const granted = colleague ? page.getByRole("article", { name: colleague.first_name, exact: true }) : page.getByTestId("computer-count");
+      const granted = colleague ? page.getByRole("article", { name: colleague.first_name, exact: true })
+        : page.locator(".organization-overview-metrics dd").first();
       if (colleague) await expect(granted).toBeVisible();
       else await expect(granted).toHaveText("2");
       const rechecked = page.waitForResponse((response) => response.url() === metadata && response.status() === 503);
@@ -2649,7 +2603,7 @@ for (const { catalog, granted, rosterFirst = false } of [
   { catalog: false, granted: true, rosterFirst: true },
   { catalog: true, granted: true },
   { catalog: true, granted: false },
-]) test(`a verified transfer updates resource reading during a metadata outage in the ${catalog ? "catalog chart" : "organization"} (read=${granted}${rosterFirst ? ", after a newer roster" : ""})`, async ({ page, request, account, context }) => {
+]) test(`a verified transfer updates resource reading during a metadata outage in the ${catalog ? "catalog organization" : "organization"} (read=${granted}${rosterFirst ? ", after a newer roster" : ""})`, async ({ page, request, account, context }) => {
   const owner = await makeAccount(request);
   const company = await createCompany(request, owner, "Пул с новым разрешением");
   const managerPermissions = ["resources.manage", ...(rosterFirst ? ["members.read"] : [])];
@@ -2668,8 +2622,8 @@ for (const { catalog, granted, rosterFirst = false } of [
   const endpoint = `${API}/companies/${company.id}`;
   await temporaryReadFailure(page, endpoint);
   if (!granted) {
-    await temporaryReadFailure(page, `${endpoint}/resources/summary?only_available=true`);
-    await temporaryReadFailure(page, `${endpoint}/resources/availability-history?*`);
+    await temporaryReadFailure(page, `${endpoint}/resources/pool-overview`);
+    await temporaryReadFailure(page, `${endpoint}/resources/availability-history`);
   }
   expect((await request.patch(`${API}/memberships/${membership}`, {
     headers: headers(owner), data: { permissions: granted ? readPermissions : managerPermissions },
@@ -2701,11 +2655,11 @@ for (const { catalog, granted, rosterFirst = false } of [
     if (rosterRevision !== undefined) {
       expect(rosterRevision).toBeGreaterThan(Number(receipt.headers()["x-computer-pool-check-revision"]));
     }
-    const actual = await request.get(`${endpoint}/resources/summary?only_available=true`, { headers: headers(account) });
+    const actual = await request.get(`${endpoint}/resources/pool-overview`, { headers: headers(account) });
     expect(actual.status()).toBe(granted ? 200 : 403);
     if (granted) {
       await expect(inventory).toBeVisible();
-      if (catalog) await expect(page.getByTestId("computer-count")).toHaveText("2");
+      if (catalog) await expect(page.locator(".organization-overview-metrics dd").first()).toHaveText("2");
       else await expect(page.locator("a.organization-computer-card").filter({ hasText: computer.name })).toBeVisible();
       await expect(denied).toHaveCount(0);
     } else {
@@ -2730,14 +2684,14 @@ for (const late of [false, true]) test(`a newer resource grant survives an inven
   await page.getByRole("link", { name: company.name, exact: true }).click();
   const denied = page.getByText("У вас нет права просматривать мощности этой организации.", { exact: true });
   const inventory = page.getByRole("link", { name: "Список компьютеров", exact: true });
-  const graph = page.getByRole("region", { name: "История CPU", exact: true }).locator("figure");
+  const graph = page.locator(".organization-pool-chart");
   await expect(denied).toBeVisible();
   const mover = await context.newPage();
   const mutation = `${API}/connected-computers/${computer.id}/pool`;
   const delayed = await pauseMutation(mover, mutation, { method: "PATCH", pause: "response" });
   const metadata = `${API}/companies/${company.id}`;
   const overview = `${metadata}/resources/pool-overview`;
-  const history = `${metadata}/resources/pool-history`;
+  const history = `${metadata}/resources/availability-history`;
   try {
     await mover.goto("compute/computers");
     await mover.getByRole("button", { name: `Сменить пул — ${computer.name}`, exact: true }).click();
@@ -2756,7 +2710,7 @@ for (const late of [false, true]) test(`a newer resource grant survives an inven
     })).status()).toBe(200);
     const checked = page.waitForResponse(async (response) => response.url() === metadata && response.status() === 200 &&
       (await response.json()).my_permissions.includes("resources.read"));
-    const graphed = page.waitForResponse((response) => response.url() === history && response.status() === 200);
+    const graphed = page.waitForResponse((response) => endpointMatches(response.url(), history) && response.status() === 200);
     const inventoryFailed = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 503);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const revision = Number((await checked).headers()["x-computer-pool-check-revision"]);
@@ -2776,7 +2730,7 @@ for (const late of [false, true]) test(`a newer resource grant survives an inven
     expect(receipt.headers()["x-computer-read-allowed"]).toBe("false");
     expect(revision).toBeGreaterThan(Number(receipt.headers()["x-computer-pool-check-revision"]));
     expect((await request.get(overview, { headers: headers(account) })).status()).toBe(200);
-    expect((await request.get(history, { headers: headers(account) })).status()).toBe(200);
+    expect((await request.get(`${history}?from=2026-01-01T00:00:00Z&to=2026-01-08T00:00:00Z`, { headers: headers(account) })).status()).toBe(200);
     await expect(page.locator(".organization-computers").getByRole("button", { name: "Попробовать снова ↻", exact: true })).toBeVisible();
     await expect(inventory).toBeVisible();
     await expect(graph).toBeVisible();
@@ -2800,13 +2754,13 @@ for (const outage of [false, true]) test(`restored organization access recovers 
   await page.getByRole("link", { name: company.name, exact: true }).click();
   const inventory = page.getByRole("link", { name: "Список компьютеров", exact: true });
   const computers = page.getByRole("region", { name: "Компьютеры", exact: true });
-  const graph = page.getByRole("region", { name: "История CPU", exact: true }).locator("figure");
+  const graph = page.locator(".organization-pool-chart");
   const denied = page.getByText("У вас нет права просматривать мощности этой организации.", { exact: true });
-  await expect(graph).toBeVisible();
+  await expect(graph.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
   await inventory.focus();
   const metadata = `${API}/companies/${company.id}`;
   const overview = `${metadata}/resources/pool-overview`;
-  const history = `${metadata}/resources/pool-history`;
+  const history = `${metadata}/resources/availability-history`;
   const update = (permissions: string[]) => request.patch(`${API}/memberships/${membership}`, {
     headers: headers(owner), data: { permissions },
   });
@@ -2830,7 +2784,7 @@ for (const outage of [false, true]) test(`restored organization access recovers 
   expect((await granted.json()).my_permissions).toContain("resources.read");
   await (await listed).finished();
   await expect(inventory).toBeVisible();
-  await expect(graph).toBeVisible();
+  await expect(graph.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
   await expect(denied).toHaveCount(0);
   expect(forbidden.headers()["x-organization-membership-id"]).toBe(membership);
   expect(Number(granted.headers()["x-computer-pool-check-revision"]))
@@ -2855,12 +2809,12 @@ test("a newer organization history preserves reading when the inventory and meta
   await startSession(page, account);
   await page.goto("compute/computers");
   await page.getByRole("link", { name: company.name, exact: true }).click();
-  const total = page.getByRole("region", { name: "История CPU", exact: true }).locator("figcaption span").first().locator("strong");
+  const reading = page.locator(".organization-pool-chart").getByRole("slider", { name: "Мощности и загрузка" });
   const inventory = page.getByRole("link", { name: "Список компьютеров", exact: true });
-  await expect(total).toHaveText("8 ядер");
+  await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
   const metadata = `${API}/companies/${company.id}`;
   const overview = `${metadata}/resources/pool-overview`;
-  const history = `${metadata}/resources/pool-history`;
+  const history = `${metadata}/resources/availability-history`;
   const mutation = `${API}/connected-computers/${moving.id}/pool`;
   const update = (permissions: string[]) => request.patch(`${API}/memberships/${membership}`, {
     headers: headers(owner), data: { permissions },
@@ -2879,19 +2833,19 @@ test("a newer organization history preserves reading when the inventory and meta
     await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
     await held.pending;
     expect((await update(originalPermissions)).status()).toBe(200);
-    const refreshed = page.waitForResponse((response) => response.url() === history && response.status() === 200);
+    const refreshed = page.waitForResponse((response) => endpointMatches(response.url(), history) && response.status() === 200);
     const unavailable = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 503);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     const read = await refreshed;
     await (await unavailable).finished();
-    await expect(total).toHaveText("16 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 16 ядер/);
     await expect(inventory).toBeVisible();
     const checked = page.waitForResponse((response) => response.url() === metadata && response.status() === 503);
     held.release();
     const receipt = await delivered;
     expect(receipt.headers()["x-computer-read-allowed"]).toBe("false");
     await (await checked).finished();
-    await expect(total).toHaveText("16 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 16 ядер/);
     await expect(inventory).toBeVisible();
     expect(read.headers()["x-organization-membership-id"]).toBe(membership);
     expect(Number(read.headers()["x-computer-pool-check-revision"]))
@@ -2914,13 +2868,13 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
     await page.goto("compute/computers");
     await page.getByRole("link", { name: company.name, exact: true }).click();
     const computers = page.getByRole("region", { name: "Компьютеры", exact: true });
-    const chart = page.getByRole("region", { name: "История CPU", exact: true });
+    const chart = page.locator(".organization-pool-chart");
     const inventory = computers.getByRole("link", { name: "Список компьютеров", exact: true });
     const card = computers.getByRole("link", { name: new RegExp(computer.name) });
-    const total = chart.locator("figcaption span").first().locator("strong");
+    const reading = chart.getByRole("slider", { name: "Мощности и загрузка" });
     const denied = page.getByText("У вас нет права просматривать мощности этой организации.", { exact: true });
     const metadata = `${API}/companies/${company.id}`;
-    const history = `${metadata}/resources/pool-history`;
+    const history = `${metadata}/resources/availability-history`;
     const overview = `${metadata}/resources/pool-overview`;
     const delay = endpoint === "history" ? history : overview;
     const outage = endpoint === "history" ? overview : history;
@@ -2930,7 +2884,7 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
     const update = (permissions: string[]) => request.patch(`${API}/memberships/${membership}`, {
       headers: headers(owner), data: { permissions },
     });
-    await expect(total).toHaveText("8 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     await expect(card).toBeVisible();
     await temporaryReadFailure(page, metadata);
     const outageRoute = await temporaryReadFailure(page, outage);
@@ -2962,7 +2916,7 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
         expect(proof.headers()["x-organization-membership-id"]).toBe(membership);
         expect(revision).toBeGreaterThan(olderRevision);
         if (endpoint === "history") await expect(card).toBeVisible();
-        else await expect(total).toHaveText("8 ядер");
+        else await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
       }
       const delivered = page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 403);
       const refreshed = restored ? page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 200) : null;
@@ -2973,13 +2927,13 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
         await expect(delayedPanel).toHaveAttribute("aria-busy", "false");
         await expect(delayedPanel.getByRole("alert")).toHaveCount(0);
         await expect(denied).toHaveCount(0);
-        await expect(total).toHaveText("8 ядер");
+        await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
         await expect(inventory).toBeVisible();
         await expect(card).toBeVisible();
       } else {
         await expect(denied).toBeVisible();
         await expect(inventory).toHaveCount(0);
-        await expect(total).toHaveCount(0);
+        await expect(chart).toHaveCount(0);
       }
     } finally {
       release();
@@ -2988,7 +2942,7 @@ for (const [endpoint, restored] of [["history", true], ["overview", true], ["his
 }
 
 for (const [source, rejoined] of [
-  ["history", true], ["metadata", true], ["roster", true], ["history", false], ["metadata", false], ["roster", false], ["legacy metadata", true],
+  ["history", true], ["metadata", true], ["roster", true], ["history", false], ["metadata", false], ["roster", false],
 ] as const) {
   test(`a delayed missing-membership response from ${source} ${rejoined ? "preserves the verified renewed organization" : "removes a genuinely unavailable organization"}`, async ({ page, request, account }) => {
     const owner = await makeAccount(request, "Владелец команды");
@@ -2999,20 +2953,18 @@ for (const [source, rejoined] of [
     const computer = await addComputer(request, account, "Mac команды", company.id);
     await markAccountComputer(request, computer.id);
     await startSession(page, account);
-    const legacy = source === "legacy metadata";
-    await page.goto(legacy ? `compute/pools/${company.id}` : "compute/computers");
-    if (!legacy) await page.getByRole("link", { name: company.name, exact: true }).click();
-    const title = page.getByRole("heading", { name: legacy ? company.name : `${company.name}.`, exact: true });
+    await page.goto("compute/computers");
+    await page.getByRole("link", { name: company.name, exact: true }).click();
+    const title = page.getByRole("heading", { name: `${company.name}.`, exact: true });
     const list = page.getByRole("link", { name: /^Список компьютеров/ });
-    const region = legacy ? page.getByRole("region", { name: company.name, exact: true })
-      : page.getByRole("region", { name: "Компьютеры", exact: true });
-    const data = legacy ? region.getByTestId("computer-count") : region.getByRole("link", { name: new RegExp(computer.name) });
-    const graph = page.getByRole("region", { name: "История CPU", exact: true }).locator("figure");
+    const region = page.getByRole("region", { name: "Компьютеры", exact: true });
+    const data = region.getByRole("link", { name: new RegExp(computer.name) });
+    const graph = page.locator(".organization-pool-chart .chart-panel:not(.chart-panel--state)");
     const roster = page.getByRole("article", { name: owner.first_name, exact: true });
     const retry = region.getByRole("button", { name: "Попробовать снова ↻", exact: true });
     const metadata = `${API}/companies/${company.id}`;
-    const overview = `${metadata}/resources/${legacy ? "summary?only_available=true" : "pool-overview"}`;
-    const history = `${metadata}/resources/${legacy ? "availability-history?*" : "pool-history"}`;
+    const overview = `${metadata}/resources/pool-overview`;
+    const history = `${metadata}/resources/availability-history`;
     const team = `${API}/memberships?company_id=${company.id}&limit=5&offset=0`;
     const delay = source === "history" ? history : source === "roster" ? team : metadata;
     const outage = delay === metadata ? history : metadata;
@@ -3020,7 +2972,7 @@ for (const [source, rejoined] of [
     let otherReadAvailable = false;
     await expect(title).toBeVisible();
     await expect(data).toBeVisible();
-    if (!legacy) await expect(graph).toBeVisible();
+    await expect(graph).toBeVisible();
     if (source === "roster") {
       await expect(roster).toBeVisible();
       await temporaryReadFailure(page, history);
@@ -3049,19 +3001,18 @@ for (const [source, rejoined] of [
         const renewed = await join();
         expect(renewed).not.toBe(original);
         overviewAvailable = true;
-        if (legacy) otherReadAvailable = true;
         const current = page.waitForResponse((response) => endpointMatches(response.url(), overview) && response.status() === 200);
         await retry.click();
         const proof = await current;
         expect(proof.headers()["x-organization-membership-id"]).toBe(renewed);
-        const revision = legacy ? Number(proof.headers()["x-computer-pool-check-revision"]) : Number((await proof.json()).check_revision);
+        const revision = Number((await proof.json()).check_revision);
         expect(revision).toBeGreaterThan(missingRevision);
         await expect(retry).toHaveCount(0);
         await expect(data).toBeVisible();
         if (source === "metadata") otherReadAvailable = true;
       }
-      const delivered = page.waitForResponse((response) => response.url() === delay && response.status() === 404);
-      const updated = rejoined ? page.waitForResponse((response) => response.url() === delay && response.status() === 200) : null;
+      const delivered = page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 404);
+      const updated = rejoined ? page.waitForResponse((response) => endpointMatches(response.url(), delay) && response.status() === 200) : null;
       release();
       await (await delivered).finished();
       if (updated) {
@@ -3069,7 +3020,7 @@ for (const [source, rejoined] of [
         await expect(title).toBeVisible();
         await expect(data).toBeVisible();
         await expect(list).toBeVisible();
-        if (!legacy) await expect(graph).toBeVisible();
+        await expect(graph).toBeVisible();
         if (source === "roster") await expect(roster).toBeVisible();
       } else {
         await expect(title).toHaveCount(0);
@@ -3496,10 +3447,10 @@ for (const [source, renewed] of [["roster", false], ["roster", true], ["overview
     await page.goto("compute/computers");
     await page.getByRole("link", { name: company.name, exact: true }).click();
     const computers = page.getByRole("region", { name: "Компьютеры", exact: true });
-    const chart = page.getByRole("region", { name: "История CPU", exact: true });
+    const chart = page.locator(".organization-pool-chart");
     const metadata = `${API}/companies/${company.id}`;
     const overview = `${metadata}/resources/pool-overview`;
-    const history = `${metadata}/resources/pool-history`;
+    const history = `${metadata}/resources/availability-history`;
     const team = `${API}/memberships?company_id=${company.id}&limit=5&offset=0`;
     const readsRoster = source === "roster";
     const delayed = readsRoster ? team : overview;
@@ -3511,7 +3462,7 @@ for (const [source, renewed] of [["roster", false], ["roster", true], ["overview
       : computers.getByRole("link", { name: new RegExp(previousName) });
     const rename = (name: string) => request.patch(`${API}/computers/${computer.id}`, { headers: headers(account), data: { name } });
     await expect(originalCard).toBeVisible();
-    await expect(chart.locator("figure")).toBeVisible();
+    await expect(chart.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
     await expect(page.getByRole("article", { name: owner.first_name, exact: true })).toBeVisible();
     let temporaryMember: string | undefined;
     if (readsRoster) temporaryMember = await addMember(request, owner, company.id, teammate, "user", ["members.read"]);
@@ -3621,7 +3572,7 @@ for (const [opened, status, renewed] of [
     let metadataAvailable = false;
     await temporaryReadFailure(page, overview, () => !overviewAvailable);
     await temporaryReadFailure(page, metadata, () => !metadataAvailable);
-    await temporaryReadFailure(page, `${metadata}/resources/pool-history`);
+    await temporaryReadFailure(page, `${metadata}/resources/availability-history`);
     await temporaryReadFailure(page, `${API}/memberships?company_id=${company.id}&limit=5&offset=0`);
     let release!: () => void;
     let report!: (revision: number) => void;
@@ -3746,396 +3697,6 @@ test("the invitation registry restarts pagination when its membership changes be
     await expect(page.getByRole("article", { name: "invite-0@example.com", exact: true })).toBeVisible();
   } finally {
     release();
-  }
-});
-
-for (const [path, status, renewed] of [
-  ["summary", 200, false], ["summary", 200, true], ["summary", 404, true], ["history", 404, true], ["history", 404, false],
-  ["summary", 403, false], ["summary", 403, true], ["history", 403, false], ["history", 403, true],
-] as const) test(`the legacy chart applies a delayed ${path} ${status} only for current membership${renewed ? status === 403 ? " after restoring reading" : " after rejoining" : ""}`, async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда в каталоге пулов");
-  const permissions = ["resources.read", "resources.manage"];
-  const join = () => addMember(request, owner, company.id, account, "user", permissions);
-  const original = await join();
-  const setRead = async (read: boolean) => {
-    expect((await request.patch(`${API}/memberships/${original}`, {
-      headers: headers(owner), data: { permissions: read ? permissions : ["resources.manage"] },
-    })).status()).toBe(200);
-  };
-  // Keep the baseline worker online through the viewer's membership changes.
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const title = page.getByRole("heading", { name: company.name, exact: true });
-  const count = page.getByTestId("computer-count");
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const metadataRetry = page.locator(".compute-pools > .error-box").getByRole("button", { name: "Попробовать снова ↻", exact: true });
-  await expect(count).toHaveText("1");
-  const extra = status === 200 ? await addComputer(request, account, "Временный Mac", company.id) : null;
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?*`;
-  const target = path === "summary" ? summary : history;
-  const peer = path === "summary" ? history : summary;
-  let metadataAvailable = false;
-  await temporaryReadFailure(page, metadata, () => !metadataAvailable);
-  let releasePeer!: () => void;
-  const heldPeer = new Promise<void>((resolve) => { releasePeer = resolve; });
-  if (status !== 200) {
-    if (renewed) await page.route(peer, async (route) => {
-      await heldPeer;
-      await route.continue();
-    });
-    else await temporaryReadFailure(page, peer);
-  }
-  let release!: () => void;
-  let report!: (proof: { url: string; revision: number }) => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  const captured = new Promise<{ url: string; revision: number }>((resolve) => { report = resolve; });
-  await page.route(target, async (route) => {
-    const reply = await route.fetch();
-    expect(reply.status()).toBe(status);
-    expect(reply.headers()["x-organization-membership-id"]).toBe(status === 404 ? undefined : original);
-    if (status === 200) expect((await reply.json()).computer_count).toBe(2);
-    report({ url: route.request().url(), revision: Number(reply.headers()["x-computer-pool-check-revision"]) });
-    await held;
-    await route.fulfill({ response: reply });
-  }, { times: 1 });
-  try {
-    if (status === 404) expect((await request.delete(`${API}/memberships/${original}`, { headers: headers(owner) })).status()).toBe(204);
-    if (status === 403) await setRead(false);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const older = await captured;
-    await expect(metadataRetry).toBeVisible();
-    if (renewed || status === 200) {
-      let member = original;
-      if (renewed) {
-        if (status === 403) await setRead(true);
-        else {
-          if (status === 200) expect((await request.delete(`${API}/memberships/${original}`, { headers: headers(owner) })).status()).toBe(204);
-          if (extra) expect((await request.delete(`${API}/computers/${extra.id}`, { headers: headers(owner) })).status()).toBe(204);
-          member = await join();
-          expect(member).not.toBe(original);
-        }
-      } else await createCompany(request, owner, "Другая команда владельца");
-      metadataAvailable = true;
-      releasePeer();
-      const current = page.waitForResponse((response) => response.url() === metadata && response.status() === 200);
-      await metadataRetry.click();
-      const proof = await current;
-      expect((await proof.json()).my_membership_id).toBe(member);
-      expect(Number(proof.headers()["x-computer-pool-check-revision"])).toBeGreaterThan(older.revision);
-      await expect(metadataRetry).toHaveCount(0);
-    }
-    const delivered = page.waitForResponse((response) => response.url() === older.url && response.status() === status);
-    const prefix = path === "history" ? `${metadata}/resources/availability-history?` : summary;
-    const refreshed = renewed ? page.waitForResponse((response) => response.url().startsWith(prefix) && response.status() === 200 &&
-      Number(response.headers()["x-computer-pool-check-revision"]) > older.revision) : null;
-    release();
-    await (await delivered).finished();
-    if (refreshed) await (await refreshed).finished();
-    await expect(title).toBeVisible();
-    if (renewed || status === 200) {
-      await expect(count).toHaveText(renewed ? "1" : "2");
-      await expect(inventory).toBeVisible();
-    } else {
-      await expect(inventory).toHaveCount(0);
-      await expect(count).toHaveCount(0);
-    }
-  } finally {
-    release();
-    releasePeer();
-  }
-});
-
-for (const restored of [false, true]) test(`legacy metadata ${restored ? "keeps inventory focus after a newer read confirmation" : "moves focus after a current revocation"}`, async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда с проверенным чтением");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const card = page.getByRole("region", { name: company.name, exact: true });
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?`;
-  const setRead = async (read: boolean) => {
-    expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: read ? ["resources.read", "members.read"] : ["members.read"] },
-    })).status()).toBe(200);
-  };
-  await expect(card.getByTestId("computer-count")).toHaveText("1");
-  await inventory.focus();
-  const detail = await holdPoolRead(page, metadata);
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  for (const endpoint of [summary, `${history}*`]) {
-    if (restored) await page.route(endpoint, async (route) => {
-      await held;
-      await route.continue();
-    });
-    else await temporaryReadFailure(page, endpoint);
-  }
-  try {
-    await setRead(false);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    detail.send();
-    const old = await detail.captured;
-    expect(old.status()).toBe(200);
-    const body = await old.json();
-    expect(body.my_membership_id).toBe(membership);
-    expect(body.my_permissions).not.toContain("resources.read");
-    const earlier = Number(old.headers()["x-computer-pool-check-revision"]);
-    if (restored) {
-      await setRead(true);
-      const currentSummary = page.waitForResponse((response) => response.url() === summary && response.status() === 200);
-      const currentHistory = page.waitForResponse((response) => response.url().startsWith(history) && response.status() === 200);
-      release();
-      for (const proof of await Promise.all([currentSummary, currentHistory])) {
-        expect(proof.headers()["x-organization-membership-id"]).toBe(membership);
-        expect(Number(proof.headers()["x-computer-pool-check-revision"])).toBeGreaterThan(earlier);
-        await proof.finished();
-      }
-      await expect(card).not.toHaveAttribute("aria-busy", "true");
-    } else await expect(card.getByRole("button", { name: "Попробовать снова ↻", exact: true })).toBeVisible();
-    await expect(inventory).toBeFocused();
-    const delivered = page.waitForResponse((response) => response.url() === metadata && response.status() === 200);
-    detail.deliver();
-    await (await delivered).finished();
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    if (restored) {
-      await expect(inventory).toBeFocused();
-      await expect(card.getByTestId("computer-count")).toHaveText("1");
-    } else {
-      await expect(inventory).toHaveCount(0);
-      await expect(page.getByRole("link", { name: "← К списку пулов", exact: true })).toBeFocused();
-    }
-  } finally {
-    detail.send();
-    detail.deliver();
-    release();
-  }
-});
-
-for (const restored of [false, true]) test(`legacy history ${restored ? "retries a summary denied before restoring access" : "keeps a current summary denial"}`, async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда с независимыми отчётами");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const card = page.getByRole("region", { name: company.name, exact: true });
-  const count = card.getByTestId("computer-count");
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?`;
-  const setRead = async (read: boolean) => {
-    expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: read ? ["resources.read", "members.read"] : ["members.read"] },
-    })).status()).toBe(200);
-  };
-  await expect(inventory).toBeVisible();
-  await expect(count).toHaveText("1");
-  await temporaryReadFailure(page, metadata);
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(`${history}*`, async (route) => {
-    await held;
-    await route.continue();
-  }, { times: 1 });
-  try {
-    await setRead(false);
-    const denied = page.waitForResponse((response) => response.url() === summary && response.status() === 403);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const denial = await denied;
-    await expect(inventory).toHaveCount(0);
-    await expect(count).toHaveCount(0);
-    await expect(card.getByRole("alert")).toContainText("У вас нет прав на это действие.");
-
-    if (restored) await setRead(true);
-    const graphed = page.waitForResponse((response) => response.url().startsWith(history) && response.status() === (restored ? 200 : 403));
-    const retried = restored ? page.waitForResponse((response) => response.url() === summary && response.status() === 200) : null;
-    release();
-    const proof = await graphed;
-    expect(proof.headers()["x-organization-membership-id"]).toBe(membership);
-    if (retried) {
-      expect(Number(proof.headers()["x-computer-pool-check-revision"]))
-        .toBeGreaterThan(Number(denial.headers()["x-computer-pool-check-revision"]));
-      await (await retried).finished();
-      await expect(inventory).toBeVisible();
-      await expect(count).toHaveText("1");
-      await expect(card.getByRole("alert")).toHaveCount(0);
-    } else {
-      await expect(inventory).toHaveCount(0);
-      await expect(count).toHaveCount(0);
-    }
-  } finally {
-    release();
-  }
-});
-
-for (const confirmation of ["all reports", "only metadata", "only the summary"] as const) test(`the legacy chart recovers its inventory link with ${confirmation}`, async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда с восстановленным чтением");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const card = page.getByRole("region", { name: company.name, exact: true });
-  const count = card.getByTestId("computer-count");
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?`;
-  const setRead = async (read: boolean) => {
-    expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: read ? ["resources.read", "members.read"] : ["members.read"] },
-    })).status()).toBe(200);
-  };
-  await expect(count).toHaveText("1");
-  let metadataAvailable = false;
-  await temporaryReadFailure(page, metadata, () => !metadataAvailable);
-  await setRead(false);
-  const denied = page.waitForResponse((response) => response.url() === summary && response.status() === 403);
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  const earlier = Number((await denied).headers()["x-computer-pool-check-revision"]);
-  await expect(inventory).toHaveCount(0);
-  await expect(count).toHaveCount(0);
-
-  await setRead(true);
-  metadataAvailable = confirmation !== "only the summary";
-  if (confirmation === "only metadata") await temporaryReadFailure(page, summary);
-  if (confirmation !== "all reports") await temporaryReadFailure(page, `${history}*`);
-  const verifiedPath = confirmation === "only the summary" ? summary : metadata;
-  const verified = page.waitForResponse((response) => response.url() === verifiedPath && response.status() === 200);
-  await page.getByRole("button", { name: "Обновить", exact: true }).click();
-  const proof = await verified;
-  expect(Number(proof.headers()["x-computer-pool-check-revision"])).toBeGreaterThan(earlier);
-  await expect(inventory).toBeVisible();
-  if (confirmation === "all reports") await expect(count).toHaveText("1");
-  else await expect(card.getByRole("button", { name: "Попробовать снова ↻", exact: true })).toBeVisible();
-});
-
-test("the legacy chart keeps a newer reading denial when an older summary succeeds", async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда с отозванным чтением");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?`;
-  await expect(page.getByTestId("computer-count")).toHaveText("1");
-  await temporaryReadFailure(page, metadata);
-  let releaseSummary!: () => void;
-  let releaseHistory!: () => void;
-  let report!: (revision: number) => void;
-  const heldSummary = new Promise<void>((resolve) => { releaseSummary = resolve; });
-  const heldHistory = new Promise<void>((resolve) => { releaseHistory = resolve; });
-  const captured = new Promise<number>((resolve) => { report = resolve; });
-  await page.route(`${history}*`, async (route) => {
-    await heldHistory;
-    await route.continue();
-  });
-  await page.route(summary, async (route) => {
-    const reply = await route.fetch();
-    expect(reply.status()).toBe(200);
-    report(Number(reply.headers()["x-computer-pool-check-revision"]));
-    await heldSummary;
-    await route.fulfill({ response: reply });
-  }, { times: 1 });
-  try {
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const earlier = await captured;
-    expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: ["members.read"] },
-    })).status()).toBe(200);
-    const denied = page.waitForResponse((response) => response.url().startsWith(history) && response.status() === 403);
-    releaseHistory();
-    expect(Number((await denied).headers()["x-computer-pool-check-revision"])).toBeGreaterThan(earlier);
-    await expect(inventory).toHaveCount(0);
-    const delivered = page.waitForResponse((response) => response.url() === summary && response.status() === 200);
-    releaseSummary();
-    await (await delivered).finished();
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expect(inventory).toHaveCount(0);
-    await expect(page.getByTestId("computer-count")).toHaveCount(0);
-  } finally {
-    releaseHistory();
-    releaseSummary();
-  }
-});
-
-for (const newestFirst of [false, true]) test(`the legacy chart keeps the latest denial when reports arrive ${newestFirst ? "newest first" : "in order"}`, async ({ page, request, account }) => {
-  const owner = await makeAccount(request);
-  const company = await createCompany(request, owner, "Команда с обновлениями чтения");
-  const membership = await addMember(request, owner, company.id, account, "user", ["resources.read", "members.read"]);
-  await addComputer(request, owner, "Mac команды", company.id);
-  await startSession(page, account);
-  await page.goto("compute/pools");
-  await page.getByRole("link", { name: `Открыть пул ${company.name}`, exact: true }).click();
-  const inventory = page.getByRole("link", { name: /^Список компьютеров/ });
-  const metadata = `${API}/companies/${company.id}`;
-  const summary = `${metadata}/resources/summary?only_available=true`;
-  const history = `${metadata}/resources/availability-history?`;
-  const setRead = async (read: boolean) => {
-    expect((await request.patch(`${API}/memberships/${membership}`, {
-      headers: headers(owner), data: { permissions: read ? ["resources.read", "members.read"] : ["members.read"] },
-    })).status()).toBe(200);
-  };
-  await expect(page.getByTestId("computer-count")).toHaveText("1");
-  await page.route(metadata, (route) => route.continue());
-  const [earlier, intermediate, latest] = await Promise.all([
-    holdPoolRead(page, summary), holdPoolRead(page, metadata), holdPoolRead(page, `${history}*`),
-  ]);
-  try {
-    await setRead(false);
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    earlier.send();
-    const earlierDenial = await earlier.captured;
-    expect(earlierDenial.status()).toBe(403);
-    expect(earlierDenial.headers()["x-organization-membership-id"]).toBe(membership);
-    await setRead(true);
-    intermediate.send();
-    const grant = await intermediate.captured;
-    expect(grant.status()).toBe(200);
-    expect(await grant.json()).toMatchObject({ my_membership_id: membership, my_permissions: expect.arrayContaining(["resources.read"]) });
-    await setRead(false);
-    latest.send();
-    const latestDenial = await latest.captured;
-    expect(latestDenial.status()).toBe(403);
-    expect(latestDenial.headers()["x-organization-membership-id"]).toBe(membership);
-    const revision = "x-computer-pool-check-revision";
-    expect(Number(grant.headers()[revision])).toBeGreaterThan(Number(earlierDenial.headers()[revision]));
-    expect(Number(latestDenial.headers()[revision])).toBeGreaterThan(Number(grant.headers()[revision]));
-    for (const read of newestFirst ? [latest, earlier] : [earlier, latest]) {
-      const delivered = page.waitForResponse((response) => response.status() === 403 &&
-        (read === earlier ? response.url() === summary : response.url().startsWith(history)));
-      read.deliver();
-      await (await delivered).finished();
-      await expect(inventory).toHaveCount(0);
-    }
-    const checked = page.waitForResponse((response) => response.url() === metadata && response.status() === 200);
-    intermediate.deliver();
-    await (await checked).finished();
-    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    await expect(inventory).toHaveCount(0);
-    await expect(page.getByTestId("computer-count")).toHaveCount(0);
-  } finally {
-    for (const read of [earlier, intermediate, latest]) {
-      read.send();
-      read.deliver();
-    }
   }
 });
 
@@ -4432,10 +3993,10 @@ for (const [revokedAccess, detailsUnavailable] of [["resource reading", true], [
     await page.getByRole("link", { name: company.name, exact: true }).click();
     const title = page.getByRole("heading", { name: `${company.name}.`, exact: true });
     const inventory = page.getByRole("link", { name: "Список компьютеров" });
-    const history = page.getByRole("region", { name: "История CPU" });
+    const history = page.locator(".organization-pool-chart");
     const team = page.getByRole("region", { name: "Команда", exact: true });
     await expect(title).toBeVisible();
-    await expect(history.locator("figure")).toBeVisible();
+    await expect(history.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
     if (canReadMembers) await expect(team).toContainText(owner.first_name);
     await inventory.focus();
     await expect(inventory).toBeFocused();
@@ -4465,7 +4026,7 @@ for (const [revokedAccess, detailsUnavailable] of [["resource reading", true], [
         })).status()).toBe(200);
         await page.clock.fastForward(61_000);
         await expect(inventory).toBeVisible();
-        await expect(history.locator("figure")).toBeVisible();
+        await expect(history.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
       } else {
         await expect(page.getByText("У вас нет права просматривать мощности этой организации.")).toBeVisible();
       }
@@ -4551,10 +4112,11 @@ for (const scope of ["personal", "organization"] as const) {
     await startSession(page, account);
     await page.goto("compute/computers");
     await page.getByRole("link", { name: personal ? "Личный пул" : company.name, exact: true }).click();
-    const endpoint = personal ? `${API}/users/${account.id}/resources/availability-history` : `${API}/companies/${company.id}/resources/pool-history`;
-    const history = personal ? page.locator(".personal-pool-history") : page.getByRole("region", { name: "История CPU", exact: true });
-    await expect(history.locator(personal ? ".chart-panel" : "figure")).toBeVisible();
-    await page.route(endpoint, async (route) => {
+    const endpoint = personal ? `${API}/users/${account.id}/resources/availability-history` : `${API}/companies/${company.id}/resources/availability-history`;
+    const endpointRoute = routePath(endpoint);
+    const history = page.locator(".organization-pool-chart");
+    await expect(history.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
+    await page.route(endpointRoute, async (route) => {
       const response = await route.fetch();
       await route.fulfill({ response, status: 503, json: { detail: "Temporary outage" } });
     });
@@ -4562,7 +4124,7 @@ for (const scope of ["personal", "organization"] as const) {
     const retry = history.getByRole("button", { name: /Попробовать снова/ });
     await retry.focus();
     await expect(retry).toBeFocused();
-    await page.unroute(endpoint);
+    await page.unroute(endpointRoute);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(retry).toHaveCount(0);
     await expect(history).toBeFocused();
@@ -4733,7 +4295,7 @@ for (const action of ["tokens", "invitation", "member editor"] as const) {
       await expect(editor).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Список компьютеров", exact: true })).toBeVisible();
       await expect(page.locator(".organization-computer-card")).toContainText(computer.name);
-      await expect(page.getByRole("region", { name: "История CPU" }).locator("figure")).toBeVisible();
+      await expect(page.locator(".organization-pool-chart .chart-panel:not(.chart-panel--state)")).toBeVisible();
       let release!: () => void;
       let started!: () => void;
       const hold = new Promise<void>((resolve) => { release = resolve; });
@@ -4878,9 +4440,9 @@ for (const collection of ["members", "invitations"] as const) test(`organization
   const rowName = collection === "members" ? "Коллега после сбоя" : `${account.nickname}@example.net`;
   if (collection === "invitations") await switchOrganizationPeople(page, "Приглашения");
   const records = page.getByRole("region", { name: collection === "members" ? "Участники" : "Приглашения", exact: true });
-  const history = page.getByRole("region", { name: "История CPU", exact: true });
+  const history = page.locator(".organization-pool-chart");
   const computers = page.getByRole("region", { name: "Компьютеры", exact: true });
-  await expect(history.locator("figure")).toBeVisible();
+  await expect(history.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
   await expect(computers.getByRole("link", { name: /Mac вне сети/ })).toBeVisible();
   await page.context().setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -4930,21 +4492,22 @@ for (const delayed of ["overview", "history"] as const) test(`the first organiza
   await page.goto("compute/computers");
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route(routePath(`${API}/companies/${company.id}/resources/pool-${delayed}`), async (route) => {
+  const endpoint = delayed === "overview" ? "pool-overview" : "availability-history";
+  await page.route(routePath(`${API}/companies/${company.id}/resources/${endpoint}`), async (route) => {
     await gate;
     await route.continue();
   }, { times: 1 });
   try {
     await page.getByRole("link", { name: company.name, exact: true }).click();
-    const total = page.getByRole("region", { name: "История CPU", exact: true }).locator("figcaption span").first().locator("strong");
-    if (delayed === "overview") await expect(total).toHaveText("8 ядер");
+    const reading = page.locator(".organization-pool-chart").getByRole("slider", { name: "Мощности и загрузка" });
+    if (delayed === "overview") await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     else await expect(page.locator(".organization-computer-card")).toContainText(computer.name);
     expect((await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
       headers: headers(account), data: { company_id: null, expected_company_id: company.id },
     })).status()).toBe(200);
     release();
     await expect(page.locator(".organization-overview dd").first()).toHaveText("0");
-    await expect(total).toHaveText("0 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 0 ядер/);
     await expect(page.locator(".organization-computer-card")).toHaveCount(0);
     if (delayed === "history") {
       expect((await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
@@ -4952,7 +4515,7 @@ for (const delayed of ["overview", "history"] as const) test(`the first organiza
       })).status()).toBe(200);
       await page.clock.fastForward(61_000);
       await expect(page.locator(".organization-overview dd").first()).toHaveText("1");
-      await expect(total).toHaveText("8 ядер");
+      await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     }
   } finally { release(); }
 });
@@ -4975,9 +4538,9 @@ test("the organization reconciles both widgets when a computer moves again durin
     await route.continue();
   }, { times: 1 });
   let historyReads = 0;
-  await page.route((url) => [`${path}/pool-history`, `${path}/pool-snapshot`]
+  await page.route((url) => [`${path}/availability-history`, `${path}/pool-snapshot`]
     .some((endpoint) => url.origin + url.pathname === endpoint), async (route) => {
-    if (route.request().url().endsWith("/pool-history") && ++historyReads === 1) return route.continue();
+    if (route.request().url().startsWith(`${path}/availability-history`) && ++historyReads === 1) return route.continue();
     startCorrection();
     await correction;
     await route.continue();
@@ -4989,9 +4552,9 @@ test("the organization reconciles both widgets when a computer moves again durin
   };
   try {
     await page.getByRole("link", { name: company.name, exact: true }).click();
-    const total = page.getByRole("region", { name: "История CPU", exact: true }).locator("figcaption span").first().locator("strong");
+    const reading = page.locator(".organization-pool-chart").getByRole("slider", { name: "Мощности и загрузка" });
     const count = page.locator(".organization-overview dd").first();
-    await expect(total).toHaveText("8 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     await move(null, company.id);
     releaseOverview();
     await expect(count).toHaveText("0");
@@ -4999,7 +4562,7 @@ test("the organization reconciles both widgets when a computer moves again durin
     await move(company.id, null);
     releaseCorrection();
     await expect(count).toHaveText("1");
-    await expect(total).toHaveText("8 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     await expect(page.locator(".organization-computer-card")).toContainText(computer.name);
   } finally {
     releaseOverview();
@@ -5030,19 +4593,21 @@ test("the organization retries a failed reconciliation without waiting for the p
   });
   try {
     await page.getByRole("link", { name: company.name, exact: true }).click();
-    const chart = page.getByRole("region", { name: "История CPU", exact: true });
-    const total = chart.locator("figcaption span").first().locator("strong");
-    await expect(total).toHaveText("8 ядер");
+    const chart = page.locator(".organization-pool-chart");
+    const reading = chart.getByRole("slider", { name: "Мощности и загрузка" });
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
     expect((await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
       headers: headers(account), data: { company_id: null, expected_company_id: company.id },
     })).status()).toBe(200);
     release();
     await expect(chart.getByRole("alert")).toBeVisible();
+    await expect(chart).toHaveAttribute("data-stale", "true");
     await correction;
     await page.unroute(endpointRoute);
     await page.clock.fastForward(6_000);
-    await expect(total).toHaveText("0 ядер");
+    await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 0 ядер/);
     await expect(chart.getByRole("alert")).toHaveCount(0);
+    await expect(chart).not.toHaveAttribute("data-stale", "true");
   } finally {
     release();
     await page.unrouteAll({ behavior: "wait" });
@@ -5057,16 +4622,16 @@ test("organization charts refresh when the pool loses its last computer", async 
   await page.clock.install();
   await page.goto("compute/computers");
   await page.getByRole("link", { name: company.name, exact: true }).click();
-  const history = page.getByRole("region", { name: "История CPU", exact: true });
-  const total = history.locator("figcaption span").first().locator("strong");
-  await expect(total).toHaveText("8 ядер");
+  const history = page.locator(".organization-pool-chart");
+  const reading = history.getByRole("slider", { name: "Мощности и загрузка" });
+  await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 8 ядер/);
   expect((await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
     headers: headers(account), data: { company_id: null, expected_company_id: company.id },
   })).status()).toBe(200);
   await page.clock.fastForward(61_000);
   await expect(page.locator(".organization-overview dd").first()).toHaveText("0");
-  await expect(total).toHaveText("0 ядер");
-  await expect(history.locator("figure")).toBeVisible();
+  await expect(reading).toHaveAttribute("aria-valuetext", /CPU · мощность 0 ядер/);
+  await expect(history.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
 });
 
 for (const view of ["overview", "computers"] as const) {
@@ -5477,7 +5042,7 @@ for (const view of ["connected computers", "pool catalog", "pool detail", "organ
     const committed = page.waitForResponse((response) => response.url() === endpoint && response.ok());
     const poolCount = page.getByRole("article", { name: pool.name, exact: true }).getByTestId("organization-computer-count");
     const personalCount = page.getByRole("article", { name: "Личный пул", exact: true }).getByTestId("organization-computer-count");
-    const detailCount = page.getByRole("region", { name: pool.name, exact: true }).getByTestId("computer-count");
+    const detailCount = page.locator(".organization-overview-metrics dd").first();
     const organizationCount = page.getByRole("region", { name: "Компьютеры", exact: true }).locator(".organization-widget-count");
     try {
       await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
@@ -5663,7 +5228,7 @@ test("connected lists and the pool picker distinguish the personal pool and orga
   await expect(personal).toHaveAttribute("href", "/compute/pools/personal");
   for (const company of [namedPersonal, spacedName, withSuffix]) {
     const link = page.getByRole("link", { name: new RegExp(`${company.id}$`) });
-    await expect(link).toHaveAttribute("href", `/compute/pools/${company.id}`);
+    await expect(link).toHaveAttribute("href", `/organizations/${company.id}`);
     await expect(link).toHaveAccessibleName(new RegExp(`Организация.*${company.id}$`));
   }
 });
@@ -6326,7 +5891,7 @@ for (const openInvitation of ["link", "organization directory"] as const) {
   });
 }
 
-test("a pool detail updates its membership after invitation and external removal", async ({ page, request, account }) => {
+test("an organization page updates its membership after invitation and external removal", async ({ page, request, account }) => {
   const owner = await makeAccount(request);
   const pool = await createCompany(request, owner, "Пул по приглашению");
   const created = await request.post(`${API}/invitations`, {
@@ -6336,15 +5901,16 @@ test("a pool detail updates its membership after invitation and external removal
   const invitation = await created.json();
   await startSession(page, account);
   await page.clock.install();
-  await page.goto(`compute/pools/${pool.id}`);
-  const card = page.getByRole("region", { name: pool.name, exact: true });
+  await page.goto(`organizations/${pool.id}`);
+  const detail = page.locator(".organization-detail");
   const notFound = page.getByText("Страница не найдена", { exact: true });
   await expect(notFound).toBeVisible();
   const invitationPage = await page.context().newPage();
   try {
     await invitationPage.goto(`invitations/${invitation.token}`);
     await invitationPage.getByRole("button", { name: "Принять приглашение", exact: true }).click();
-    await expect(card).toBeVisible();
+    await expect(detail).toBeVisible();
+    await expect(page.getByRole("heading", { name: `${pool.name}.`, exact: true })).toBeVisible();
   } finally {
     await invitationPage.close();
   }
@@ -6356,8 +5922,8 @@ test("a pool detail updates its membership after invitation and external removal
   const removed = await request.delete(`${API}/memberships/${membership.id}`, { headers: headers(owner) });
   expect(removed.status()).toBe(204);
   await page.clock.fastForward(61_000);
-  await expect(notFound).toBeVisible();
-  await expect(card).toHaveCount(0);
+  await expect(page).toHaveURL(/\/organizations$/);
+  await expect(detail).toHaveCount(0);
 });
 
 for (const scope of ["personal", "organization"] as const) {
@@ -6764,27 +6330,30 @@ test("a move refreshes its affected chart without disturbing an unrelated comput
   const other = await page.context().newPage();
   try {
     await chart.clock.install({ time: new Date("2026-01-08T00:00:00Z") });
-    await chart.goto(`compute/pools/${destination.id}`);
+    await useHistoricalOrganizationCapacity(chart, destination.id);
+    await chart.goto(`organizations/${destination.id}`);
     const series = chart.getByRole("button", { name: "CPU · мощность", exact: true });
     await series.focus();
     await series.press("Enter");
     await expect(series).toHaveAttribute("aria-pressed", "false");
-    const summary = `${API}/companies/${destination.id}/resources/summary?only_available=true`;
-    await chart.route(summary, (route) => route.fulfill({ status: 503, json: { detail: "Temporary outage" } }));
+    const overviewRoute = (url: URL) => url.pathname === `/v1/companies/${destination.id}/resources/pool-overview`;
+    await chart.route(overviewRoute, (route) => route.fulfill({ status: 503, json: { detail: "Temporary outage" } }));
     await other.goto("compute/computers");
     await other.getByRole("button", { name: `Сменить пул — ${moved.name}`, exact: true }).click();
     const dialog = other.getByRole("dialog");
     await dialog.getByLabel("Новый пул").selectOption(destination.id);
     await dialog.getByRole("button", { name: "Сменить пул", exact: true }).click();
-    await expect(chart.getByRole("alert")).toBeVisible();
+    const overviewAlert = chart.locator(".organization-computers").getByRole("alert");
+    await expect(overviewAlert).toBeVisible();
+    await expect(chart.locator(".organization-pool-chart .chart-panel:not(.chart-panel--state)")).toBeVisible();
     await expect(series).toBeFocused();
     await expect(series).toHaveAttribute("aria-pressed", "false");
     expect(inventoryReads).toBe(0);
     await page.bringToFront();
     await expect(link).toBeFocused();
-    await chart.unroute(summary);
-    await chart.getByRole("alert").getByRole("button").click();
-    await expect(chart.getByRole("alert")).toHaveCount(0);
+    await chart.unroute(overviewRoute);
+    await overviewAlert.getByRole("button").click();
+    await expect(overviewAlert).toHaveCount(0);
     await expect(series).toHaveAttribute("aria-pressed", "false");
   } finally {
     await other.close();
@@ -6798,8 +6367,8 @@ test("a pool detail refreshes its count after a move from another client", async
   await markAccountComputer(request, computer.id);
   await startSession(page, account);
   await page.clock.install();
-  await page.goto(`compute/pools/${pool.id}`);
-  const count = page.getByRole("region", { name: pool.name }).getByTestId("computer-count");
+  await page.goto(`organizations/${pool.id}`);
+  const count = page.locator(".organization-overview-metrics dd").first();
   await expect(count).toHaveText("0");
   const moved = await request.patch(`${API}/connected-computers/${computer.id}/pool`, {
     headers: headers(account), data: { company_id: pool.id, expected_company_id: null },
@@ -6841,9 +6410,8 @@ test("a focused pool control moves to Back when another client revokes resource 
   const { id } = await membership.json();
   await startSession(page, account);
   await page.clock.install();
-  await page.goto(`compute/pools/${pool.id}`);
-  const card = page.getByRole("region", { name: pool.name });
-  const inventory = card.getByRole("link", { name: "Список компьютеров" });
+  await page.goto(`organizations/${pool.id}`);
+  const inventory = page.getByRole("link", { name: "Список компьютеров", exact: true });
   await inventory.focus();
   await expect(inventory).toBeFocused();
   const revoked = await request.patch(`${API}/memberships/${id}`, {
@@ -6852,13 +6420,13 @@ test("a focused pool control moves to Back when another client revokes resource 
   expect(revoked.status()).toBe(200);
   await page.clock.fastForward(61_000);
   await expect(inventory).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /К списку пулов/ })).toBeFocused();
-  const members = card.getByRole("link", { name: /Участники/ });
-  await members.focus();
+  await expect(page.getByRole("link", { name: "← К организациям", exact: true })).toBeFocused();
+  const settings = page.getByRole("button", { name: "Настройки организации", exact: true });
+  await settings.focus();
   const refreshed = page.waitForResponse(`${API}/companies/${pool.id}`);
   await page.clock.fastForward(61_000);
   await refreshed;
-  await expect(members).toBeFocused();
+  await expect(settings).toBeFocused();
 });
 
 for (const entry of ["pool", "organization"]) {
@@ -6871,8 +6439,12 @@ for (const entry of ["pool", "organization"]) {
     await markAccountComputer(request, computer.id);
     await startSession(page, viewer);
     await page.clock.install();
-    await page.goto(entry === "pool" ? `compute/pools/${source.id}` : `organizations/${source.id}`);
-    await page.getByRole("link", { name: "Список компьютеров" }).click();
+    if (entry === "pool") {
+      await page.goto("compute/pools");
+      await page.getByRole("link", { name: `Открыть пул ${source.name}`, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/organizations/${source.id}$`));
+    } else await page.goto(`organizations/${source.id}`);
+    await page.getByRole("link", { name: "Список компьютеров", exact: true }).click();
     const movingLink = page.getByRole("link", { name: computer.name, exact: true });
     await expect(movingLink).toBeVisible();
     const href = await movingLink.getAttribute("href");
@@ -6904,12 +6476,12 @@ for (const entry of ["pool", "organization"]) {
   });
 }
 
-for (const surface of ["pool metrics", "pool metadata", "connected computers"]) {
+for (const surface of ["organization overview", "organization metadata", "connected computers"]) {
   test(`${surface} keeps a focused retry button during automatic refresh while the error persists`, async ({ page, request, account }) => {
     const pool = await createCompany(request, account, "Пул с ошибкой");
     const company = `${API}/companies/${pool.id}`;
-    const failedRead = surface === "pool metrics" ? `${company}/resources/summary?only_available=true`
-      : surface === "pool metadata" ? company
+    const failedRead = surface === "organization overview" ? `${company}/resources/pool-overview?sort=online`
+      : surface === "organization metadata" ? company
       : `${API}/connected-computers?limit=10&offset=0`;
     await startSession(page, account);
     await page.clock.install();
@@ -6918,7 +6490,7 @@ for (const surface of ["pool metrics", "pool metadata", "connected computers"]) 
       failures++;
       return route.fulfill({ status: 503, json: { detail: "Temporary outage" } });
     });
-    await page.goto(surface === "connected computers" ? "compute/computers" : `compute/pools/${pool.id}`);
+    await page.goto(surface === "connected computers" ? "compute/computers" : `organizations/${pool.id}`);
     const alert = page.getByRole("alert");
     const retry = alert.getByRole("button", { name: /Попробовать снова/ });
     await retry.focus();
@@ -6930,8 +6502,8 @@ for (const surface of ["pool metrics", "pool metadata", "connected computers"]) 
     await page.unroute(failedRead);
     await page.clock.fastForward(61_000);
     await expect(alert).toHaveCount(0);
-    const fallback = surface === "pool metrics" ? page.getByRole("link", { name: "Список компьютеров" })
-      : surface === "pool metadata" ? page.getByRole("link", { name: /К списку пулов/ })
+    const fallback = surface === "organization overview" ? page.getByRole("link", { name: "Список компьютеров" })
+      : surface === "organization metadata" ? page.getByRole("link", { name: "← К организациям", exact: true })
       : page.getByRole("heading", { name: "Подключённые компьютеры.", level: 1 });
     await expect(fallback).toBeFocused();
   });
@@ -6945,8 +6517,9 @@ test("a brief pool metadata outage preserves the chart selection and focus", asy
   });
   expect(sample.ok()).toBe(true);
   await startSession(page, account);
+  await useHistoricalOrganizationCapacity(page, pool.id);
   await page.clock.install({ time: new Date("2026-01-08T00:00:00Z") });
-  await page.goto(`compute/pools/${pool.id}`);
+  await page.goto(`organizations/${pool.id}`);
   const series = page.getByRole("button", { name: "CPU · мощность", exact: true });
   await expect(series).toHaveAttribute("aria-pressed", "true");
   await series.focus();
@@ -6964,6 +6537,30 @@ test("a brief pool metadata outage preserves the chart selection and focus", asy
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(series).toHaveAttribute("aria-pressed", "false");
   await expect(series).toBeFocused();
+});
+
+test("legacy pool addresses open the organization or personal pool", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Старый адрес пула");
+  await startSession(page, account);
+  await page.goto(`power-cells/pools/${company.id}?ref=old#section`);
+  await expect(page).toHaveURL(new RegExp(`/organizations/${company.id}\\?ref=old#section$`));
+  await expect(page.getByRole("heading", { name: `${company.name}.`, exact: true })).toBeVisible();
+  await page.goto("power-cells/pools/personal?ref=old#section");
+  await expect(page).toHaveURL(/\/compute\/pools\/personal\?ref=old#section$/);
+  await expect(page.getByRole("heading", { name: "Личный пул.", exact: true })).toBeVisible();
+  await page.goto("power-cells/pools/PERSONAL?ref=old#section");
+  await expect(page).toHaveURL(/\/compute\/pools\/PERSONAL\?ref=old#section$/);
+  await expect(page.getByRole("heading", { name: "Личный пул.", exact: true })).toBeVisible();
+  await page.goto(`power-cells/POOLS/${company.id}?ref=old#section`);
+  await expect(page).toHaveURL(new RegExp(`/organizations/${company.id}\\?ref=old#section$`));
+  await expect(page.getByRole("heading", { name: `${company.name}.`, exact: true })).toBeVisible();
+  await page.goto("POWER-CELLS/POOLS/PERSONAL?ref=old#section");
+  await expect(page).toHaveURL(/\/compute\/POOLS\/PERSONAL\?ref=old#section$/);
+  await expect(page.getByRole("heading", { name: "Личный пул.", exact: true })).toBeVisible();
+  await page.goto("power-cells/pools?ref=old#section");
+  await expect(page).toHaveURL(/\/compute\/pools\?ref=old#section$/);
+  await page.goto("power-cells/pools/%E0%A4%A");
+  await expect(page.getByText("Страница не найдена", { exact: true })).toBeVisible();
 });
 
 test("a legacy unscoped computer list keeps the personal inventory and page URL", async ({ page, request, account }) => {

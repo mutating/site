@@ -13,6 +13,7 @@
     "test:header-shared": "playwright test --config=playwright.header.config.ts",
     "test:deploy": "playwright test --config=playwright.deploy.config.ts",
     "test:visual": "playwright test --config=playwright.visual.config.ts",
+    "test:preview": "vite build --config previews/organization/vite.config.ts && node previews/organization/run-tests.mjs",
     "test": "npm run test:unit && npm run test:e2e && npm run test:deploy"
   },
   "dependencies": {

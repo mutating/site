@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError, request, withDeadline } from "../lib/api";
-import { GiB, number, stepPath } from "../lib/chart";
+import { GiB, number } from "../lib/chart";
 import { computerAvailability } from "../lib/computerAvailability";
 import { computerHostLabel, usePoolRead, useReloadOnComputerPoolChange, type ConnectedPoolOrigin } from "../lib/compute";
-import { coreGenitiveUnit, coreUnit, useI18n } from "../lib/i18n";
+import { coreGenitiveUnit, useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
-import type { CapacityHistory, Computer, ComputerSort, ConnectedComputer, OrganizationMembershipCheck, Pool, PoolHistory, Summary } from "../lib/types";
+import type { CapacityHistory, Computer, ComputerSort, ConnectedComputer, OrganizationMembershipCheck, Pool, Summary } from "../lib/types";
 import { useData, useRefreshWhileVisible } from "../lib/useData";
 import { siteURL } from "../lib/site";
 import { CapacityChart } from "./CapacityChart";
-import { Icon, Loading, RetryErrorBox, useModalFocus, useRestoreFocusOnRemoval } from "./UI";
+import { Icon, Loading, RetryErrorBox, useRestoreFocusOnRemoval } from "./UI";
 
 export type OrganizationResourceAccess = "available" | "checking" | "denied" | "unverified";
 type ResourcePool = Pick<Pool, "kind" | "id">;
@@ -33,7 +32,7 @@ export function usePoolPointerLayout(holdContent?: (control: HTMLElement) => (()
     const releaseContent = holdContent?.(control);
     if (!detail && !releaseContent) return;
     const sections = detail
-      ? detail.querySelectorAll<HTMLElement>(".organization-hero, .organization-overview, .organization-computers, .organization-people, .organization-member-results, .organization-history-grid")
+      ? detail.querySelectorAll<HTMLElement>(".organization-hero, .organization-overview, .organization-computers, .organization-people, .organization-member-results, .organization-pool-chart")
       : event.currentTarget.querySelectorAll<HTMLElement>(".connected-computer-row");
     const layout = Array.from(sections, (section) => ({
       section,
@@ -410,203 +409,40 @@ function PoolComputerCard({ computer, query, navigationState, unavailable, withd
 
 export function PersonalPoolResources({ userId, query, revision }: { userId: string; query: string; revision: number }) {
   const pool = { kind: "users", id: userId } as const;
-  const state = usePoolOverview(pool, { revision });
+  const overview = usePoolOverview(pool, { revision });
   return <>
-    <PoolOverview state={state} personal />
-    <PoolComputers state={state} query={query} personal />
-    <PersonalPoolHistory pool={pool} revision={revision} overview={state} />
+    <PoolOverview state={overview} personal />
+    <PoolComputers state={overview} query={query} personal />
+    <PersonalPoolCapacityChart pool={pool} revision={revision} overview={overview} />
   </>;
 }
 
-const fields = {
-  cpu: { capacity: "cpu_millis", occupied: "cpu_occupied_millis", divisor: 1000 },
-  memory: { capacity: "memory_bytes", occupied: "memory_occupied_bytes", divisor: GiB },
-} as const;
-
-function ResourceChart({ history, kind, title, onExpand }: { history: PoolHistory; kind: keyof typeof fields; title: string; onExpand?: () => void }) {
-  const id = useId();
-  const { t, locale } = useI18n();
-  const svg = useRef<SVGSVGElement>(null);
-  const lastPointer = useRef<{ x: number; y: number } | null>(null);
-  const [hover, setHover] = useState<{
-    index: number; x: number; time: number; tooltipLeft: number; tooltipWidth: number;
-  } | null>(null);
-  const field = fields[kind];
+function capacityDiffers(snapshot: PoolSnapshot, history: CapacityHistory) {
   const latest = history.points.at(-1);
-  useEffect(() => setHover(null), [history]);
-  if (!latest) return <p className="muted">{t("noHistory")}</p>;
-  const start = Date.parse(history.from_time);
-  const end = Date.parse(history.to_time);
-  const peak = history.points.reduce((maximum, point) => Math.max(maximum, point[field.capacity], point[field.occupied]), field.divisor);
-  const order = 10 ** Math.floor(Math.log10(peak / field.divisor));
-  const max = Math.ceil(peak / (order * field.divisor)) * order * field.divisor;
-  const value = (amount: number) => number(amount / field.divisor, locale);
-  const compact = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
-  const ticks = [1, .5, 0].map(fraction => ({ fraction, label: max * fraction / field.divisor >= 10_000
-    ? compact.format(max * fraction / field.divisor) : value(max * fraction) }));
-  const left = Math.max(39, ...ticks.map(({ label }) => label.length * 7.5 + 11));
-  const plot = { width: 407 - left, height: 98, x: left, y: 11 };
-  const seriesOrder = history.sampled ? ["capacity", "occupied"] as const : ["occupied", "capacity"] as const;
-  function path(series: "capacity" | "occupied") {
-    const key = field[series];
-    if (!history.sampled) return stepPath(history.points, key, start, end, max, plot.width, plot.height);
-    // Sampled readings have known times and values, but omitted transitions.
-    return history.points.map((point) => {
-      const x = (Date.parse(point.at) - start) / (end - start) * plot.width;
-      const y = (1 - point[key] / max) * plot.height;
-      return `M${x.toFixed(2)},${y.toFixed(2)}h.01`;
-    }).join("");
-  }
-  const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
-  const readingDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const capacityUnit = (amount: number) =>
-    kind === "memory" ? "GiB" : t(coreGenitiveUnit(amount / 1000, locale));
-  const occupiedUnit = (amount: number) =>
-    kind === "memory" ? "GiB" : t(coreUnit(amount / 1000, locale));
-  const hovered = hover ? history.points[hover.index] : null;
-  const pointTime = (point: PoolHistory["points"][number]) => Date.parse(point.at);
-  const selectPoint = (clientX: number) => {
-    const element = svg.current;
-    if (!element) return;
-    const rect = element.getBoundingClientRect();
-    if (!rect.width) return;
-    const unitX = (clientX - rect.left) / rect.width * 419;
-    const fraction = Math.max(0, Math.min(1, (unitX - plot.x) / plot.width));
-    const time = start + (end - start) * fraction;
-    let index = 0;
-    if (history.sampled) {
-      let nearest = Infinity;
-      for (let i = 0; i < history.points.length; i += 1) {
-        const distance = Math.abs(pointTime(history.points[i]) - time);
-        if (distance < nearest) {
-          nearest = distance;
-          index = i;
-        }
-      }
-    } else {
-      for (let i = 0; i < history.points.length; i += 1) {
-        if (pointTime(history.points[i]) <= time) index = i;
-      }
-    }
-    const x = history.sampled
-      ? plot.x + (pointTime(history.points[index]) - start) / (end - start) * plot.width
-      : plot.x + fraction * plot.width;
-    const tooltipWidth = Math.min(216, rect.width * 0.8);
-    const cursor = fraction * rect.width;
-    const tooltipLeft = Math.max(0, Math.min(rect.width - tooltipWidth,
-      cursor + (cursor < rect.width / 2 ? 12 : -tooltipWidth - 12)));
-    setHover({
-      index, x, time: history.sampled ? pointTime(history.points[index]) : time, tooltipLeft, tooltipWidth,
-    });
-  };
-  return <figure
-    className={`organization-resource-chart ${kind}${history.sampled ? " is-sampled" : ""}${onExpand ? " is-expandable" : ""}`}
-    onClick={onExpand ? () => {
-      setHover(null);
-      onExpand();
-    } : undefined}>
-    <figcaption id={`${id}-summary`}>
-      <span><i className="capacity" />{t("chartCapacity")} <strong>{value(latest[field.capacity])} {capacityUnit(latest[field.capacity])}</strong></span>
-      <span><i className="occupied" />{t("chartReserved")} <strong>{value(latest[field.occupied])} {occupiedUnit(latest[field.occupied])}</strong></span>
-      {history.sampled && <span className="organization-chart-sample">{t("organizationHistorySampled")}</span>}
-    </figcaption>
-    <div className="organization-chart-plot"
-      onPointerMove={(event) => {
-        if (event.pointerType !== "mouse") return;
-        const previous = lastPointer.current;
-        lastPointer.current = { x: event.clientX, y: event.clientY };
-        // Ignore moves synthesized by layout changes under a stationary pointer.
-        if (previous?.x !== event.clientX || previous?.y !== event.clientY) selectPoint(event.clientX);
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse") return;
-        lastPointer.current = null;
-        setHover(null);
-      }}>
-      <svg ref={svg} viewBox="0 0 419 137" role="img" aria-labelledby={`${id}-title`} aria-describedby={`${id}-summary`}>
-        <title id={`${id}-title`}>{title} · {t("sevenDays")}</title>
-        {ticks.map(({ fraction, label }) => {
-          const y = plot.y + plot.height * (1 - fraction);
-          return <g key={fraction}>
-            <line className="chart-grid" x1={plot.x} x2={plot.x + plot.width} y1={y} y2={y} />
-            <text className="tick" x={plot.x - 6} y={y + 3} textAnchor="end">{label}</text>
-          </g>;
-        })}
-        <g transform={`translate(${plot.x} ${plot.y})`}>
-          {seriesOrder.map(series => <path key={series} className={series} d={path(series)} />)}
-          {hover && hovered && <>
-            <line className="chart-cursor" x1={hover.x - plot.x} x2={hover.x - plot.x} y1="0" y2={plot.height} />
-            <circle className="chart-marker capacity" cx={hover.x - plot.x}
-              cy={(1 - hovered[field.capacity] / max) * plot.height} />
-            <circle className="chart-marker occupied" cx={hover.x - plot.x}
-              cy={(1 - hovered[field.occupied] / max) * plot.height} />
-          </>}
-        </g>
-        <text className="tick" x={plot.x} y="130">{date.format(start)}</text>
-        <text className="tick" x={plot.x + plot.width} y="130" textAnchor="end">{date.format(end)}</text>
-      </svg>
-      {hover && hovered && <div className="chart-tooltip organization-chart-tooltip" aria-hidden="true"
-        style={{ left: hover.tooltipLeft, width: hover.tooltipWidth }}>
-        <time dateTime={new Date(hover.time).toISOString()}>{readingDate.format(hover.time)}</time>
-        <div className="chart-tooltip-values organization-chart-tooltip-values">
-          <span className="organization-chart-tooltip-key"><i className="capacity" />{t("chartCapacity")}</span>
-          <strong>{value(hovered[field.capacity])} {capacityUnit(hovered[field.capacity])}</strong>
-          <span className="organization-chart-tooltip-key"><i className="occupied" />{t("chartReserved")}</span>
-          <strong>{value(hovered[field.occupied])} {occupiedUnit(hovered[field.occupied])}</strong>
-        </div>
-      </div>}
-    </div>
-  </figure>;
+  const cpu = snapshot.available.resources.find((resource) => resource.code === "cpu");
+  const memory = snapshot.available.resources.find((resource) => resource.code === "memory");
+  return (cpu?.total ?? 0) !== (latest?.cpu_millis ?? 0) ||
+    (cpu?.occupied ?? 0) !== (latest?.cpu_occupied_millis ?? 0) ||
+    (memory?.total ?? 0) !== (latest?.memory_bytes ?? 0) ||
+    (memory?.occupied ?? 0) !== (latest?.memory_occupied_bytes ?? 0);
 }
 
-function ResourceChartDialog({ history, kind, title, onClose }: {
-  history: PoolHistory;
-  kind: keyof typeof fields;
-  title: string;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const id = useId();
-  const ref = useRef<HTMLDialogElement>(null);
-  useModalFocus(ref);
-  return createPortal(<dialog ref={ref} className="organization-chart-dialog" aria-labelledby={`${id}-title`}
-    onCancel={(event) => {
-      event.preventDefault();
-      onClose();
-    }}
-    onClick={(event) => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
-    <header className="organization-chart-dialog-header">
-      <div>
-        <h2 id={`${id}-title`}>{title}</h2>
-        <span className="eyebrow">{t("sevenDays")}</span>
-      </div>
-      <button type="button" className="button secondary compact" aria-label={t("closeDialog")} onClick={onClose}>
-        <Icon name="close" size={18} />
-      </button>
-    </header>
-    <ResourceChart history={history} kind={kind} title={title} />
-  </dialog>, document.body);
-}
-
-function usePoolSnapshotCorrection<T extends CapacityHistory | PoolHistory>(
+function usePoolSnapshotCorrection(
   pool: ResourcePool,
   overview: ReturnType<typeof usePoolOverview>,
-  state: ReturnType<typeof useData<T>>,
-  differs: (snapshot: PoolSnapshot, history: T) => boolean,
+  state: ReturnType<typeof useData<CapacityHistory>>,
   onAccessError?: ResourceAccessCheck,
 ) {
   const { data: history, error, loading, update: updateHistory } = state;
   const { data: snapshot, error: overviewError, loading: overviewLoading, update: updateOverview } = overview;
   const mismatch = snapshot && history && !loading && !error && !overviewLoading && !overviewError &&
-    snapshot.inventory.as_of !== history.to_time && differs(snapshot, history);
+    history.to_time === history.as_of && history.points.length > 0 && capacityDiffers(snapshot, history);
   const query = overview.sort === "id" ? "" : `?sort=${overview.sort}`;
   const path = `${pool.kind}/${pool.id}/resources/pool-snapshot${query}`;
   const correctionKey = mismatch ? `${path}/${snapshot.inventory.as_of}/${history.to_time}` : path;
   const correction = usePoolRead(async (signal) => {
     if (!mismatch) return;
-    const current = await withDeadline(signal, (readSignal) => request<{ overview: PoolSnapshot; history: T }>(
+    const current = await withDeadline(signal, (readSignal) => request<{ overview: PoolSnapshot; history: CapacityHistory }>(
       path, { signal: readSignal },
     ));
     if (!signal.aborted) {
@@ -615,9 +451,17 @@ function usePoolSnapshotCorrection<T extends CapacityHistory | PoolHistory>(
       updateHistory(current.data.history);
     }
   }, correctionKey, false, { retainError: true, onAccessError });
-  const correctingFailure = !!mismatch && !!correction.error;
-  useRefreshWhileVisible(correction.reload, correctingFailure && !correction.loading, 5_000);
-  return correctingFailure ? { ...state, error: correction.error, reload: correction.reload } : state;
+  useRefreshWhileVisible(correction.reload, !!mismatch && !correction.loading, 5_000);
+  if (!mismatch) return state;
+  return {
+    ...state,
+    loading: correction.loading,
+    ...(correction.error ? { error: correction.error, reload: correction.reload } : {}),
+  };
+}
+
+function chartAccessDenied(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
 }
 
 function useHoldChartError(error: unknown) {
@@ -626,94 +470,73 @@ function useHoldChartError(error: unknown) {
     setHeld({ error });
     return () => setHeld(null);
   });
-  const denied = error instanceof ApiError && error.status >= 400 && error.status < 500;
-  return { error: denied || held === null ? error : held.error, holdLayout };
+  return { error: chartAccessDenied(error) || held === null ? error : held.error, holdLayout };
 }
 
-export function OrganizationResourceCharts({ companyId, overview, onRead, onAccessError }: {
+function CapacityChartWidget({ state, widget, restoreFocus }: {
+  state: WidgetRead<CapacityHistory>;
+  widget: RefObject<HTMLDivElement | null>;
+  restoreFocus: () => void;
+}) {
+  const { t } = useI18n();
+  const { error, holdLayout } = useHoldChartError(state.error);
+  const history = chartAccessDenied(state.error) ? null : state.data;
+  const errorBox = !!error && <RetryErrorBox error={error} retry={state.reload} restoreFocus={restoreFocus} />;
+  const refreshing = state.loading && !!history;
+  return <div ref={widget} className="organization-pool-chart" role="group" aria-label={t("history")}
+    aria-busy={state.loading} data-stale={!!error && !!history ? "true" : undefined}
+    tabIndex={-1} onPointerDownCapture={holdLayout}>
+    {history ? <>
+      {errorBox}
+      {refreshing && <div className="chart-refresh-overlay"><Loading /></div>}
+      <CapacityChart history={history} />
+    </> : (
+      <section className="chart-panel chart-panel--state" aria-label={t("history")}>
+        <header className="chart-header"><h3>{t("history")}</h3></header>
+        <div className="chart-state">
+          {errorBox}
+          {state.loading && !error && <Loading />}
+        </div>
+      </section>
+    )}
+  </div>;
+}
+
+export function OrganizationPoolCapacityChart({ companyId, overview, onRead, onAccessError }: {
   companyId: string;
   overview: ReturnType<typeof usePoolOverview>;
   onRead: (membership: OrganizationMembershipCheck) => void;
   onAccessError: ResourceAccessCheck;
 }) {
   const pool = { kind: "companies", id: companyId } as const;
-  const state = useResourceData(pool, async (signal) => {
+  const widget = useRef<HTMLDivElement>(null);
+  const restoreFocus = useCallback(() => {
+    if (document.activeElement === document.body) widget.current?.focus();
+  }, []);
+  const historyState = useResourceData(pool, async (signal) => {
     const { data, organizationMembershipId, poolCheckRevision } = await withDeadline(signal, (querySignal) =>
-      request<PoolHistory>(`companies/${companyId}/resources/pool-history`, { signal: querySignal }),
+      request<CapacityHistory>(`companies/${companyId}/resources/availability-history`, { signal: querySignal }),
     );
     if (!signal.aborted && organizationMembershipId && poolCheckRevision !== undefined) {
       onRead({ id: organizationMembershipId, revision: poolCheckRevision });
     }
     return data;
   }, companyId, { refreshMs: 300_000, retainError: true, onAccessError });
-  const chartState = usePoolSnapshotCorrection(pool, overview, state, (snapshot, history) => {
-    const latest = history.points.at(-1);
-    return (["cpu", "memory"] as const).some((kind) => {
-      const resource = snapshot.available.resources.find((row) => row.code === kind);
-      return (resource?.total ?? 0) !== (latest?.[fields[kind].capacity] ?? 0) ||
-        (resource?.occupied ?? 0) !== (latest?.[fields[kind].occupied] ?? 0);
-    });
-  }, onAccessError);
-  const { error, holdLayout } = useHoldChartError(chartState.error);
-  const visibleState = { ...chartState, error };
-  return <div className="organization-history-grid" onPointerDownCapture={holdLayout}>
-    <OrganizationHistoryWidget kind="cpu" state={visibleState} />
-    <OrganizationHistoryWidget kind="memory" state={visibleState} />
-  </div>;
+  const state = usePoolSnapshotCorrection(pool, overview, historyState, onAccessError);
+  return <CapacityChartWidget state={state} widget={widget} restoreFocus={restoreFocus} />;
 }
 
-function OrganizationHistoryWidget({ kind, state }: { kind: keyof typeof fields; state: WidgetRead<PoolHistory> }) {
-  const { t } = useI18n();
-  const title = t(kind === "cpu" ? "organizationCpuHistory" : "organizationMemoryHistory");
-  const widget = useRef<HTMLElement>(null);
-  const restoreFocus = useCallback(() => {
-    if (document.activeElement === document.body) widget.current?.focus();
-  }, []);
-  const error = state.error;
-  const history = error instanceof ApiError && error.status >= 400 && error.status < 500 ? null : state.data;
-  const expandable = !!history && history.points.length > 0 && !error;
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (!expandable) setExpanded(false);
-  }, [expandable]);
-  return <section ref={widget} className="organization-widget organization-history" aria-label={title} aria-busy={state.loading} tabIndex={-1}>
-    {expandable && <button type="button" className="organization-widget-expand"
-      aria-label={`${t("expandChart")}: ${title}`} aria-haspopup="dialog" title={t("expandChart")}
-      onClick={() => setExpanded(true)} />}
-    <header className="organization-widget-header"><h2><Icon name={kind} size={17} />{title}</h2><span className="eyebrow">{t("sevenDays")}</span></header>
-    {!!error && <RetryErrorBox error={error} retry={state.reload} restoreFocus={restoreFocus} />}
-    {history ? <ResourceChart history={history} kind={kind} title={title}
-      onExpand={expandable ? () => setExpanded(true) : undefined} /> : state.loading && !error && <Loading />}
-    {history && expanded && <ResourceChartDialog history={history} kind={kind} title={title} onClose={() => setExpanded(false)} />}
-  </section>;
-}
-
-function PersonalPoolHistory({ pool, revision, overview }: {
+function PersonalPoolCapacityChart({ pool, revision, overview }: {
   pool: ResourcePool;
   revision: number;
   overview: ReturnType<typeof usePoolOverview>;
 }) {
-  const { t } = useI18n();
   const widget = useRef<HTMLDivElement>(null);
   const restoreFocus = useCallback(() => {
     if (document.activeElement === document.body) widget.current?.focus();
   }, []);
   const historyState = useResourceData(pool, (signal) =>
     api<CapacityHistory>(`users/${pool.id}/resources/availability-history`, { signal }), pool.id, { revision });
-  const state = usePoolSnapshotCorrection(pool, overview, historyState, (snapshot, history) => {
-    if (history.to_time !== history.as_of) return false;
-    const latest = history.points.at(-1);
-    const cpu = snapshot.available.resources.find((resource) => resource.code === "cpu");
-    const memory = snapshot.available.resources.find((resource) => resource.code === "memory");
-    return (cpu?.total ?? 0) !== (latest?.cpu_millis ?? 0) ||
-      (cpu?.occupied ?? 0) !== (latest?.cpu_occupied_millis ?? 0) ||
-      (memory?.total ?? 0) !== (latest?.memory_bytes ?? 0) ||
-      (memory?.occupied ?? 0) !== (latest?.memory_occupied_bytes ?? 0);
-  });
-  const { error, holdLayout } = useHoldChartError(state.error);
-  return <div ref={widget} className="personal-pool-history" role="group" aria-label={t("history")}
-    aria-busy={state.loading} tabIndex={-1} onPointerDownCapture={holdLayout}>
-    {!!error && <RetryErrorBox error={error} retry={state.reload} restoreFocus={restoreFocus} />}
-    {state.data ? <CapacityChart history={state.data} /> : state.loading && !error && <Loading />}
-  </div>;
+  const state = usePoolSnapshotCorrection(pool, overview, historyState);
+  return <CapacityChartWidget state={state} widget={widget} restoreFocus={restoreFocus} />;
 }

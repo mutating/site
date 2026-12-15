@@ -1,5 +1,7 @@
-import { createContext, useContext, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useId, useState, type ReactNode } from "react";
+import { CapacityChart } from "../../src/components/CapacityChart";
 import { Icon } from "../../src/components/UI";
+import type { CapacityHistory } from "../../src/lib/types";
 import { activity, initials, machines, stats, tokens, type Member, type Workspace } from "./model";
 
 export type Section = "team" | "machines" | "invitations" | "settings";
@@ -229,18 +231,38 @@ export function Activity() {
   </Panel>;
 }
 
-const load = [18, 25, 21, 32, 44, 37, 48, 32, 55, 49, 38, 64, 57, 41, 70, 60, 50, 68, 82, 66, 57, 71, 64, 55];
+const previewStart = Date.UTC(2026, 10, 13);
+const previewDay = 86_400_000;
+const previewCpuTotal = [24, 24, 32, 32, 32, stats.totalCpu, stats.totalCpu];
+const previewCpuFree = [16, 12, 16, 21, 17, 19, stats.freeCpu];
+const previewMemoryTotal = [48, 48, 72, 72, 72, stats.totalMemory, stats.totalMemory];
+const previewMemoryFree = [27, 24, 36, 46, 40, 44, stats.freeMemory];
+const previewCapacity: CapacityHistory = {
+  from_time: new Date(previewStart).toISOString(),
+  to_time: new Date(previewStart + 6 * previewDay).toISOString(),
+  as_of: new Date(previewStart + 6 * previewDay).toISOString(),
+  available_from: new Date(previewStart).toISOString(),
+  points: previewCpuTotal.map((_, index) => ({
+    at: new Date(previewStart + index * previewDay).toISOString(),
+    cpu_millis: previewCpuTotal[index] * 1000,
+    cpu_occupied_millis: Math.max(0, previewCpuTotal[index] - previewCpuFree[index]) * 1000,
+    memory_bytes: previewMemoryTotal[index] * 1024 ** 3,
+    memory_occupied_bytes: Math.max(0, previewMemoryTotal[index] - previewMemoryFree[index]) * 1024 ** 3,
+  })),
+};
+
+export function PreviewCapacityChart({ className = "" }: { className?: string }) {
+  return <div className={`organization-pool-chart ${className}`}>
+    <CapacityChart history={previewCapacity} />
+  </div>;
+}
 
 export function LoadChart({ compact = false }: { compact?: boolean }) {
   const { open } = useWorkspace();
-  return <Panel title="Нагрузка CPU" className={`load-panel${compact ? " load-compact" : ""}`} action={<span className="overline">24 часа</span>}>
-    <div className="load-heading"><strong>{load.at(-1)}<small> %</small></strong><Status>{stats.online} из {machines.length} в сети</Status></div>
-    <div className="load-bars" role="img" aria-label="Динамика нагрузки CPU за 24 часа">
-      {load.map((value, index) => <i key={index} style={{ "--bar-height": `${value}%` } as CSSProperties} />)}
-    </div>
-    <div className="chart-axis"><span>−24 ч</span><span>−12 ч</span><span>Сейчас</span></div>
+  return <div className={`work-panel load-panel preview-chart${compact ? " load-compact" : ""}`}>
+    <PreviewCapacityChart />
     {!compact && <Action icon="computer" tone="quiet" onClick={() => open({ kind: "computers" })}>Список компьютеров</Action>}
-  </Panel>;
+  </div>;
 }
 
 const sections: { id: Section; label: string; icon: string }[] = [

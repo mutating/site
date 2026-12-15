@@ -1,7 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { addComputer, API, expect, headers, makeAccount, markAccountComputer, pauseMutation, startSession, test, type Account } from "./fixtures";
 import { openOrganizationMember, openOrganizationSettings, openOrganizationTokens, switchOrganizationPeople } from "./organization-controls";
-import { GiB, reserve } from "./resources";
+import { GiB, historyNow, reserve, seedHistory, useHistoricalOrganizationCapacity, expectCapacityChartColors } from "./resources";
 
 async function createCompany(request: APIRequestContext, account: Account, name = "Северная лаборатория") {
   const response = await request.post(`${API}/companies`, { headers: headers(account), data: { name } });
@@ -9,14 +9,29 @@ async function createCompany(request: APIRequestContext, account: Account, name 
   return (await response.json()).id as string;
 }
 
+const useOrganizationHistory = (page: import("@playwright/test").Page, company: string) =>
+  useHistoricalOrganizationCapacity(page, company);
+
+test.use({ timezoneId: "UTC" });
+
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=", "base64");
 
-test("organization overview has registry tabs, separate charts and direct computer links", async ({ page, request, account }) => {
+test("organization overview has registry tabs, one capacity chart and direct computer links", async ({ page, request, account }) => {
   const company = await createCompany(request, account);
   const offline = await addComputer(request, account, "runner-03", company, false);
   await addComputer(request, account, "mac-studio", company, true);
   await startSession(page, account);
+  const requested: string[] = [];
+  page.on("request", (incoming) => {
+    const url = new URL(incoming.url());
+    if (url.pathname.startsWith(`/v1/companies/${company}/resources/`)) requested.push(url.pathname + url.search);
+  });
+  const historyResponse = page.waitForResponse((response) =>
+    response.url() === `${API}/companies/${company}/resources/availability-history` && response.ok());
   await page.goto(`organizations/${company}`);
+  const history = await (await historyResponse).json();
+  expect(Date.parse(history.to_time) - Date.parse(history.from_time)).toBe(7 * 86_400_000);
+  expect(history.as_of).toBe(history.to_time);
   const connect = page.getByRole("link", { name: /Подключить компьютер/ });
   await expect(connect).toBeVisible();
   await expect(connect).toHaveAttribute("href", /\/products\/compute\/#download$/);
@@ -46,16 +61,20 @@ test("organization overview has registry tabs, separate charts and direct comput
   await members.click();
   await expect(page.getByRole("region", { name: "Участники" })).toContainText("Создатель");
 
-  const cpu = page.getByRole("region", { name: "История CPU" });
-  const memory = page.getByRole("region", { name: "История ОЗУ" });
-  await expect(cpu.getByRole("img")).toBeVisible();
-  await expect(memory.getByRole("img")).toBeVisible();
-  const series = cpu.locator("svg[role=img] path");
-  expect(await series.evaluateAll((paths) => paths.map((path) => path.getAttribute("class")))).toEqual(["occupied", "capacity"]);
-  await page.route(`**/companies/${company}/resources/pool-history`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), sampled: true } });
-  });
+  const chart = page.locator(".organization-pool-chart");
+  await expect(chart).toHaveAttribute("aria-busy", "false");
+  await expect(chart.getByRole("heading", { name: "Мощности и загрузка" })).toBeVisible();
+  await expect(chart.locator("svg.capacity-chart")).toHaveCount(1);
+  await expect(chart.locator("path[data-series]")).toHaveCount(4);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expectCapacityChartColors(chart, "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expectCapacityChartColors(chart, "dark");
+  await expect(page.getByRole("region", { name: "История CPU" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "История ОЗУ" })).toHaveCount(0);
+  await expect(page.locator(".organization-resource-chart, .organization-history-grid, .organization-chart-dialog")).toHaveCount(0);
+  expect(requested.some((url) => url.startsWith(`/v1/companies/${company}/resources/pool-history`))).toBe(false);
+
   const online = page.locator(".organization-computer-card").filter({ hasText: "mac-studio" });
   await expect(online.locator(".organization-computer-status")).toHaveText("Онлайн");
   await expect(page.locator(".organization-computer-card").first()).toContainText("mac-studio");
@@ -68,11 +87,6 @@ test("organization overview has registry tabs, separate charts and direct comput
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(online.locator(".organization-computer-status")).toHaveText("Офлайн");
-  await expect(cpu.getByText("Выборка по времени")).toBeVisible();
-  await expect(series.filter({ visible: true }).first()).toHaveAttribute("d", /^M[\d.,]+h\.01/);
-  expect(await series.evaluateAll((paths) => paths.every((path) => !/[HV]/.test(path.getAttribute("d") || "")))).toBe(true);
-  await expect(cpu.locator(".chart-data")).toHaveCount(0);
-  await expect(memory.locator(".chart-data")).toHaveCount(0);
   const radii = await page.locator(".organization-widget, .organization-computer-card").evaluateAll((widgets) =>
     widgets.map((widget) => getComputedStyle(widget).borderTopLeftRadius));
   expect(new Set(radii).size).toBe(1);
@@ -91,24 +105,168 @@ test("organization overview has registry tabs, separate charts and direct comput
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("organization charts show available capacity and active reservations", async ({ page, request, account }) => {
+test("organization chart keeps its card while loading and retrying", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Организация без истории");
+  await startSession(page, account);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/availability-history`, async (route) => {
+    await gate;
+    await route.fulfill({ status: 503, json: { detail: "Temporary outage" } });
+  }, { times: 1 });
+  await page.goto(`organizations/${company}`);
+  const chart = page.locator(".organization-pool-chart");
+  const panel = chart.locator(".chart-panel");
+  await expect(chart).toHaveAttribute("aria-busy", "true");
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Мощности и загрузка" })).toBeVisible();
+  const loading = (await panel.boundingBox())!;
+  expect(loading.height).toBeGreaterThanOrEqual(280);
+  release();
+  await expect(chart.getByRole("alert")).toBeVisible();
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".error-box")).toBeVisible();
+  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(loading.height);
+  await chart.getByRole("alert").getByRole("button").click();
+  await expect(chart.getByRole("alert")).toHaveCount(0);
+  await expect(chart).toHaveAttribute("aria-busy", "false");
+  await expect(chart.locator(".chart-panel:not(.chart-panel--state)")).toBeVisible();
+  await expect(chart.locator(".chart-panel:not(.chart-panel--state)").getByRole("heading", { name: "Мощности и загрузка" })).toBeVisible();
+});
+
+test("organization capacity chart shows available capacity and active reservations", async ({ page, request, account }) => {
   const company = await createCompany(request, account, "Организация с занятой мощностью");
   await addComputer(request, account, "mac-studio", company, true);
   await reserve(request, account, 1000, GiB, company);
   await startSession(page, account);
   await page.goto(`organizations/${company}`);
-  const cpu = page.getByRole("region", { name: "История CPU", exact: true });
-  const memory = page.getByRole("region", { name: "История ОЗУ", exact: true });
-  const cpuLegend = cpu.locator("figcaption span");
-  const memoryLegend = memory.locator("figcaption span");
-  await expect(cpuLegend.nth(0)).toContainText("Мощность");
-  await expect(cpuLegend.nth(0).locator("strong")).toHaveText("8 ядер");
-  await expect(cpuLegend.nth(1)).toContainText("Занято");
-  await expect(cpuLegend.nth(1).locator("strong")).toHaveText("1 ядро");
-  await expect(memoryLegend.nth(0)).toContainText("Мощность");
-  await expect(memoryLegend.nth(0).locator("strong")).toHaveText("8 GiB");
-  await expect(memoryLegend.nth(1)).toContainText("Занято");
-  await expect(memoryLegend.nth(1).locator("strong")).toHaveText("1 GiB");
+  const chart = page.locator(".organization-pool-chart");
+  const plot = chart.getByRole("slider", { name: "Мощности и загрузка" });
+  await expect(plot).toHaveAttribute(
+    "aria-valuetext",
+    /CPU · мощность 8 ядер · CPU · занято 1 ядро · Память · мощность 8 GiB · Память · занято 1 GiB$/,
+  );
+  await expect(chart.getByRole("button", { name: "CPU · мощность", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "CPU · занято", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "Память · мощность", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(chart.getByRole("button", { name: "Память · занято", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(plot.locator('[data-series="cpu_millis"]')).toHaveCount(1);
+  await expect(plot.locator('[data-series="cpu_occupied_millis"]')).toHaveCount(1);
+  await expect(plot.locator('[data-series="memory_bytes"]')).toHaveCount(1);
+  await expect(plot.locator('[data-series="memory_occupied_bytes"]')).toHaveCount(1);
+});
+
+test("organization capacity chart supports keyboard readings, series toggles and empty history", async ({
+  page, request, account,
+}) => {
+  const company = await createCompany(request, account, "Организация с историей");
+  const computer = await addComputer(request, account, "mac-studio", company, true);
+  await seedHistory(request, computer.id);
+  await useOrganizationHistory(page, company);
+  await page.clock.setFixedTime(historyNow);
+  await startSession(page, account);
+  await page.goto(`organizations/${company}`);
+  const chart = page.locator(".organization-pool-chart");
+  await expect(chart.locator(".chart-period")).toHaveText(/1[–—]8 янв\./);
+  const plot = chart.getByRole("slider", { name: "Мощности и загрузка" });
+  const svg = plot.locator("svg.capacity-chart");
+  await expect(svg.locator("path[data-series]")).toHaveCount(4);
+  await expect(svg.locator('[data-axis="cpu"] text')).toHaveText(["0", "1,5", "3", "4,5", "6"]);
+  await expect(svg.locator('[data-axis="memory"] text')).toHaveText(["0", "3", "6", "9", "12"]);
+  await plot.focus();
+  await plot.press("Home");
+  await expect(plot).toHaveAttribute(
+    "aria-valuetext",
+    /1 янв.*CPU · мощность 2,5 ядра · CPU · занято 0,5 ядра · Память · мощность 4 GiB · Память · занято 1,5 GiB/,
+  );
+  await expect(plot.locator(".chart-tooltip")).toBeVisible();
+  await plot.press("ArrowRight");
+  await expect(plot).toHaveAttribute("aria-valuetext", /3 янв.*CPU · мощность 6 ядер/);
+  await plot.press("Escape");
+  await expect(plot.locator(".chart-tooltip")).toHaveCount(0);
+
+  const toggle = chart.getByRole("button", { name: "CPU · занято", exact: true });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(svg.locator("path[data-series]")).toHaveCount(3);
+  await toggle.click();
+  await expect(svg.locator("path[data-series]")).toHaveCount(4);
+
+  const emptyHistory = {
+    from_time: "2026-01-01T00:00:00Z", to_time: historyNow.toISOString(), as_of: historyNow.toISOString(),
+    available_from: "2026-01-01T00:00:00Z", points: [],
+  };
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/availability-history`,
+    (route) => route.fulfill({ json: emptyHistory }));
+  let snapshotReads = 0;
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/pool-snapshot`, (route) => {
+    snapshotReads++;
+    return route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(chart.getByText("История ещё не накоплена.")).toBeVisible();
+  await expect(chart.getByRole("slider")).toHaveCount(0);
+  await page.evaluate(() => new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(snapshotReads).toBe(0);
+});
+
+test("organization chart reconciles a same-timestamp capacity mismatch", async ({ page, request, account }) => {
+  const company = await createCompany(request, account, "Организация на границе lease");
+  await addComputer(request, account, "mac-studio", company, true);
+  await startSession(page, account);
+  const path = `${API}/companies/${company}/resources`;
+  const timestamp = historyNow.toISOString();
+  const start = new Date(historyNow.getTime() - 7 * 86_400_000).toISOString();
+  const history = (latestCpu: number) => ({
+    from_time: start, to_time: timestamp, as_of: timestamp, available_from: "2026-01-01T00:00:00Z",
+    points: [
+      { at: start, cpu_millis: 4000, cpu_occupied_millis: 0, memory_bytes: 4 * GiB, memory_occupied_bytes: 0 },
+      {
+        at: timestamp, cpu_millis: latestCpu, cpu_occupied_millis: 0,
+        memory_bytes: latestCpu ? 8 * GiB : 0, memory_occupied_bytes: 0,
+      },
+    ],
+  });
+  let snapshotReads = 0;
+  let releaseSnapshot!: () => void;
+  const snapshotGate = new Promise<void>((resolve) => { releaseSnapshot = resolve; });
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/availability-history`,
+    (route) => route.fulfill({ json: history(0) }));
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/pool-overview`, async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    overview.inventory.as_of = timestamp;
+    overview.available.as_of = timestamp;
+    await route.fulfill({ response, json: overview });
+  });
+  await page.route((url) => url.pathname === `/v1/companies/${company}/resources/pool-snapshot`, async (route) => {
+    snapshotReads++;
+    const response = await request.get(`${path}/pool-overview?sort=online`, { headers: headers(account) });
+    const overview = await response.json();
+    overview.inventory.as_of = timestamp;
+    overview.available.as_of = timestamp;
+    await snapshotGate;
+    await route.fulfill({ json: { overview, history: history(8000) } });
+  });
+  await page.goto(`organizations/${company}`);
+  const chart = page.locator(".organization-pool-chart");
+  await expect.poll(() => snapshotReads).toBe(1);
+  await expect(chart).toHaveAttribute("aria-busy", "true");
+  await expect(chart.locator(".chart-refresh-overlay")).toHaveCSS("pointer-events", "none");
+  const capacity = chart.getByRole("button", { name: "CPU · мощность", exact: true });
+  await capacity.click();
+  await expect(capacity).toHaveAttribute("aria-pressed", "false");
+  await capacity.focus();
+  await expect(capacity).toBeFocused();
+  releaseSnapshot();
+  await expect(chart.locator(".chart-refresh-overlay")).toHaveCount(0);
+  await expect(chart).toHaveAttribute("aria-busy", "false");
+  await expect(capacity).toHaveAttribute("aria-pressed", "false");
+  await expect(capacity).toBeFocused();
+  const reading = chart.getByRole("slider", { name: "Мощности и загрузка" });
+  await expect(reading).toHaveAttribute("aria-valuetext", /Память · мощность 8 GiB/);
+  await expect(reading).not.toHaveAttribute("aria-valuetext", /CPU · мощность/);
 });
 
 test("the organization computer preview requests online-first sorting and keeps the full inventory linked", async ({ page, request, account }) => {
@@ -207,46 +365,6 @@ test("an organization without computers shows the connect placeholder", async ({
   const connect = computers.getByRole("link", { name: /Подключить компьютер/ });
   await expect(connect).toBeVisible();
   await expect(connect).toHaveAttribute("href", /\/products\/compute\/#download$/);
-});
-
-test("chart cards open in an expanded dialog and close from the backdrop or close button", async ({ page, request, account }) => {
-  const company = await createCompany(request, account, "Компания с графиками");
-  await addComputer(request, account, "mac-studio", company, true);
-  await startSession(page, account);
-  await page.goto(`organizations/${company}`);
-  const connect = page.getByRole("link", { name: /Подключить компьютер/ });
-  await expect(connect).toBeVisible();
-  await expect(connect).toHaveAttribute("href", /\/products\/compute\/#download$/);
-  const cpu = page.getByRole("region", { name: "История CPU", exact: true });
-  const memory = page.getByRole("region", { name: "История ОЗУ", exact: true });
-  const openCpu = cpu.getByRole("button", { name: "Развернуть график: История CPU", exact: true });
-  await expect(openCpu).toBeVisible();
-  const section = (await cpu.boundingBox())!;
-  const expander = (await openCpu.boundingBox())!;
-  expect(Math.abs(expander.width - section.width)).toBeLessThanOrEqual(2);
-  expect(Math.abs(expander.height - section.height)).toBeLessThanOrEqual(2);
-  await openCpu.click({ position: { x: 12, y: 12 } });
-  const cpuDialog = page.getByRole("dialog", { name: "История CPU", exact: true });
-  await expect(cpuDialog).toBeVisible();
-  await expect(cpuDialog.locator('svg[role="img"]')).toBeVisible();
-  const plot = cpuDialog.locator(".organization-chart-plot");
-  const plotBox = (await plot.boundingBox())!;
-  await page.mouse.move(plotBox.x + plotBox.width * 0.55, plotBox.y + plotBox.height * 0.5);
-  const tooltip = cpuDialog.locator(".organization-chart-tooltip");
-  await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText("Мощность");
-  await expect(tooltip).toContainText("Занято");
-  await expect(cpuDialog.locator(".chart-cursor")).toHaveCount(1);
-  await cpuDialog.getByRole("button", { name: "Закрыть диалог", exact: true }).click();
-  await expect(cpuDialog).toHaveCount(0);
-
-  const openMemory = memory.getByRole("button", { name: "Развернуть график: История ОЗУ", exact: true });
-  await expect(openMemory).toBeVisible();
-  await openMemory.click({ position: { x: 12, y: 12 } });
-  const memoryDialog = page.getByRole("dialog", { name: "История ОЗУ", exact: true });
-  await expect(memoryDialog).toBeVisible();
-  await page.mouse.click(4, 4);
-  await expect(memoryDialog).toHaveCount(0);
 });
 
 test("the team tab stays under the pointer while the organization avatar loads", async ({ page, request, account, browserName }) => {
