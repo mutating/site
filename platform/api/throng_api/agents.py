@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import and_, case, or_, select
 
 from throng_api import outputs as out
+from throng_api.agent_versions import required
 from throng_api.artifacts import (
     BINARY_DOWNLOAD_RESPONSES,
     BINARY_UPLOAD_DOCS,
@@ -187,6 +188,8 @@ async def heartbeat(request: Request):
         computer = await agent_auth(session, request)
         now = request.app.state.clock()
         renew_agent(computer, now, request.app.state.settings)
+        if required(request):
+            computer.accepting_work = False
         await sync_capacity(session, computer, now)
         return session_info(computer, now)
 
@@ -208,13 +211,23 @@ async def claim(data: Claim, request: Request):
                     AgentTask.session_id == computer.session_id,
                     AgentTask.status.in_(["pending", "dispatched"]),
                     AgentTask.deadline > now,
-                    or_(AgentTask.kind.in_(["cancel", "destroy"]), computer.can_start_work),
+                    or_(
+                        AgentTask.kind.in_(["cancel", "destroy"]),
+                        computer.can_start_work and not required(request),
+                    ),
                 )
                 .limit(1)
             )
             response = {**session_info(computer, now), "tasks": []}
         if pending is None:
-            if time.monotonic() >= until or await request.is_disconnected():
+            level = required(request)
+            if level == "emergency":
+                raise ProtocolError("session_expired", "Agent must update immediately")
+            if (
+                (level and not request.scope.get("draining"))
+                or time.monotonic() >= until
+                or await request.is_disconnected()
+            ):
                 return response
             await asyncio.sleep(min(settings.long_poll_interval, max(0, until - time.monotonic())))
             continue
@@ -234,7 +247,7 @@ async def claim(data: Claim, request: Request):
                         or_(
                             AgentTask.kind.in_(["cancel", "destroy"]),
                             and_(
-                                computer.can_start_work,
+                                computer.can_start_work and not required(request),
                                 Isolate.expires_at > now,
                                 or_(
                                     and_(
@@ -285,6 +298,12 @@ async def get_task(task_id: UUID, request: Request):
     async with request.app.state.db.read() as session:
         computer = await agent_auth(session, request)
         task = await task_for_agent(session, task_id, computer)
+        if (
+            task.accepted_at is None
+            and task.kind not in {"cancel", "destroy"}
+            and required(request)
+        ):
+            raise HTTPException(426, "Update required")
         result = await delivery_payload(session, task, request)
         if result is None:
             raise HTTPException(409, "CI task no longer accepts delivery")
@@ -301,7 +320,9 @@ async def acknowledge(task_id: UUID, request: Request):
             raise ProtocolError("task_not_awaiting_ack", "Task is not awaiting acknowledgement")
         isolate = None
         if task.accepted_at is None:
-            if task.kind in {"create", "run", "snapshot"} and not computer.can_start_work:
+            if task.kind in {"create", "run", "snapshot"} and (
+                not computer.can_start_work or required(request)
+            ):
                 raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
             isolate = await session.get(Isolate, task.isolate_id)
             check_new_work(isolate, task.kind, now)
@@ -338,7 +359,10 @@ async def started(task_id: UUID, request: Request):
             raise ProtocolError("task_not_startable", "Task cannot be started")
         command = await session.get(Command, task.command_id)
         if command.started_at is None:
-            if not computer.can_start_work:
+            # /started reports execution after the VM accepted the command.
+            level = required(request)
+            draining = level == "critical" and task.accepted_at is not None
+            if not draining and (not computer.can_start_work or level):
                 raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
             isolate = await session.get(Isolate, task.isolate_id)
             check_new_work(isolate, task.kind, now)

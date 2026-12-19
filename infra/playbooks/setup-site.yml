@@ -610,6 +610,7 @@
                   add_header X-Content-Type-Options "nosniff" always;
               }
 
+              include /etc/nginx/snippets/compute-downloads*.conf;
               location / {
                   try_files $uri $uri/ $uri/index.html =404;
                   add_header Cache-Control "no-cache" always;
@@ -660,7 +661,12 @@
         enabled: true
         state: started
 
-    - name: Build the site for the first time
+    - name: Check for active Compute downloads
+      ansible.builtin.stat:
+        path: /opt/mutating/compute/live
+      register: compute_downloads
+
+    - name: Build the static site
       become_user: "{{ deploy_user }}"
       ansible.builtin.command: >-
         hugo
@@ -670,10 +676,21 @@
         --panicOnWarning
         --environment production
         --baseURL "https://{{ site_domain }}/"
-        --destination "{{ deploy_path }}"
+        --destination "{{ (source_path + '/site/public') if compute_downloads.stat.exists else deploy_path }}"
       args:
         chdir: "{{ source_path }}/site"
       changed_when: true
+
+    - name: Publish Hugo and refresh the static download pages together
+      when: compute_downloads.stat.exists
+      become_user: "{{ deploy_user }}"
+      ansible.builtin.command:
+        argv:
+          - /opt/mutating/current/platform/api/.venv/bin/python
+          - /opt/mutating/current/deploy/compute_release.py
+          - --sync
+          - "{{ source_path }}/site/public"
+          - "{{ deploy_path }}"
 
     - name: Install initial certificate bootstrap script
       ansible.builtin.copy:

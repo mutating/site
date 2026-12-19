@@ -67,8 +67,14 @@ for attempt in $(seq 1 300); do
   if curl --fail --silent --max-time 2 http://127.0.0.1:8000/health/ready --output /dev/null \
     && curl --fail --silent --max-time 2 http://127.0.0.1:8001/login --output /dev/null; then
     activation_log 'Publishing the static site'
-    rsync --archive --checksum --delete-delay --delay-updates --no-links \
-      --chmod=D755,F644 "$release/site/public/" /var/www/mutating.tech/
+    if [[ -L "$deploy_root/compute/live" && -f "$release/deploy/compute_release.py" ]]; then
+      runuser -u "$(stat -c %U "$deploy_root/compute")" -- \
+        "$release/platform/api/.venv/bin/python" "$release/deploy/compute_release.py" \
+        --sync "$release/site/public" /var/www/mutating.tech
+    else
+      rsync --archive --checksum --delete-delay --delay-updates --no-links \
+        --chmod=D755,F644 "$release/site/public/" /var/www/mutating.tech/
+    fi
     printf 'Deployed %s; SQLite backup: %s\n' "$release_id" "$backup_id"
     exit 0
   fi

@@ -163,7 +163,7 @@
 
   <section class="compute-section section-shell compute-download" id="download" aria-labelledby="download-title">
     <div class="compute-section__intro"><p class="section-index">{{ $c.download.index }}</p><h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
-    <div class="compute-download__platforms">{{ range $c.download.platforms }}<button type="button" class="site-card{{ if .available }} site-card--interactive{{ end }} compute-download__button" aria-label="{{ printf $c.download.button .name }}"{{ if not .available }} disabled{{ end }}><span class="compute-download__icon">{{ partial "compute/icon.html" .icon }}</span><strong class="card-heading">{{ .name }}</strong><span class="card-description">{{ .detail }}</span><span class="compute-download__arrow">{{ partial "compute/icon.html" "download" }}</span></button>{{ end }}</div>
+    {{ partial "compute/platforms.html" . }}
     <p class="compute-fineprint">{{ $c.download.note }}</p>
   </section>
 

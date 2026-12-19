@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 
 from throng_api import outputs as out
+from throng_api.agent_versions import required
 from throng_api.agents import AGENT_SESSION_DOCS
 from throng_api.artifacts import BINARY_UPLOAD_DOCS
 from throng_api.availability import sync_capacity
@@ -154,7 +155,7 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
             data.disk_bytes,
         )
         computer.capacity_revision, computer.capacity_report = data.revision, payload
-        computer.accepting_work = data.accepting_work
+        computer.accepting_work = data.accepting_work and not required(request)
         computer.default_isolation = data.default_isolation
         computer.network_enabled, computer.internet_only = data.network_enabled, data.internet_only
         await sync_capacity(session, computer, now)

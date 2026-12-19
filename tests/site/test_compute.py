@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import math
+import subprocess
 from io import BytesIO
 
 import pytest
 from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import Browser, expect
 
-from conftest import DriverFactory
+from conftest import PROJECT_ROOT, DriverFactory
+from controlled_content import copy_controlled_test_content
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
@@ -536,9 +539,10 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
         "суперкомпьютер" if language == "ru" else "supercomputer"
     )
     expect(page.locator('[data-demo-controls]')).to_be_visible()
-    expect(page.locator('.compute-download__button')).to_have_count(5)
-    expect(page.locator('.compute-download__button:enabled')).to_have_count(1)
-    expect(page.locator('.compute-download__button:disabled')).to_have_count(4)
+    bundles = list((PROJECT_ROOT / "content/downloads").glob("*/index.md"))
+    expect(page.locator('.compute-download__button')).to_have_count(len(bundles))
+    expect(page.locator('a.compute-download__button').first).to_be_visible()
+    assert page.locator('.compute-download__button.is-planned:not(:has(.compute-release-status))').count() == 0
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     description = page.locator('meta[name="description"]').get_attribute("content")
     assert "Mutating Compute" in description
@@ -818,22 +822,55 @@ def test_compute_benchmark_alternates_copy_chart_and_reference(driver: DriverFac
     ) == '"copy" "chart" "notes"'
 
 
-def test_compute_only_macos_agent_button_is_enabled_without_starting_downloads(
-    driver: DriverFactory,
-) -> None:
-    page = driver(initial_path="/products/compute/")
-    downloads = []
-    page.on("download", lambda download: downloads.append(download))
-    initial_url = page.url
-    macos = page.get_by_role("button", name="Download for macOS", exact=True)
-    expect(macos).to_be_enabled()
-    macos.click()
-    expect(page).to_have_url(initial_url)
-    for platform in ("Windows", "Linux", "Android", "Android TV"):
-        button = page.get_by_role("button", name=f"Download for {platform}", exact=True)
-        expect(button).to_be_disabled()
-    assert not downloads
-    expect(page.locator('.compute a[href="https://platform.mutating.tech/"]')).to_have_count(1)
+@pytest.mark.parametrize("language", ["en", "ru"])
+@pytest.mark.parametrize("slug", ["macos", "windows", "android", "android-tv"])
+def test_compute_downloads_open_localized_static_guides(driver, slug, language):
+    prefix = "/ru" if language == "ru" else ""
+    page = driver(initial_path=f"{prefix}/products/compute/", stored_language=language)
+    page.locator(f'.compute-download a[href="{prefix}/downloads/{slug}/"]').click()
+    expect(page.locator(".agent-page h1")).to_be_visible()
+    metadata = json.loads((PROJECT_ROOT / "content/downloads" / slug / "index.md").read_text())
+    expect(page.locator(".agent-stores a")).to_have_count(len(metadata.get("stores", [])))
+    if not metadata.get("stores"):
+        expect(page.locator(".agent-stores")).to_have_count(0)
+    assert page.locator(".agent-steps li").count() >= 3
+    assert page.locator(".agent-section details").count() >= 2
+    expect(page.locator("[data-compute-release]")).to_have_attribute(
+        "data-compute-release", "android" if slug == "android-tv" else slug
+    )
+    for width in (320, 768, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_downloads_accept_new_platform_status_icon_and_store_links(tmp_path):
+    content = tmp_path / "content"
+    copy_controlled_test_content(content)
+    bundle = content / "downloads/experimental"
+    bundle.mkdir()
+    stores = [
+        {"url": f"https://store.test/{i}", "logo": f"/logo-{i}.svg", "name": f"Store {i}"}
+        for i in range(9)
+    ]
+    (bundle / "index.md").write_text(json.dumps({
+        "layout": "agent", "title": "Experimental agent", "name": "Experimental",
+        "logo": "/system.svg", "status": "Public preview", "stores": stores,
+    }))
+    (bundle / "translation.ru.md").write_text("---\ntitle: Агент\nstatus: Бета\n---\n")
+    output = tmp_path / "public"
+    subprocess.run([
+        "hugo", "--contentDir", str(content), "--destination", str(output),
+        "--cacheDir", str(tmp_path / "cache"), "--noBuildLock", "--minify",
+    ], cwd=PROJECT_ROOT, check=True)
+    for lang, status in (("", "Public preview"), ("ru", "Бета")):
+        landing = (output / lang / "products/compute/index.html").read_text()
+        guide = (output / lang / "downloads/experimental/index.html").read_text()
+        assert "/downloads/experimental/" in landing
+        for text in (landing, guide):
+            assert status in text and "/system.svg" in text
+        assert "data-compute-release=experimental" in guide
+        for store in stores:
+            assert all(value in guide for value in store.values())
 
 
 def test_compute_content_and_all_prices_work_without_javascript(

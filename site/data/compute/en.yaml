@@ -214,24 +214,7 @@ download:
   emphasis: on your devices.
   description: A background app for running jobs. Connect your device to your account or organization.
   button: Download for %s
-  note: Available for macOS on Apple Silicon. Other versions are in development.
-  platforms:
-  - name: macOS
-    detail: Apple Silicon
-    icon: apple
-    available: true
-  - name: Windows
-    detail: Desktop agent
-    icon: windows
-  - name: Linux
-    detail: Desktop agent
-    icon: linux
-  - name: Android
-    detail: Mobile agent
-    icon: android
-  - name: Android TV
-    detail: TV agent
-    icon: tv
+  note: Choose your platform for installation instructions and system requirements.
 pricing:
   index: 08 / PRICING
   heading: Device subscriptions.
@@ -290,7 +273,7 @@ faq:
     - Your personal devices and computers in organizations you have access to. There is no public compute exchange.
   - question: What can I run today?
     answer:
-    - Currently, only GitHub Actions CI is available. Jobs run in Linux ARM64 VMs on Apple Silicon Macs. Runs start
+    - Currently, only GitHub Actions CI is available. Jobs run in Linux ARM64 VMs on connected devices. Runs start
       on a push or manually for the selected branch.
     - 'Not yet supported: macOS/Xcode jobs, pull request triggers, reusable workflows, Docker container actions
       or service containers.'
