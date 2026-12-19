@@ -1497,15 +1497,30 @@ async def test_runner_cleanup_handles_absence_and_retries_denial(
 
 
 async def test_background_controller_retries_without_exposing_exception_details(
-    app, client, ci_peer, monkeypatch, caplog
+    app, client, ci_peer, route, clock, monkeypatch, caplog
 ):
     """An unexpected DB failure is retried by the real loop and does not print secret-bearing exceptions."""
     from contextlib import asynccontextmanager
 
-    integration = app.state.github
-    app.state.github = None
-    await ci_controller.run_once(app)
-    app.state.github = integration
+    # The loop skips write transactions while the queue is empty, so seed one
+    # finished job with settled evidence: the local sweep must write to clean
+    # it up, and no provider endpoint is involved.
+    async with app.state.db.write() as session:
+        session.add(
+            CIReservation(
+                route_id=route["id"],
+                run_id=1234,
+                run_attempt=1,
+                instance="unreliable-write",
+                label="powercell-" + str(uuid4()),
+                status="failed",
+                github_job_id=777,
+                deadline=clock.now,
+                expires_at=clock.now,
+                next_check=clock.now,
+                finished_at=clock.now,
+            )
+        )
     original = app.state.db.write
     succeeded, stop = asyncio.Event(), asyncio.Event()
     failed = False
