@@ -158,7 +158,7 @@ def test_bootstrap_synchronized_sources_build_without_the_original_checkout(
     assert '"{{ source_path }}/"' in promotion
     remote = Path(variables["source_path"])
     shutil.copytree(Path(variables["source_staging_path"]), remote)
-    build_site = tasks["Build the site for the first time"]
+    build_site = tasks["Build the static site"]
     site_cwd = re.search(r'chdir: "([^"]+)"', build_site)
     assert site_cwd is not None
     output = tmp_path / "public"
