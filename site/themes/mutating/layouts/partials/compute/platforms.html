@@ -1,4 +1,4 @@
-{{- $c := index hugo.Data.compute site.Language.Lang -}}
+{{- $c := index hugo.Data.compute site.Language.Lang | default hugo.Data.compute.en -}}
 <div class="compute-download__platforms">
   {{- range (where site.RegularPages "Section" "downloads").ByWeight -}}
     {{- $text := partial "localized-page.html" . -}}
