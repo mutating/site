@@ -1,0 +1,65 @@
+---
+- name: Enable Compute publication on the site VPS
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    deploy_user: user
+    directory: /opt/mutating/compute
+    site_config: /etc/nginx/sites-available/mutating.tech-tls
+    ansible_ssh_common_args: >-
+      -o StrictHostKeyChecking=yes -o HostKeyAlias=mutating-production
+      -o UserKnownHostsFile="{{ playbook_dir }}/../../deploy/known_hosts"
+  tasks:
+    - name: Prepare the publication root outside the Hugo deployment
+      ansible.builtin.file:
+        path: "{{ directory }}"
+        state: directory
+        owner: "{{ deploy_user }}"
+        mode: '0755'
+    - name: Check for a published set
+      ansible.builtin.stat:
+        path: "{{ directory }}/live"
+        follow: false
+      register: live
+    - name: Initialize an empty catalog only once
+      when: not live.stat.exists
+      block:
+        - ansible.builtin.file:
+            path: "{{ directory }}/set-initial/public"
+            state: directory
+            owner: "{{ deploy_user }}"
+            mode: '0755'
+        - ansible.builtin.copy:
+            content: '{"schema":1,"build":0}'
+            dest: "{{ directory }}/set-initial/public/manifest.json"
+            owner: "{{ deploy_user }}"
+            mode: '0644'
+        - ansible.builtin.file:
+            src: set-initial
+            dest: "{{ directory }}/live"
+            owner: "{{ deploy_user }}"
+            state: link
+    - name: Install static routes
+      ansible.builtin.copy:
+        src: ../../deploy/compute-downloads.nginx
+        dest: /etc/nginx/snippets/compute-downloads.conf
+        mode: '0644'
+    - name: Include download routes before general asset locations
+      ansible.builtin.lineinfile:
+        path: "{{ site_config }}"
+        regexp: '^\s*include /etc/nginx/snippets/compute-downloads'
+        line: '    include /etc/nginx/snippets/compute-downloads*.conf;'
+        insertbefore: '^\s*location / \{'
+        backup: true
+    - ansible.builtin.command: nginx -t
+      changed_when: false
+    - ansible.builtin.service:
+        name: nginx
+        state: reloaded
+    - name: Enable minimum version enforcement after the first publication
+      ansible.builtin.lineinfile:
+        path: /etc/throng/throng.env
+        regexp: '^THRONG_AGENT_RELEASE_MANIFEST='
+        line: "THRONG_AGENT_RELEASE_MANIFEST={{ directory }}/live/public/manifest.json"
+      no_log: true
