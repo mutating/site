@@ -1,0 +1,16 @@
+{{- $c := index hugo.Data.compute site.Language.Lang -}}
+<div class="compute-download__platforms">
+  {{- range (where site.RegularPages "Section" "downloads").ByWeight -}}
+    {{- $text := partial "localized-page.html" . -}}
+    {{- $status := $text.Params.status | default .Params.status -}}
+    {{ if .Params.planned }}<div class="site-card compute-download__button is-planned">
+    {{ else }}<a class="site-card site-card--interactive compute-download__button" href="{{ .RelPermalink }}" aria-label="{{ printf $c.download.button .Params.name }}{{ with $status }} · {{ . }}{{ end }}">
+    {{ end }}
+      <span class="compute-download__icon">{{ partial "compute/platform-icon.html" . }}</span>
+      <strong class="card-heading">{{ .Params.name }}</strong>
+      <span class="card-description">{{ $text.Params.detail | default .Params.detail }}</span>
+      {{ with $status }}<span class="compute-release-status">{{ . }}</span>{{ end }}
+      {{ if not .Params.planned }}<span class="compute-download__arrow">{{ partial "compute/icon.html" "download" }}</span>{{ end }}
+    {{ if .Params.planned }}</div>{{ else }}</a>{{ end }}
+  {{- end }}
+</div>

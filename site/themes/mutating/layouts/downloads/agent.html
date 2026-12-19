@@ -1,0 +1,51 @@
+{{ define "page-head" }}
+  {{- $css := resources.Get "css/compute.css" | minify | fingerprint -}}
+  <link rel="stylesheet" href="{{ $css.RelPermalink }}" integrity="{{ $css.Data.Integrity }}" crossorigin="anonymous">
+{{ end }}
+{{ define "main" }}
+{{- $ru := eq site.Language.Lang "ru" -}}
+{{- $copy := partial "localized-page.html" . -}}
+{{- $key := .Params.channel | default (path.Base .Path) -}}
+{{- $back := (site.GetPage "/products/compute").RelPermalink -}}
+<article class="compute section-shell agent-page">
+  <a class="agent-back" href="{{ $back }}#download">← {{ cond $ru "Все платформы" "All platforms" }}</a>
+  <header class="agent-hero">
+    <div>
+      <div class="agent-os"><span>{{ partial "compute/platform-icon.html" . }}</span>
+        <span class="eyebrow">Mutating Compute</span>
+        {{ with ($copy.Params.status | default .Params.status) }}<span class="compute-release-status">{{ . }}</span>{{ end }}
+      </div>
+      <h1 class="display-heading">{{ cond $ru "Агент для" "Agent for" }} <em>{{ .Params.name }}</em></h1>
+      <p class="section-lede">{{ $copy.Description }}</p>
+      {{ with ($copy.Params.meta | default .Params.meta) }}
+        <dl class="agent-meta">{{ range . }}<div><dt>{{ .label }}</dt><dd>{{ .value }}</dd></div>{{ end }}</dl>
+      {{ end }}
+    </div>
+    <section class="agent-package site-card" aria-label="{{ cond $ru "Скачивание" "Download" }}">
+      <p class="section-index">{{ cond $ru "Прямая загрузка" "Direct download" }}</p>
+      <div data-compute-release="{{ $key }}"><p>{{ cond $ru "Готовим первый выпуск. Здесь появятся файлы для скачивания." "The first release is in preparation. Downloads will appear here." }}</p></div>
+      {{ with .Params.stores }}
+        <section class="agent-stores"><h2>{{ cond $ru "Также в магазинах" "Also available from" }}</h2>
+          {{ range . }}<a href="{{ .url }}"><img src="{{ .logo }}" loading="lazy" width="28" height="28" alt=""><span>{{ .name }}</span><span aria-hidden="true">↗</span></a>{{ end }}
+        </section>
+      {{ end }}
+    </section>
+  </header>
+  {{ with $copy.Params.steps }}
+    <section class="agent-section">
+      <h2 class="section-heading">{{ cond $ru "Установка" "Installation" }}</h2>
+      <ol class="agent-steps">{{ range $i,$step := . }}<li><span aria-hidden="true">{{ printf "%02d" (add $i 1) }}</span><div>{{ $step | markdownify }}</div></li>{{ end }}</ol>
+    </section>
+  {{ end }}
+  {{ with $copy.Content }}<div class="agent-guide">{{ . }}</div>{{ end }}
+  {{ with $copy.Params.faq }}
+    <section class="agent-section">
+      <h2 class="section-heading">{{ cond $ru "Частые вопросы" "Common questions" }}</h2>
+      <div>{{ range . }}<details class="compute-faq__item">
+        <summary class="compute-faq__summary"><span>{{ .question }}</span><span class="compute-faq__indicator" aria-hidden="true"></span></summary>
+        <div>{{ .answer | markdownify }}</div>
+      </details>{{ end }}</div>
+    </section>
+  {{ end }}
+</article>
+{{ end }}

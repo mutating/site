@@ -1,0 +1,1 @@
+{{- with .Params.logo -}}<img src="{{ . }}" alt="" width="48" height="48">{{- else -}}{{ partial "compute/icon.html" (.Params.icon | default "desktop") }}{{- end -}}

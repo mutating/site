@@ -215,24 +215,7 @@ download:
   emphasis: на свои устройства.
   description: Фоновое приложение для запуска заданий. Подключите устройство к аккаунту или организации.
   button: Скачать для %s
-  note: Доступно для macOS на Apple Silicon. Остальные версии в разработке.
-  platforms:
-  - name: macOS
-    detail: Apple Silicon
-    icon: apple
-    available: true
-  - name: Windows
-    detail: Для компьютера
-    icon: windows
-  - name: Linux
-    detail: Для компьютера
-    icon: linux
-  - name: Android
-    detail: Для смартфона
-    icon: android
-  - name: Android TV
-    detail: Для телевизора
-    icon: tv
+  note: Выберите платформу, чтобы посмотреть системные требования и инструкцию по установке.
 pricing:
   index: 08 / ТАРИФЫ
   heading: Подписка на устройства.
@@ -292,7 +275,7 @@ faq:
       нет.
   - question: Что можно запускать сейчас?
     answer:
-    - Сейчас доступен CI через GitHub Actions. Задания выполняются в VM с Linux ARM64 на Mac с Apple Silicon. Запуск
+    - Сейчас доступен CI через GitHub Actions. Задания выполняются в VM с Linux ARM64 на подключённых устройствах. Запуск
       — по push или вручную для выбранной ветки.
     - Пока не поддерживаются задания для macOS/Xcode, запуск по pull request, reusable workflows, Docker container
       actions и service containers.
