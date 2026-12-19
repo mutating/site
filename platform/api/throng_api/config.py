@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     allow_registration: bool = True
     controller_enabled: bool = True
     controller_interval: float = Field(default=1, ge=0.01, le=60)
+    agent_release_manifest: Path | None = None
     agent_lease_seconds: int = Field(default=60, ge=5, le=3600)
     isolate_ttl_seconds: int = Field(default=3600, ge=10, le=86400)
     provisioning_timeout_seconds: int = Field(default=300, ge=1, le=86400)

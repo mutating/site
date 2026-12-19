@@ -425,3 +425,119 @@ async def test_claim_waits_or_disconnects_when_policy_changes_after_a_positive_h
     async with app.state.db.read() as session:
         task = await session.get(AgentTask, claim_policy_task["id"])
         assert task.status == (claim_policy_task["status"] if disconnect else "dispatched")
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+@pytest.mark.parametrize("claim_policy_task", ["create"], indirect=True)
+async def test_release_floor_fences_active_and_unversioned_agents(
+    app, agent_api, claim_policy_task, tmp_path
+):
+    """Block old sessions on real requests without starving active receipts."""
+    manifest = tmp_path / "manifest.json"
+    app.state.settings.agent_release_manifest = manifest
+    url = "/agent/v1/tasks/claim"
+    current = {"X-Compute-Version": "1.0.11-linux-stable"}
+    old = {"X-Compute-Version": "1.0.9-linux-stable"}
+    response = await agent_api.post(url, headers=current, json={"wait_seconds": 0})
+    assert response.headers["X-Compute-Update"] == "unavailable"
+    assert response.json()["tasks"] == []
+    manifest.write_text('{"schema":1,"build":0}')
+    response = await agent_api.get("/agent/v1/session")
+    assert response.status_code == 200 and "X-Compute-Update" not in response.headers
+    row = {
+        "minimum": "0.0.0-linux-stable",
+        "latest": "1.0.12-linux-stable",
+        "emergency": "0.0.0-linux-stable",
+    }
+    manifest.write_text(json.dumps({"build": 123, "releases": {"linux-stable": row}}))
+    assert "X-Compute-Update" not in (await agent_api.get("/agent/v1/session")).headers
+    row.update(minimum="1.0.10-linux-stable")
+    manifest.write_text(json.dumps({"build": 123, "releases": {"linux-stable": row}}))
+    response = await agent_api.post(url, headers=current, json={"wait_seconds": 0})
+    assert (
+        response.status_code == 200 and response.json()["tasks"][0]["id"] == claim_policy_task["id"]
+    )
+    assert response.headers["X-Compute-Update"] == "build-123"
+    for headers in (
+        old,
+        {},
+        {"X-Compute-Version": "broken"},
+        {"X-Compute-Version": "1.0.11-other"},
+    ):
+        response = await agent_api.post("/agent/v1/session", headers=headers, json={})
+        assert response.status_code == 426
+        assert response.headers["X-Compute-Update"] == "critical"
+    response = await agent_api.post(url, headers=old, json={"wait_seconds": 0})
+    assert response.status_code == 200 and response.json()["tasks"] == []
+    task = "/agent/v1/tasks/" + claim_policy_task["id"]
+    assert (await agent_api.get(task, headers=old)).status_code == 426
+    response = await agent_api.post("/agent/v1/heartbeat", headers=old)
+    assert response.status_code == 200 and response.headers["X-Compute-Update"] == "critical"
+    row.update(emergency="1.0.3-linux-stable")
+    manifest.write_text(json.dumps({"build": 123, "releases": {"linux-stable": row}}))
+    response = await agent_api.post(
+        url,
+        headers={"X-Compute-Version": "1.0.2-linux-stable"},
+        json={"wait_seconds": 0},
+    )
+    assert response.status_code == 426 and response.json() == {
+        "code": "session_expired",
+        "severity": "emergency",
+    }
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_release_floor_keeps_acknowledged_work_only(
+    app, agent_api, run_task, tmp_path, accepted
+):
+    """A guest may start running before /started reaches the API."""
+    url = "/agent/v1/tasks/" + run_task["id"]
+    if accepted:
+        assert (await agent_api.post(url + "/ack")).status_code == 200
+    manifest = tmp_path / "manifest.json"
+    row = {"minimum": "1.0.1-linux", "latest": "1.0.1-linux", "emergency": "0.0.0-linux"}
+    manifest.write_text(json.dumps({"releases": {"linux": row}}))
+    app.state.settings.agent_release_manifest = manifest
+    response = await agent_api.post(url + "/started")
+    assert response.headers["X-Compute-Update"] == "critical"
+    if accepted:
+        assert response.status_code == 200
+        result = await agent_api.post(url + "/complete", json={"returncode": 0, "stdout": "done"})
+        assert result.status_code == 200
+    else:
+        assert response.status_code == 409
+        assert (await agent_api.post(url + "/ack")).status_code == 409
+
+
+@pytest.mark.parametrize("settings", [{"controller_enabled": False}], indirect=True)
+async def test_legacy_emergency_stops_dispatch_on_the_enrolled_os(app, agent_api, agent, tmp_path):
+    """A mandatory release affects only its platform, even for pre-updater installs."""
+    from throng_api.models import Computer
+
+    manifest = tmp_path / "manifest.json"
+    app.state.settings.agent_release_manifest = manifest
+    channels = {
+        "linux": {"minimum": "0.0.0-linux", "emergency": "0.0.0-linux"},
+        "other": {"minimum": "1.0.1-other", "emergency": "1.0.1-other"},
+    }
+    manifest.write_text(json.dumps({"releases": channels}))
+    response = await agent_api.post("/agent/v1/heartbeat")
+    assert response.status_code == 200 and "X-Compute-Update" not in response.headers
+    channels["linux"].update(minimum="1.0.1-linux", emergency="1.0.1-linux")
+    manifest.write_text(json.dumps({"releases": channels}))
+    for path in ("heartbeat", "tasks/claim", "tasks/123/complete"):
+        response = await agent_api.post("/agent/v1/" + path, json={})
+        assert response.status_code == 426 and response.headers["X-Compute-Update"] == "emergency"
+        assert response.json()["code"] == "session_expired"
+    async with app.state.db.read() as session:
+        assert not (await session.get(Computer, agent["computer"]["id"])).accepting_work
+    response = await agent_api.post(
+        "/agent/v1/disconnect",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={"reason": "agent_quit", "cleanup_confirmed": True},
+    )
+    assert response.status_code == 200
+    response = await agent_api.post(
+        "/agent/v1/session", headers={"Authorization": "Bearer invalid"}, json={}
+    )
+    assert response.status_code == 426
