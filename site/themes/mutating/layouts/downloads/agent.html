@@ -13,7 +13,7 @@
     <div>
       <div class="agent-os"><span>{{ partial "compute/platform-icon.html" . }}</span>
         <span class="eyebrow">Mutating Compute</span>
-        {{ with ($copy.Params.status | default .Params.status) }}<span class="compute-release-status">{{ . }}</span>{{ end }}
+        {{ with cond (isset $copy.Params "status") $copy.Params.status .Params.status }}<span class="compute-release-status">{{ . }}</span>{{ end }}
       </div>
       <h1 class="display-heading">{{ cond $ru "Агент для" "Agent for" }} <em>{{ .Params.name }}</em></h1>
       <p class="section-lede">{{ $copy.Description }}</p>

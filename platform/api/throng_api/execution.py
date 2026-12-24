@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
+from throng_api.agent_versions import scheduling_restriction
 from throng_api.availability import sync_capacity
 from throng_api.models import (
     CPU_RESOURCE_ID,
@@ -458,8 +459,8 @@ async def complete_task(session, task, report, now, settings):
         await ensure_destroy(session, isolate, now, settings)
 
 
-async def allocate_isolate(session, isolate, now, settings, *, computer_ids=()):
-    """Select a worker and reserve capacity inside the caller's write transaction."""
+async def allocate_isolate(session, isolate, now, settings, *, computer_ids=()) -> bool | None:
+    """Reserve capacity, returning False for no match and None for a temporary catalog outage."""
     cpu, memory = aliased(ComputerResource), aliased(ComputerResource)
     owner_match = (
         ComputerOwnership.user_id == isolate.user_id
@@ -502,20 +503,18 @@ async def allocate_isolate(session, isolate, now, settings, *, computer_ids=()):
         )
         .order_by(cpu.occupied, Computer.id)
     )
-    computer = next(
-        (
-            candidate
-            for candidate in candidates
-            if supports_image(candidate, isolate.image)
-            and (
-                not candidate.isolation_modes
-                or (isolate.isolation_mode or candidate.default_isolation)
-                in candidate.isolation_modes
-            )
-        ),
-        None,
-    )
-    if not computer:
+    for computer in candidates:
+        if not supports_image(computer, isolate.image):
+            continue
+        mode = isolate.isolation_mode or computer.default_isolation
+        if computer.isolation_modes and mode not in computer.isolation_modes:
+            continue
+        level = scheduling_restriction(settings, computer)
+        if level == "unavailable":
+            return None
+        if not level:
+            break
+    else:
         return False
     for type_id, quantity in (
         (CPU_RESOURCE_ID, isolate.cpu_millis),
@@ -527,7 +526,7 @@ async def allocate_isolate(session, isolate, now, settings, *, computer_ids=()):
     isolate.computer_id = computer.id
     isolate.session_id = computer.session_id
     isolate.reserved = True
-    isolate.effective_isolation = isolate.isolation_mode or computer.default_isolation
+    isolate.effective_isolation = mode
     isolate.network_enabled = computer.network_enabled
     isolate.internet_only = computer.internet_only
     await add_task(
@@ -659,7 +658,7 @@ async def tick(session, now, settings):
             .order_by(Command.sequence)
             .limit(1)
         )
-        if command:
+        if command and not scheduling_restriction(settings, computer):
             command.status = "dispatched"
             command.dispatched_at = now
             await add_task(

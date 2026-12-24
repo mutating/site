@@ -13,6 +13,7 @@ from fastapi.security import APIKeyCookie, HTTPBearer
 from sqlalchemy import String, and_, cast, func, or_, select
 from starlette.concurrency import run_in_threadpool
 
+from throng_api.agent_versions import check_agent_version
 from throng_api.database import COMPUTER_POOL_CHECK_REVISION_HEADER, current_revision
 from throng_api.models import (
     AccessToken,
@@ -464,7 +465,7 @@ async def reject_forgotten_agent(session, request):
         )
 
 
-async def authenticated_agent(session, request, require_session=True):
+async def agent_identity(session, request):
     token_hash = digest(bearer(request))
     result = await session.execute(
         select(Computer, AgentCredential)
@@ -481,6 +482,14 @@ async def authenticated_agent(session, request, require_session=True):
         await reject_forgotten_agent(session, request)
         raise HTTPException(401, "Invalid agent credential")
     computer, credential = row
+    request.scope["agent_os"] = computer.host_os
+    return computer, credential
+
+
+async def authenticated_agent(session, request, require_session=True):
+    computer, credential = await agent_identity(session, request)
+    # The release may have changed while waiting for a lock or uploading a file.
+    level = check_agent_version(request)
     # Disabled computers may finish and clean up work, but receive no new isolates.
     if require_session:
         if (
@@ -492,11 +501,11 @@ async def authenticated_agent(session, request, require_session=True):
             raise ProtocolError(
                 "session_expired", "Agent session expired; a clean start is required"
             )
-    return computer, credential
+    return computer, credential, level
 
 
 async def agent_auth(session, request, require_session=True):
-    computer, _ = await authenticated_agent(session, request, require_session)
+    computer, _, _ = await authenticated_agent(session, request, require_session)
     return computer
 
 

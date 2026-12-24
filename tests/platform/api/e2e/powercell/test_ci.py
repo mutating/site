@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from sqlalchemy import func, select
 
+from tests.platform.api.e2e.conftest import EMPTY_CATALOG, publish_floor
 from tests.platform.api.e2e.test_github import (
     connect,
 )
@@ -1178,6 +1179,72 @@ async def provision_only(client, route, ci_peer, powercell, app, clock):
     response = await powercell.client.post(f"/agent/v1/tasks/{tasks[0]['id']}/complete", json={})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def test_release_floor_outage_does_not_cancel_ready_runner(
+    client, route, ci_peer, powercell, app, clock, manifest
+):
+    """Keep a prepared runner available for the same request after the catalog returns."""
+    result, _ = await ready_runner(
+        client, route, ci_peer, powercell, app, clock, select_runner=False
+    )
+    manifest.unlink()
+    response = await reserve(client, route, ci_peer)
+    assert response.status_code == 200
+    assert response.json() == {"id": result["id"], "status": "preparing"}
+    manifest.write_text(EMPTY_CATALOG)
+    assert (await reserve(client, route, ci_peer)).json() == result
+
+
+@pytest.mark.parametrize("stage", ["before", "during"])
+@pytest.mark.parametrize("level", ["critical", "unavailable"])
+async def test_release_floor_fences_runner_registration(
+    client, route, ci_peer, powercell, app, clock, manifest, stage, level
+):
+    """Check the catalog before and after JIT registration and retry only a temporary outage."""
+    await provision_only(client, route, ci_peer, powercell, app, clock)
+
+    async def publish():
+        publish_floor(manifest, level)
+
+    if stage == "before":
+        await publish()
+    else:
+        ci_peer.jit_callback = publish
+    await ci_controller.run_once(app)
+    assert ci_peer.jit_count == int(stage == "during")
+    async with app.state.db.read() as session:
+        row = await session.scalar(select(CIReservation))
+        assert row.command_id is None
+        if level == "critical":
+            assert row.reason == "isolate_unavailable"
+            return
+        assert row.status == "preparing" and row.credentials is None
+
+    ci_peer.jit_callback = None
+    manifest.write_text(EMPTY_CATALOG)
+    clock.now += timedelta(seconds=5)
+    await ci_controller.run_once(app)
+    async with app.state.db.read() as session:
+        row = await session.scalar(select(CIReservation))
+        assert row.command_id is not None and row.credentials is not None
+
+
+@pytest.mark.parametrize("selected", [False, True])
+async def test_release_floor_fences_runner_selection(
+    client, route, ci_peer, powercell, app, clock, manifest, selected
+):
+    """Only runners already selected by the workflow may drain through a critical release."""
+    result, _ = await ready_runner(
+        client, route, ci_peer, powercell, app, clock, select_runner=selected
+    )
+    publish_floor(manifest, "critical")
+    response = await reserve(client, route, ci_peer)
+    if selected:
+        assert response.status_code == 200 and response.json()["id"] == result["id"]
+        publish_floor(manifest, "emergency")
+        response = await reserve(client, route, ci_peer)
+    assert response.status_code == 409
 
 
 @pytest.mark.parametrize("failure", ["finished", "foreign_head", "different_attempt"])

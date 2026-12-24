@@ -6,9 +6,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import and_, case, or_, select
+from starlette.datastructures import MutableHeaders
+from starlette.responses import JSONResponse
 
 from throng_api import outputs as out
-from throng_api.agent_versions import required
+from throng_api.agent_versions import MANDATORY, check_agent_version, rejection, request_policy
 from throng_api.artifacts import (
     BINARY_DOWNLOAD_RESPONSES,
     BINARY_UPLOAD_DOCS,
@@ -45,6 +47,7 @@ from throng_api.models import (
     Artifact,
     CIReservation,
     Command,
+    Computer,
     ComputerOwnership,
     Isolate,
     TaskArtifact,
@@ -53,12 +56,74 @@ from throng_api.schemas import Claim, SessionStart, TaskComplete
 from throng_api.security import (
     agent_auth,
     agent_credential_scheme,
+    agent_identity,
     authenticated_agent,
     renew_agent,
 )
 from throng_api.serialization import public
 from throng_api.transport import ProtocolError
 from throng_api.workload_images import POWERCELL_GUESTS
+
+
+async def restrict_session(request):
+    app = request.app.state
+    async with app.db.read() as session:
+        try:
+            computer, _ = await agent_identity(session, request)
+        except HTTPException:
+            # Let the endpoint report revocation or resolve an exact unbind
+            # retry from its saved mutation before applying a platform floor.
+            return ""
+        level, _ = request_policy(request)
+        active = request.headers.get("x-agent-session")
+        if level not in MANDATORY or not active or computer.session_id != active:
+            return level
+        if not computer.accepting_work:
+            request.scope["draining"] = True
+            return level
+        computer_id = computer.id
+    async with app.db.write() as session:
+        computer = await session.get(Computer, computer_id)
+        if computer and computer.session_id == active and computer.accepting_work:
+            computer.accepting_work = False
+            await sync_capacity(session, computer, app.clock())
+    return level
+
+
+class VersionGate:
+    def __init__(self, app, settings):
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if not self.settings.agent_release_manifest or not path.startswith("/agent/v1/"):
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        level, _ = request_policy(request)
+        if level in MANDATORY:
+            level = await restrict_session(request)
+            if blocked := rejection(request, level):
+                body = {"code": blocked.code, "severity": level}
+                if blocked.status_code == 403:
+                    body["detail"] = blocked.detail
+                error = JSONResponse(
+                    body,
+                    status_code=blocked.status_code,
+                    headers={"X-Compute-Update": level},
+                )
+                return await error(scope, receive, send)
+
+        async def with_hint(message):
+            if message["type"] == "http.response.start" and message["status"] != 401:
+                # The minimum may have changed during a long poll.
+                hint, build = request_policy(request)
+                if hint or build:
+                    MutableHeaders(scope=message)["X-Compute-Update"] = hint or f"build-{build}"
+            await send(message)
+
+        await self.app(scope, receive, with_hint)
+
 
 router = APIRouter(
     prefix="/agent/v1",
@@ -125,6 +190,7 @@ def session_info(computer, now):
 async def start_session(data: SessionStart, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request, require_session=False)
+        computer.agent_version = request.headers.get("x-compute-version")
         if computer.runtime in POWERCELL_GUESTS and "protocol_version" not in data.model_fields_set:
             raise HTTPException(422, "Power Cell session requires protocol_version")
         now = request.app.state.clock()
@@ -141,15 +207,18 @@ async def start_session(data: SessionStart, request: Request, idempotency_key: s
                     "session_handshake_obsolete",
                     "Handshake belongs to an expired or superseded session",
                 )
-            return session_info(computer, now)
-        expected = str(data.previous_session_id) if data.previous_session_id else None
-        if expected != computer.session_id:
-            raise ProtocolError(
-                "session_handshake_obsolete",
-                "Session changed; reconcile and clean up before starting again",
+        else:
+            expected = str(data.previous_session_id) if data.previous_session_id else None
+            if expected != computer.session_id:
+                raise ProtocolError(
+                    "session_handshake_obsolete",
+                    "Session changed; reconcile and clean up before starting again",
+                )
+            await clean_start(session, computer, now, request.app.state.settings)
+            remember(
+                session, namespace, "start_session", idempotency_key, payload, computer.session_id
             )
-        await clean_start(session, computer, now, request.app.state.settings)
-        remember(session, namespace, "start_session", idempotency_key, payload, computer.session_id)
+        check_agent_version(request)
         return session_info(computer, now)
 
 
@@ -185,13 +254,37 @@ async def current_session(request: Request, include_pool: bool = False):
 @router.post("/heartbeat", response_model=out.AgentSession, openapi_extra=AGENT_SESSION_DOCS)
 async def heartbeat(request: Request):
     async with request.app.state.db.write() as session:
-        computer = await agent_auth(session, request)
+        computer, _, level = await authenticated_agent(session, request)
         now = request.app.state.clock()
         renew_agent(computer, now, request.app.state.settings)
-        if required(request):
+        if level in MANDATORY:
             computer.accepting_work = False
         await sync_capacity(session, computer, now)
         return session_info(computer, now)
+
+
+def claim_filter(computer, now, level, *, check_isolate=False):
+    ordinary = computer.can_start_work and not level
+    if check_isolate:
+        ordinary = and_(
+            ordinary,
+            Isolate.expires_at > now,
+            or_(
+                and_(
+                    AgentTask.kind == "create",
+                    Isolate.status == "provisioning",
+                    Isolate.provisioning_deadline > now,
+                ),
+                and_(AgentTask.kind.in_(["run", "snapshot"]), Isolate.status == "ready"),
+            ),
+        )
+    return and_(
+        AgentTask.computer_id == computer.id,
+        AgentTask.session_id == computer.session_id,
+        AgentTask.status.in_(["pending", "dispatched"]),
+        AgentTask.deadline > now,
+        or_(AgentTask.kind.in_(["cancel", "destroy"]), ordinary),
+    )
 
 
 @router.post("/tasks/claim", response_model=out.ClaimedTasks, openapi_extra=AGENT_SESSION_DOCS)
@@ -202,95 +295,75 @@ async def claim(data: Claim, request: Request):
         # An empty poll doesn't need the global mutation lock. Recheck under the
         # write lock before dispatching; the read never grants execution rights.
         async with request.app.state.db.read() as session:
-            computer = await agent_auth(session, request)
+            computer, _, level = await authenticated_agent(session, request)
             now = request.app.state.clock()
             pending = await session.scalar(
-                select(AgentTask.id)
-                .where(
-                    AgentTask.computer_id == computer.id,
-                    AgentTask.session_id == computer.session_id,
-                    AgentTask.status.in_(["pending", "dispatched"]),
-                    AgentTask.deadline > now,
-                    or_(
-                        AgentTask.kind.in_(["cancel", "destroy"]),
-                        computer.can_start_work and not required(request),
-                    ),
-                )
-                .limit(1)
+                select(AgentTask.id).where(claim_filter(computer, now, level)).limit(1)
             )
             response = {**session_info(computer, now), "tasks": []}
         if pending is None:
-            level = required(request)
-            if level == "emergency":
-                raise ProtocolError("session_expired", "Agent must update immediately")
-            if (
-                (level and not request.scope.get("draining"))
-                or time.monotonic() >= until
-                or await request.is_disconnected()
-            ):
+            if check_agent_version(request) in MANDATORY and not request.scope.get("draining"):
                 return response
-            await asyncio.sleep(min(settings.long_poll_interval, max(0, until - time.monotonic())))
-            continue
-        # Release the transaction before waiting; works across processes/restarts.
-        async with request.app.state.db.write() as session:
-            computer, credential = await authenticated_agent(session, request)
-            now = request.app.state.clock()
-            tasks = (
-                await session.scalars(
-                    select(AgentTask)
-                    .join(Isolate, Isolate.id == AgentTask.isolate_id)
-                    .where(
-                        AgentTask.computer_id == computer.id,
-                        AgentTask.session_id == computer.session_id,
-                        AgentTask.status.in_(["pending", "dispatched"]),
-                        AgentTask.deadline > now,
-                        or_(
-                            AgentTask.kind.in_(["cancel", "destroy"]),
-                            and_(
-                                computer.can_start_work and not required(request),
-                                Isolate.expires_at > now,
-                                or_(
-                                    and_(
-                                        AgentTask.kind == "create",
-                                        Isolate.status == "provisioning",
-                                        Isolate.provisioning_deadline > now,
-                                    ),
-                                    and_(
-                                        AgentTask.kind.in_(["run", "snapshot"]),
-                                        Isolate.status == "ready",
-                                    ),
-                                ),
-                            ),
-                        ),
-                    )
-                    .order_by(
-                        case(
-                            (AgentTask.kind == "destroy", 0),
-                            (AgentTask.kind == "cancel", 1),
-                            else_=2,
-                        ),
-                        AgentTask.created_at,
-                        AgentTask.id,
-                    )
-                    .limit(data.limit)
-                )
-            ).all()
-            delivered = []
-            for task in tasks:
-                payload = await delivery_payload(session, task, request)
-                if payload is None:
-                    continue
-                task.status = "dispatched"
-                task.agent_credential_id = credential.id
-                task.delivered_at = task.delivered_at or now
-                payload.update(status=task.status, delivered_at=task.delivered_at)
-                delivered.append(payload)
-            response = {**session_info(computer, now), "tasks": delivered}
-        if tasks or time.monotonic() >= until:
-            return response
-        if await request.is_disconnected():
+        else:
+            found, response = await dispatch_tasks(request, data.limit)
+            if found:
+                return response
+        # Long polls never hold a transaction while sleeping.
+        if time.monotonic() >= until or await request.is_disconnected():
             return response
         await asyncio.sleep(min(settings.long_poll_interval, max(0, until - time.monotonic())))
+
+
+async def dispatch_tasks(request, limit):
+    async with request.app.state.db.write() as session:
+        computer, credential, level = await authenticated_agent(session, request)
+        now = request.app.state.clock()
+        tasks = (
+            await session.scalars(
+                select(AgentTask)
+                .join(Isolate, Isolate.id == AgentTask.isolate_id)
+                .where(claim_filter(computer, now, level, check_isolate=True))
+                .order_by(
+                    case(
+                        (AgentTask.kind == "destroy", 0),
+                        (AgentTask.kind == "cancel", 1),
+                        else_=2,
+                    ),
+                    AgentTask.created_at,
+                    AgentTask.id,
+                )
+                .limit(limit)
+            )
+        ).all()
+        # Payload preparation can await CI admission. Recheck the whole batch
+        # after the last await, before marking any task as dispatched.
+        payloads = [await delivery_payload(session, task, request) for task in tasks]
+        restricted = check_agent_version(request)
+        delivered = []
+        for task, payload in zip(tasks, payloads, strict=True):
+            if payload is None or (restricted and task.kind not in ("cancel", "destroy")):
+                continue
+            task.status = "dispatched"
+            task.agent_credential_id = credential.id
+            task.delivered_at = task.delivered_at or now
+            payload.update(status=task.status, delivered_at=task.delivered_at)
+            delivered.append(payload)
+        return bool(tasks), {**session_info(computer, now), "tasks": delivered}
+
+
+def check_task_admission(request, task, computer=None):
+    """Check after the last await, before delivery or acceptance in this transaction."""
+    level = check_agent_version(request)
+    if task.accepted_at is not None or task.kind in ("cancel", "destroy"):
+        return
+    # A worker retries 503, whereas 409/426 permanently retire a dispatched task.
+    if level == "unavailable":
+        raise HTTPException(503, "Release catalog unavailable")
+    if computer is None:
+        if level:
+            raise HTTPException(426, "Update required")
+    elif level or not computer.can_start_work:
+        raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
 
 
 @router.get("/tasks/{task_id}", response_model=out.AgentTask, openapi_extra=AGENT_SESSION_DOCS)
@@ -298,13 +371,8 @@ async def get_task(task_id: UUID, request: Request):
     async with request.app.state.db.read() as session:
         computer = await agent_auth(session, request)
         task = await task_for_agent(session, task_id, computer)
-        if (
-            task.accepted_at is None
-            and task.kind not in {"cancel", "destroy"}
-            and required(request)
-        ):
-            raise HTTPException(426, "Update required")
         result = await delivery_payload(session, task, request)
+        check_task_admission(request, task)
         if result is None:
             raise HTTPException(409, "CI task no longer accepts delivery")
         return result
@@ -320,10 +388,6 @@ async def acknowledge(task_id: UUID, request: Request):
             raise ProtocolError("task_not_awaiting_ack", "Task is not awaiting acknowledgement")
         isolate = None
         if task.accepted_at is None:
-            if task.kind in {"create", "run", "snapshot"} and (
-                not computer.can_start_work or required(request)
-            ):
-                raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
             isolate = await session.get(Isolate, task.isolate_id)
             check_new_work(isolate, task.kind, now)
         if task.kind == "run":
@@ -337,6 +401,7 @@ async def acknowledge(task_id: UUID, request: Request):
                     and reservation.status == "preparing"
                 ):
                     retain_runner_for_assignment(reservation, isolate, reservation.deadline)
+        check_task_admission(request, task, computer)
         task.status = "accepted"
         task.accepted_at = task.accepted_at or now
         return public(task)
@@ -360,14 +425,11 @@ async def started(task_id: UUID, request: Request):
         command = await session.get(Command, task.command_id)
         if command.started_at is None:
             # /started reports execution after the VM accepted the command.
-            level = required(request)
-            draining = level == "critical" and task.accepted_at is not None
-            if not draining and (not computer.can_start_work or level):
-                raise ProtocolError("agent_not_accepting", "Agent is not accepting work")
             isolate = await session.get(Isolate, task.isolate_id)
             check_new_work(isolate, task.kind, now)
             if command.status != "cancel_requested":
                 await await_github_assignment(session, command, isolate, now)
+        check_task_admission(request, task, computer)
         note_command_started(command, task, now, request.app.state.settings)
         return public(task)
 
@@ -405,7 +467,7 @@ async def receipt(
 ):
     """Reconcile an exact result without renewing or reviving its original session."""
     async with request.app.state.db.read() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
+        computer, credential, _ = await authenticated_agent(session, request, require_session=False)
         task = await task_for_evidence(session, task_id, computer, credential, original_session)
         accepted = task.completion_hash is not None
         if accepted and task.completion_hash != fingerprint(data.model_dump()):

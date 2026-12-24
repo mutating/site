@@ -27,7 +27,7 @@
   "steps": [
     "Download the **APK** on your TV or transfer it using a USB drive.",
     "Open the file in a file manager and confirm installation.",
-    "Launch **Compute Agent** from the TV menu and use the remote to connect a pool."
+    "Launch **Compute** from the TV menu and use the remote to connect a pool."
   ],
   "faq": [
     {

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy import func, select
 
 from throng_api import outputs as out
+from throng_api.agent_versions import scheduling_restriction
 from throng_api.execution import (
     TASK_TERMINAL,
     TERMINAL,
@@ -152,6 +153,24 @@ async def delete_isolate(isolate_id: UUID, request: Request):
         return public(isolate)
 
 
+def check_ready(isolate, now):
+    if isolate.status != "ready" or isolate.expires_at <= now:
+        raise HTTPException(409, "Isolate is not ready")
+
+
+async def check_work_target(session, isolate, request, *, snapshot=False):
+    """Check after flushing so a new floor rolls back the whole submission."""
+    app = request.app.state
+    if isolate.computer_id and (snapshot or app.settings.agent_release_manifest):
+        computer = await session.get(Computer, isolate.computer_id)
+        # During a user pause commands can queue, but an upgrade retires this isolate.
+        level = scheduling_restriction(app.settings, computer)
+        if level == "unavailable":
+            raise HTTPException(503, "Release catalog unavailable")
+        if level or (snapshot and not computer.can_start_work):
+            raise HTTPException(409, "Agent is not accepting work")
+
+
 @router.post("/isolates/{isolate_id}/commands", status_code=202, response_model=out.Command)
 async def create_command(
     isolate_id: UUID, data: CommandCreate, request: Request, idempotency_key: str = Header()
@@ -165,8 +184,7 @@ async def create_command(
         if previous:
             return public(await session.get(Command, previous))
         now = request.app.state.clock()
-        if isolate.status != "ready" or isolate.expires_at <= now:
-            raise HTTPException(409, "Isolate is not ready")
+        check_ready(isolate, now)
         pending = await session.scalar(
             select(func.count())
             .select_from(Command)
@@ -185,6 +203,7 @@ async def create_command(
         )
         session.add(command)
         await session.flush()
+        await check_work_target(session, isolate, request)
         remember(session, principal.key, operation, idempotency_key, payload, command.id)
         return public(command)
 
@@ -346,11 +365,7 @@ async def snapshot(isolate_id: UUID, request: Request, idempotency_key: str = He
         previous = await replay(session, principal.key, operation, idempotency_key, {})
         if previous:
             return public(await session.get(AgentTask, previous))
-        computer = await session.get(Computer, isolate.computer_id) if isolate.computer_id else None
-        if computer and not computer.can_start_work:
-            raise HTTPException(409, "Agent is not accepting work")
-        if isolate.status != "ready" or isolate.expires_at <= request.app.state.clock():
-            raise HTTPException(409, "Isolate is not ready")
+        check_ready(isolate, request.app.state.clock())
         busy = await session.scalar(
             select(Command.id)
             .where(Command.isolate_id == isolate.id, Command.status.not_in(TERMINAL))
@@ -372,6 +387,7 @@ async def snapshot(isolate_id: UUID, request: Request, idempotency_key: str = He
             request.app.state.clock(),
             request.app.state.settings.snapshot_timeout_seconds,
         )
+        await check_work_target(session, isolate, request, snapshot=True)
         remember(session, principal.key, operation, idempotency_key, {}, task.id)
         return public(task)
 

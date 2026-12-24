@@ -388,6 +388,7 @@ class Computer(Identity, Base):
     session_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     lease_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), index=True)
+    agent_version: Mapped[str | None] = mapped_column(Text)
     # Inventory remains a hard upper bound. A session's offered target may fall below reservations.
     accepting_work: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     capacity_revision: Mapped[int] = mapped_column(BigInteger, default=-1, server_default="-1")

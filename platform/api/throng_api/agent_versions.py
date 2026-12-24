@@ -4,15 +4,10 @@ import json
 import re
 from pathlib import Path
 
-from starlette.datastructures import Headers, MutableHeaders
-from starlette.exceptions import HTTPException
-from starlette.requests import Request
-from starlette.responses import JSONResponse
+from throng_api.transport import ProtocolError
 
-from throng_api.availability import sync_capacity
-from throng_api.models import Computer
-from throng_api.security import agent_auth
-
+# A transient catalog outage suspends dispatch without changing the session's capacity.
+MANDATORY = ("critical", "emergency")
 VERSION = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})-([a-z0-9]+(?:-[a-z0-9]+)*)")
 
 
@@ -42,77 +37,48 @@ def policy(manifest: Path, version: str, host_os=None) -> tuple[str, int]:
             return "emergency", 0
         if not number(row["minimum"]) <= current <= number(row["latest"]):
             return "critical", 0
-        return "", data["build"] if current < number(row["latest"]) else 0
+        advertised = row.get("build") or data.get("build", 0)
+        return "", advertised if current < number(row["latest"]) else 0
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return "unavailable", 0
 
 
-def required(request):
-    manifest = request.app.state.settings.agent_release_manifest
-    return (
-        manifest
-        and policy(
-            manifest, request.headers.get("x-compute-version", ""), request.scope.get("agent_os")
-        )[0]
-    )
-
-
-async def restrict_session(scope, level):
-    request = Request(scope)
-    app = request.app.state
-    async with app.db.read() as session:
-        try:
-            computer = await agent_auth(session, request, require_session=False)
-        except HTTPException:
-            return level
-        scope["agent_os"] = computer.host_os
-        level = required(request)
-        active = request.headers.get("x-agent-session")
-        if not level or not active or computer.session_id != active:
-            return level
-        if not computer.accepting_work:
-            scope["draining"] = True
-            return level
-        computer_id = computer.id
-    async with app.db.write() as session:
-        computer = await session.get(Computer, computer_id)
-        if computer and computer.session_id == active and computer.accepting_work:
-            computer.accepting_work = False
-            await sync_capacity(session, computer, app.clock())
+def scheduling_restriction(settings, computer):
+    manifest = settings.agent_release_manifest
+    if not manifest:
+        return ""
+    level, _ = policy(manifest, computer.agent_version or "", computer.host_os)
     return level
 
 
-class VersionGate:
-    def __init__(self, app, settings):
-        self.app = app
-        self.settings = settings
+def request_policy(request):
+    manifest = request.app.state.settings.agent_release_manifest
+    if not manifest:
+        return "", 0
+    return policy(
+        manifest, request.headers.get("x-compute-version", ""), request.scope.get("agent_os")
+    )
 
-    async def __call__(self, scope, receive, send):
-        path = scope.get("path", "")
-        manifest = self.settings.agent_release_manifest
-        if not manifest or not path.startswith("/agent/v1/"):
-            return await self.app(scope, receive, send)
-        version = Headers(scope=scope).get("x-compute-version", "")
-        level, _ = policy(manifest, version)
-        if level and level != "unavailable":
-            level = await restrict_session(scope, level)
-        # Existing sessions can still settle results during a graceful drain.
-        opening = path == "/agent/v1/session" and scope["method"] == "POST"
-        if level and (opening or level == "emergency" and path != "/agent/v1/disconnect"):
-            # Pre-updater versions already know how to stop an expired session.
-            error = JSONResponse(
-                {"code": "update_required" if opening else "session_expired", "severity": level},
-                status_code=503 if level == "unavailable" else 426,
-                headers={"X-Compute-Update": level},
-            )
-            return await error(scope, receive, send)
 
-        async def with_hint(message):
-            if message["type"] == "http.response.start":
-                # The minimum may have changed during a long poll.
-                hint, build = policy(manifest, version, scope.get("agent_os"))
-                if hint or build:
-                    MutableHeaders(scope=message)["X-Compute-Update"] = hint or f"build-{build}"
-            await send(message)
+def rejection(request, level):
+    path = request.scope["path"]
+    opening = path == "/agent/v1/session" and request.method == "POST"
+    if not level or (not opening and (level != "emergency" or path == "/agent/v1/disconnect")):
+        return
+    if level == "unavailable":
+        return ProtocolError("update_required", "Update required", 503)
 
-        await self.app(scope, receive, with_hint)
+    # Pre-updater clients recover pending receipts before session discovery.
+    # They retry 426 every three seconds, but stop on 403 without losing results.
+    if path.endswith(("/session", "/receipt")) and not request.headers.get("x-compute-version"):
+        return ProtocolError("update_required", "Install the latest Compute Agent", 403)
+    if opening:
+        return ProtocolError("update_required", "Update required", 426)
+    return ProtocolError("session_expired", "Agent must update immediately", 426)
+
+
+def check_agent_version(request):
+    level, _ = request_policy(request)
+    if error := rejection(request, level):
+        raise error
+    return level

@@ -2,7 +2,7 @@
 <div class="compute-download__platforms">
   {{- range (where site.RegularPages "Section" "downloads").ByWeight -}}
     {{- $text := partial "localized-page.html" . -}}
-    {{- $status := $text.Params.status | default .Params.status -}}
+    {{- $status := cond (isset $text.Params "status") $text.Params.status .Params.status -}}
     {{ if .Params.planned }}<div class="site-card compute-download__button is-planned">
     {{ else }}<a class="site-card site-card--interactive compute-download__button" href="{{ .RelPermalink }}" aria-label="{{ printf $c.download.button .Params.name }}{{ with $status }} · {{ . }}{{ end }}">
     {{ end }}

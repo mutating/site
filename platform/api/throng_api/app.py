@@ -35,7 +35,6 @@ from throng_api import (
     resources,
     token_checks,
 )
-from throng_api.agent_versions import VersionGate
 from throng_api.config import Settings
 from throng_api.database import COMPUTER_POOL_CHECK_REVISION_HEADER, Database
 from throng_api.models import utcnow
@@ -109,7 +108,7 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
     app.state.github = github.configure(settings)
     app.state.clock = clock
     app.state.last_controller_tick = None
-    app.add_middleware(VersionGate, settings=settings)
+    app.add_middleware(agents.VersionGate, settings=settings)
     app.add_middleware(RequestLog)
 
     @app.exception_handler(ProtocolError)

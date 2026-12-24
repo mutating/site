@@ -82,6 +82,11 @@ async def test_migration_backfills_active_agent_and_wont_drop_a_forgotten_id(
     await db.close()
     with pytest.raises(CommandError, match="pre-0040 backup"):
         await anyio.to_thread.run_sync(command.downgrade, alembic_config, "0039")
-    await anyio.to_thread.run_sync(command.check, alembic_config)
     async with db.engine.connect() as conn:
         assert await conn.scalar(select(ConnectionState.forgotten_at)) is not None
+    # SQLite can commit later downgrades before revision 0040 rejects its own.
+    await db.close()
+    await anyio.to_thread.run_sync(command.upgrade, alembic_config, "head")
+    await anyio.to_thread.run_sync(command.check, alembic_config)
+    async with db.engine.connect() as conn:
+        assert await conn.scalar(select(Computer.agent_version)) is None

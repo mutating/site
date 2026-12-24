@@ -542,7 +542,7 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
     bundles = list((PROJECT_ROOT / "content/downloads").glob("*/index.md"))
     expect(page.locator('.compute-download__button')).to_have_count(len(bundles))
     expect(page.locator('a.compute-download__button').first).to_be_visible()
-    assert page.locator('.compute-download__button.is-planned:not(:has(.compute-release-status))').count() == 0
+    assert not page.locator(".compute-download__button .compute-release-status:empty").count()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     description = page.locator('meta[name="description"]').get_attribute("content")
     assert "Mutating Compute" in description
@@ -822,28 +822,47 @@ def test_compute_benchmark_alternates_copy_chart_and_reference(driver: DriverFac
     ) == '"copy" "chart" "notes"'
 
 
+def download_metadata(page):
+    # Hugo permits a Markdown guide after the JSON front matter.
+    return json.JSONDecoder().raw_decode(page.read_text().lstrip())[0]
+
+
 @pytest.mark.parametrize("language", ["en", "ru"])
-@pytest.mark.parametrize("slug", ["macos", "windows", "android", "android-tv"])
+@pytest.mark.parametrize("slug", sorted(
+    path.parent.name for path in (PROJECT_ROOT / "content/downloads").glob("*/index.md")
+    if not download_metadata(path).get("planned")
+))
 def test_compute_downloads_open_localized_static_guides(driver, slug, language):
     prefix = "/ru" if language == "ru" else ""
     page = driver(initial_path=f"{prefix}/products/compute/", stored_language=language)
-    page.locator(f'.compute-download a[href="{prefix}/downloads/{slug}/"]').click()
+    card = page.locator(f'.compute-download a[href="{prefix}/downloads/{slug}/"]')
+    bundle = PROJECT_ROOT / "content/downloads" / slug
+    metadata = download_metadata(bundle / "index.md")
+    translation = bundle / f"translation.{language}.md"
+    local = download_metadata(translation) if translation.exists() else metadata
+    status = local.get("status", metadata.get("status"))
+    badge = card.locator(".compute-release-status")
+    if status:
+        expect(badge).to_have_text(status)
+    else:
+        expect(badge).to_have_count(0)
+    card.click()
     expect(page.locator(".agent-page h1")).to_be_visible()
-    metadata = json.loads((PROJECT_ROOT / "content/downloads" / slug / "index.md").read_text())
     expect(page.locator(".agent-stores a")).to_have_count(len(metadata.get("stores", [])))
     if not metadata.get("stores"):
         expect(page.locator(".agent-stores")).to_have_count(0)
-    assert page.locator(".agent-steps li").count() >= 3
-    assert page.locator(".agent-section details").count() >= 2
+    expect(page.locator(".agent-steps > li")).to_have_count(len(local.get("steps", [])))
+    expect(page.locator(".agent-section details")).to_have_count(len(local.get("faq", [])))
     expect(page.locator("[data-compute-release]")).to_have_attribute(
-        "data-compute-release", "android" if slug == "android-tv" else slug
+        "data-compute-release", metadata.get("channel", slug)
     )
     for width in (320, 768, 1440):
         page.set_viewport_size({"width": width, "height": 900})
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
-def test_downloads_accept_new_platform_status_icon_and_store_links(tmp_path):
+@pytest.mark.parametrize("translated_status", ["Бета", ""])
+def test_downloads_accept_new_platform_status_icon_and_store_links(tmp_path, translated_status):
     content = tmp_path / "content"
     copy_controlled_test_content(content)
     bundle = content / "downloads/experimental"
@@ -855,19 +874,24 @@ def test_downloads_accept_new_platform_status_icon_and_store_links(tmp_path):
     (bundle / "index.md").write_text(json.dumps({
         "layout": "agent", "title": "Experimental agent", "name": "Experimental",
         "logo": "/system.svg", "status": "Public preview", "stores": stores,
-    }))
-    (bundle / "translation.ru.md").write_text("---\ntitle: Агент\nstatus: Бета\n---\n")
+    }) + "\n\n## Additional notes\n")
+    assert download_metadata(bundle / "index.md")["stores"] == stores
+    (bundle / "translation.ru.md").write_text(
+        json.dumps({"title": "Агент", "status": translated_status}) + "\n\n## Примечания\n"
+    )
     output = tmp_path / "public"
     subprocess.run([
         "hugo", "--contentDir", str(content), "--destination", str(output),
         "--cacheDir", str(tmp_path / "cache"), "--noBuildLock", "--minify",
     ], cwd=PROJECT_ROOT, check=True)
-    for lang, status in (("", "Public preview"), ("ru", "Бета")):
+    for lang, status in (("", "Public preview"), ("ru", translated_status)):
         landing = (output / lang / "products/compute/index.html").read_text()
         guide = (output / lang / "downloads/experimental/index.html").read_text()
         assert "/downloads/experimental/" in landing
         for text in (landing, guide):
-            assert status in text and "/system.svg" in text
+            assert "/system.svg" in text
+            assert (status in text if status else "Public preview" not in text)
+        assert ("Примечания" if lang else "Additional notes") in guide
         assert "data-compute-release=experimental" in guide
         for store in stores:
             assert all(value in guide for value in store.values())
