@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 
 from throng_api import outputs as out
-from throng_api.agent_versions import required
+from throng_api.agent_versions import MANDATORY, check_agent_version, request_policy
 from throng_api.agents import AGENT_SESSION_DOCS
 from throng_api.artifacts import BINARY_UPLOAD_DOCS
 from throng_api.availability import sync_capacity
@@ -155,7 +155,9 @@ async def capacity(data: Capacity, request: Request, idempotency_key: str = Head
             data.disk_bytes,
         )
         computer.capacity_revision, computer.capacity_report = data.revision, payload
-        computer.accepting_work = data.accepting_work and not required(request)
+        computer.accepting_work = (
+            data.accepting_work and request_policy(request)[0] not in MANDATORY
+        )
         computer.default_isolation = data.default_isolation
         computer.network_enabled, computer.internet_only = data.network_enabled, data.internet_only
         await sync_capacity(session, computer, now)
@@ -293,7 +295,11 @@ async def unbind(data: Cleanup, request: Request, idempotency_key: str = Header(
         await reject_forgotten_agent(session, request)
         previous = await mutation_replay(session, request, "unbind", idempotency_key, payload)
         if previous:
-            # Only this operation accepts its revoked credential, for this exact request.
+            # Unbinding removes the credential, so agent_auth cannot recover the OS.
+            computer = await session.get(Computer, previous["computer_id"])
+            if computer:
+                request.scope["agent_os"] = computer.host_os
+            check_agent_version(request)
             return previous
         computer = await agent_auth(session, request, require_session=False)
         now = request.app.state.clock()
@@ -332,7 +338,7 @@ async def diagnostic(diagnostic_id: UUID, request: Request):
         raise HTTPException(422, "Diagnostic ID does not match its URL")
     checksum = hashlib.sha256(content).hexdigest()
     async with request.app.state.db.write() as session:
-        computer, credential = await authenticated_agent(session, request, require_session=False)
+        computer, credential, _ = await authenticated_agent(session, request, require_session=False)
         task = (
             await task_for_evidence(session, data.task_id, computer, credential, data.session_id)
             if data.task_id

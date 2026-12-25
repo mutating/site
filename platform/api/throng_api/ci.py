@@ -14,6 +14,7 @@ from fastapi.security import HTTPBearer
 from pydantic import Field, StringConstraints, model_validator
 from sqlalchemy import func, or_, select
 
+from throng_api.agent_versions import scheduling_restriction
 from throng_api.artifacts import check_storage_quota, create_artifact
 from throng_api.ci_policy import WORKFLOW, authorizer, record_revision, workflow_allowed
 from throng_api.ci_profiles import (
@@ -218,6 +219,12 @@ async def creator_authorized(session, route):
         and {"resources.manage", "execution.run"}
         <= effective_permissions(member.role, member.permissions)
     )
+
+
+async def runner_restriction(session, isolate, settings):
+    if not settings.agent_release_manifest:
+        return ""
+    return scheduling_restriction(settings, await session.get(Computer, isolate.computer_id))
 
 
 async def runner_isolate(session, reservation, now, *, launching=False):
@@ -683,14 +690,19 @@ async def reserve(
         route = await session.get(CIRoute, row.route_id)
         if row.expires_at <= now or not await creator_authorized(session, route):
             raise HTTPException(409, "CI selection has expired or authorization was revoked")
+        selecting = row.status == "ready"
         if row.status not in {"ready", "selected", "running"} or (
-            row.status == "ready" and row.deadline <= now
+            selecting and row.deadline <= now
         ):
             raise HTTPException(409, "CI runner is no longer ready")
         isolate = await runner_isolate(session, row, now)
-        if isolate is None:
+        level = isolate and await runner_restriction(session, isolate, request.app.state.settings)
+        if selecting and level == "unavailable":
+            return {"id": row.id, "status": "preparing"}
+        # Only an emergency can interrupt a runner the workflow has already selected.
+        if isolate is None or level == "emergency" or (selecting and level):
             raise HTTPException(409, "CI runner is no longer available")
-        if row.status == "ready":
+        if selecting:
             row.status = "selected"
             row.expires_at = min(row.expires_at, now + timedelta(seconds=300))
             isolate.expires_at = row.expires_at
@@ -894,12 +906,15 @@ async def provision_runner(
         )
         session.add(isolate)
         await session.flush()
-        if await allocate_isolate(
+        allocated = await allocate_isolate(
             session, isolate, now, settings, computer_ids=profile["computer_ids"]
-        ):
+        )
+        if allocated:
             row.isolate_id = isolate.id
             return
         await session.delete(isolate)
+        if allocated is None:
+            return  # Keep preparing until the next controller check or the existing deadline.
         reason = "no_capacity"
     if (
         wait_for_siblings

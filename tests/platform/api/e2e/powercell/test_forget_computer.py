@@ -1,6 +1,7 @@
 """An account can retire a device permanently without deleting its history."""
 
 import asyncio
+import json
 from datetime import timedelta
 from uuid import uuid4
 
@@ -33,6 +34,40 @@ def forgotten(response, status=401):
     """Check the machine-readable retirement signal and its HTTP status."""
     assert response.status_code == status, response.text
     assert response.json()["code"] == "computer_forgotten"
+
+
+@pytest.mark.parametrize("action", ["forget", "detach"])
+async def test_legacy_emergency_on_another_os_preserves_revocation(
+    app, api, client, tmp_path, action
+):
+    """Preserve the revoked key response when a different platform requires an update."""
+    identifier = str(uuid4())
+    headers = agent_key(await connect_device(api, identifier))
+    manifest = tmp_path / "manifest.json"
+    app.state.settings.agent_release_manifest = manifest
+    channels = {
+        "macos": {"minimum": "0.0.0-macos", "emergency": "0.0.0-macos"},
+        "android": {"minimum": "1.1.0-android", "emergency": "1.1.0-android"},
+    }
+    manifest.write_text(json.dumps({"releases": channels}))
+    url = "/agent/v1/session"
+    headers["Idempotency-Key"] = str(uuid4())
+    handshake = {"protocol_version": 1, "clean_start": True}
+    assert (await client.post(url, headers=headers, json=handshake)).status_code == 200
+    if action == "forget":
+        assert (await forget(api, identifier)).status_code == 204
+    else:
+        ownerships = (await api.get("/v1/computer-ownerships")).json()
+        owner = next(row for row in ownerships if row["computer_id"] == identifier)
+        assert (await api.delete(f"/v1/computer-ownerships/{owner['id']}")).status_code == 204
+    lookup = await client.get(url, headers=headers)
+    manifest.unlink()
+    replay = await client.post(url, headers=headers, json=handshake)
+    for response in (lookup, replay):
+        assert response.status_code == 401
+        if action == "forget":
+            forgotten(response)
+        assert "X-Compute-Update" not in response.headers
 
 
 @pytest.mark.parametrize("pool", ["personal", "company", "unassigned"])

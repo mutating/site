@@ -32,6 +32,7 @@ from throng_api.ci import (
     reservation_authorized,
     runner_dispatch_allowed,
     runner_isolate,
+    runner_restriction,
     timely_runner_exit,
     verify_repository,
 )
@@ -1275,7 +1276,14 @@ async def reconcile(app, work, route):
                     return None
                 isolate = await session.get(Isolate, row.isolate_id)
                 if isolate.status == "ready" and await reservation_authorized(session, row):
-                    return isolate
+                    level = await runner_restriction(session, isolate, app.state.settings)
+                    if not level:
+                        return isolate
+                    if level == "unavailable":
+                        # Retry by name, cleaning up any unused registration on the next pass.
+                        row.runner_id = None
+                    else:
+                        close(row, "failed", "isolate_unavailable", now)
 
             async def requesting_registration(session, row):
                 if await still_preparing(session, row) is None:

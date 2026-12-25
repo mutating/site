@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.platform.api.e2e.conftest import EMPTY_CATALOG
 from throng_api import ci_controller
 from throng_api.ci_controller import RECONCILE_PHASES, local_tick, run_once
 from throng_api.ci_controller import run as run_ci_controller
@@ -1769,6 +1770,21 @@ async def test_running_job_rechecks_access_restored_during_a_provider_read(
     final = await chain.state(instance)
     assert final.reason == ("github_success" if access == "restored" else "authorization_revoked")
     assert chain.peer.jit_count == 1
+
+
+async def test_release_floor_outage_retries_webhook_allocation(chain, powercell, manifest):
+    """Retry the queued webhook job without creating a second job record."""
+    await chain.bind()
+    chain.agent = powercell
+    manifest.unlink()
+    await chain.webhook("workflow_job", "queued", queued_job(chain))
+    await chain.pump()
+    waiting = await chain.state("job:700")
+    assert waiting.status == "preparing" and waiting.isolate_id is None
+    manifest.write_text(EMPTY_CATALOG)
+    await chain.pump(5)
+    allocated = await chain.state("job:700")
+    assert allocated.id == waiting.id and allocated.isolate_id is not None
 
 
 async def test_refused_webhook_job_does_not_allocate_when_capacity_later_appears(chain, powercell):
