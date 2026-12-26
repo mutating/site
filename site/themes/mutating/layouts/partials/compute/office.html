@@ -1,0 +1,18 @@
+<section class="compute-section section-shell compute-example compute-office" id="office" aria-labelledby="office-title" hidden>
+  <p class="section-index">{{ .index }}</p>
+  <h2 class="section-heading" id="office-title">{{ .heading }}<br>{{ .next }}</h2>
+  <div class="compute-office__floor compute-example__pair">
+    <div class="compute-office__windows" aria-hidden="true">
+      {{ range seq 60 }}<span></span>{{ end }}
+    </div>
+    <div>
+      <p class="section-index">{{ .available }}</p>
+      <output class="compute-example__value" for="office-hour"></output>
+      <p class="compute-example__text" data-office-task data-busy="{{ .busy }}" data-break="{{ .break }}" data-quiet="{{ .quiet }}"></p>
+      <label for="office-hour">{{ .time }} <b data-office-time></b></label>
+      <input id="office-hour" type="range" min="8" max="23" value="8">
+      <p class="section-index">08:00　← {{ .hint }} →　23:00</p>
+    </div>
+  </div>
+  <p class="compute-example__text">{{ .caption }}</p>
+</section>

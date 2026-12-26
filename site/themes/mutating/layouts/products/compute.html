@@ -1,5 +1,5 @@
 {{ define "page-head" }}
-  {{- $styles := resources.Get "css/compute.css" | minify | fingerprint -}}
+  {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
   <link rel="stylesheet" href="{{ $styles.RelPermalink }}" integrity="{{ $styles.Data.Integrity }}" crossorigin="anonymous">
   <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-gelatin.webp" | relURL }}">
 {{ end }}
@@ -79,32 +79,6 @@
     </div>
   </section>
 
-  <section class="compute-section section-shell compute-benchmarks" id="benchmarks" aria-labelledby="benchmarks-title">
-    <div class="compute-benchmark-layout">
-      <div class="compute-benchmark-copy"><p class="section-index">{{ $c.benchmarks.index }}</p><h2 class="section-heading" id="benchmarks-title">{{ $c.benchmarks.heading }}<br><em>{{ $c.benchmarks.emphasis }}</em></h2><p class="section-lede">{{ $c.benchmarks.description }}</p></div>
-      <figure class="chart-panel compute-benchmark" data-benchmark>
-        <div class="chart-panel__header compute-benchmark__header"><span class="chart-panel__label">{{ $c.benchmarks.chart_label }}</span><div class="compute-segment" role="group" aria-label="{{ $c.benchmarks.selector }}" data-benchmark-controls hidden><button type="button" data-benchmark-mode="single" aria-pressed="false">{{ $c.benchmarks.single }}</button><button type="button" data-benchmark-mode="multi" aria-pressed="true">{{ $c.benchmarks.multi }}</button></div></div>
-        <h3 class="card-heading">{{ $c.benchmarks.chart_title }}</h3>
-        <div class="compute-benchmark__bars">{{ range $i, $node := $c.benchmarks.nodes }}{{ $single := index (slice 1.1 1.7 2.3) $i }}{{ $multi := index (slice 1.6 4.2 7.8) $i }}<div class="compute-benchmark__row" data-benchmark-row data-single="{{ $single }}" data-multi="{{ $multi }}"><div><span>{{ $node }}</span><output data-benchmark-output>{{ $multi }} × pi</output></div><div class="compute-benchmark__track"><span style="width:{{ mul $multi 12.5 }}%" data-benchmark-bar></span><i aria-hidden="true"></i></div></div>{{ end }}</div>
-        <div class="chart-axis-label compute-benchmark__scale" aria-hidden="true"><span>0</span><span>1 × pi</span><span>4 × pi</span><span>8 × pi</span></div>
-        <figcaption>{{ $c.benchmarks.caption }}</figcaption>
-      </figure>
-      <div class="compute-benchmark-notes"><div class="compute-benchmark-notes__reference"><p class="eyebrow">{{ $c.benchmarks.reference_label }}</p><strong>1 × pi</strong><p>{{ $c.benchmarks.reference }}</p></div></div>
-    </div>
-  </section>
-
-  <section class="site-card compute-section section-shell compute-team" aria-labelledby="team-title">
-    <div class="compute-team__copy"><p class="section-index">{{ $c.team.index }}</p><h2 class="section-heading" id="team-title">{{ $c.team.heading }}<br><em>{{ $c.team.emphasis }}</em></h2><p class="section-lede">{{ $c.team.description }}</p><span class="compute-team__note">{{ partial "compute/icon.html" "shield" }}{{ $c.team.note }}</span></div>
-    <div class="compute-team__diagram">
-      <p class="eyebrow">{{ $c.team.members }}</p>
-      <div class="compute-team__people">{{ range $c.team.roles }}<span>{{ . }}</span>{{ end }}</div>
-      <svg class="compute-team__connection" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0v16q0 4 4 4h192q4 0 4-4V0M150 0v40"/></svg>
-      <div class="compute-team__pool"><span class="status-dot" aria-hidden="true"></span>{{ $c.team.pool }}</div>
-      <svg class="compute-team__connection compute-team__connection--devices" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="M150 0v20M37.5 40V24q0-4 4-4h217q4 0 4 4v16M112.5 20v20M187.5 20v20"/></svg>
-      <div class="compute-team__machines" aria-hidden="true">{{ range slice "laptop" "desktop" "server" "tv" }}<span>{{ partial "compute/icon.html" . }}</span>{{ end }}</div>
-    </div>
-  </section>
-
   <section class="compute-section section-shell compute-applications" id="applications" aria-labelledby="applications-title">
     <div class="compute-section__intro"><p class="section-index">{{ $c.applications.index }}</p><h2 class="section-heading" id="applications-title">{{ $c.applications.heading }}<br><em>{{ $c.applications.emphasis }}</em></h2><p class="section-lede">{{ $c.applications.description }}</p></div>
     <section class="site-card compute-pool" id="pool" aria-labelledby="pool-title" data-ci-scene data-stage="done"
@@ -161,30 +135,53 @@
     <div class="compute-setup"><h3 class="card-heading">{{ $c.workflow.heading }}</h3><ol class="compute-steps">{{ range $i, $step := $c.workflow.steps }}<li><span class="item-number compute-steps__number">0{{ add $i 1 }}</span><div><h4 class="card-heading">{{ $step.title }}</h4><p>{{ $step.text }}</p></div></li>{{ end }}</ol></div>
   </section>
 
+  {{ partial "compute/choice.html" $c.choice }}
+
+  <div class="compute-branch">
+    <div class="compute-branch__bounds section-shell" aria-hidden="true">
+      <span class="compute-branch__outline" hidden></span>
+    </div>
+    <section class="site-card compute-section section-shell compute-team" id="team" aria-labelledby="team-title">
+      <div class="compute-team__copy"><p class="section-index">{{ $c.team.index }}</p><h2 class="section-heading" id="team-title">{{ $c.team.heading }}<br><em>{{ $c.team.emphasis }}</em></h2><p class="section-lede">{{ $c.team.description }}</p><span class="compute-team__note">{{ partial "compute/icon.html" "shield" }}{{ $c.team.note }}</span></div>
+      <div class="compute-team__diagram">
+        <p class="eyebrow">{{ $c.team.members }}</p>
+        <div class="compute-team__people">{{ range $c.team.roles }}<span>{{ . }}</span>{{ end }}</div>
+        <svg class="compute-team__connection" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0v16q0 4 4 4h192q4 0 4-4V0M150 0v40"/></svg>
+        <div class="compute-team__pool"><span class="status-dot" aria-hidden="true"></span>{{ $c.team.pool }}</div>
+        <svg class="compute-team__connection compute-team__connection--devices" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="M150 0v20M37.5 40V24q0-4 4-4h217q4 0 4 4v16M112.5 20v20M187.5 20v20"/></svg>
+        <div class="compute-team__machines" aria-hidden="true">{{ range slice "laptop" "desktop" "server" "tv" }}<span>{{ partial "compute/icon.html" . }}</span>{{ end }}</div>
+      </div>
+    </section>
+
+    {{ partial "compute/office.html" $c.office }}
+
+    {{ partial "compute/estimate.html" $c }}
+
+    <section class="compute-section section-shell compute-pricing" id="pricing" aria-labelledby="pricing-title" data-pricing data-month="{{ $c.pricing.month }}" data-year="{{ $c.pricing.year }}" data-monthly-status="{{ $c.pricing.billing_monthly }}" data-yearly-status="{{ $c.pricing.billing_yearly }}" data-yearly-savings="{{ $c.pricing.yearly_savings }}" data-organization-copy="{{ $c.pricing.organization_intro | jsonify }}">
+      <div class="compute-section__intro"><p class="section-index compute-step">{{ $c.pricing.index }}</p><h2 class="section-heading" id="pricing-title"><span data-pricing-copy="heading">{{ $c.pricing.heading }}</span><br><em data-pricing-copy="emphasis">{{ $c.pricing.emphasis }}</em></h2><p class="section-lede" data-pricing-copy="description">{{ $c.pricing.description }}</p></div>
+      <div class="compute-pricing__controls" data-pricing-controls hidden><div class="compute-segment" role="group" aria-label="{{ $c.pricing.period }}"><button type="button" data-period="monthly" aria-pressed="true">{{ $c.pricing.monthly }}</button><button type="button" data-period="yearly" aria-pressed="false">{{ $c.pricing.yearly }}</button></div></div>
+      <p class="compute-pricing__status" data-billing-status aria-live="polite">{{ $c.pricing.billing_monthly }}</p>
+      <div class="compute-plans" data-plans="personal">
+        {{ range $c.pricing.plans }}<article class="site-card compute-plan{{ if .featured }} compute-plan--featured{{ end }}"><h3 class="card-heading">{{ .name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="{{ .monthly }}" data-yearly="{{ .yearly }}">${{ .monthly }}</strong><span data-price-period>{{ if eq .monthly "0" }}{{ $c.pricing.free }}{{ else }}{{ $c.pricing.month }}{{ end }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ if ne .monthly "0" }}{{ printf $c.pricing.yearly_hint .yearly }}{{ end }}</p><h4>{{ .count }}</h4></article>{{ end }}
+      </div>
+      <div class="compute-plans compute-plans--team" data-plans="organization"><article class="site-card compute-plan compute-plan--featured"><h3 class="card-heading">{{ $c.pricing.team_name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="1" data-yearly="10">$1</strong><span data-price-period>{{ $c.pricing.month }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ printf $c.pricing.yearly_hint "10" }}</p><h4>{{ $c.pricing.team_count }}</h4><p>{{ $c.pricing.team_description }}</p></article><article class="site-card compute-plan compute-plan--enterprise"><h3 class="card-heading">{{ $c.pricing.enterprise_name }}</h3><strong class="compute-plan__custom">{{ $c.pricing.enterprise_price }}</strong><p>{{ $c.pricing.enterprise_description }}</p><a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech">contact@mutating.tech<span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a></article></div>
+      <div class="compute-pricing__footer"><p class="compute-fineprint" data-pricing-copy="extra">{{ $c.pricing.extra }}</p><a class="button button--primary" href="https://platform.mutating.tech/">{{ $c.pricing.action }}{{ partial "tmc-ui/enter-icon.html" . }}</a></div>
+    </section>
+  </div>
+
   <section class="compute-section section-shell compute-download" id="download" aria-labelledby="download-title">
-    <div class="compute-section__intro"><p class="section-index">{{ $c.download.index }}</p><h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
+    <div class="compute-section__intro"><p class="section-index compute-step">{{ $c.download.index }}</p><h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
     {{ partial "compute/platforms.html" . }}
     <p class="compute-fineprint">{{ $c.download.note }}</p>
   </section>
 
-  <section class="compute-section section-shell compute-pricing" id="pricing" aria-labelledby="pricing-title" data-pricing data-month="{{ $c.pricing.month }}" data-year="{{ $c.pricing.year }}" data-monthly-status="{{ $c.pricing.billing_monthly }}" data-yearly-status="{{ $c.pricing.billing_yearly }}" data-yearly-savings="{{ $c.pricing.yearly_savings }}" data-organization-copy="{{ $c.pricing.organization_intro | jsonify }}">
-    <div class="compute-section__intro"><p class="section-index">{{ $c.pricing.index }}</p><h2 class="section-heading" id="pricing-title"><span data-pricing-copy="heading">{{ $c.pricing.heading }}</span><br><em data-pricing-copy="emphasis">{{ $c.pricing.emphasis }}</em></h2><p class="section-lede" data-pricing-copy="description">{{ $c.pricing.description }}</p></div>
-    <div class="compute-pricing__controls" data-pricing-controls hidden><div class="compute-segment" role="group" aria-label="{{ $c.pricing.audience }}"><button type="button" data-audience="personal" aria-pressed="true">{{ $c.pricing.personal }}</button><button type="button" data-audience="organization" aria-pressed="false">{{ $c.pricing.organization }}</button></div><div class="compute-segment" role="group" aria-label="{{ $c.pricing.period }}"><button type="button" data-period="monthly" aria-pressed="true">{{ $c.pricing.monthly }}</button><button type="button" data-period="yearly" aria-pressed="false">{{ $c.pricing.yearly }}</button></div></div>
-    <p class="compute-pricing__status" data-billing-status aria-live="polite">{{ $c.pricing.billing_monthly }}</p>
-    <div class="compute-plans" data-plans="personal">
-      {{ range $c.pricing.plans }}<article class="site-card compute-plan{{ if .featured }} compute-plan--featured{{ end }}"><h3 class="card-heading">{{ .name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="{{ .monthly }}" data-yearly="{{ .yearly }}">${{ .monthly }}</strong><span data-price-period>{{ if eq .monthly "0" }}{{ $c.pricing.free }}{{ else }}{{ $c.pricing.month }}{{ end }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ if ne .monthly "0" }}{{ printf $c.pricing.yearly_hint .yearly }}{{ end }}</p><h4>{{ .count }}</h4></article>{{ end }}
-    </div>
-    <div class="compute-plans compute-plans--team" data-plans="organization"><article class="site-card compute-plan compute-plan--featured"><h3 class="card-heading">{{ $c.pricing.team_name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="1" data-yearly="10">$1</strong><span data-price-period>{{ $c.pricing.month }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ printf $c.pricing.yearly_hint "10" }}</p><h4>{{ $c.pricing.team_count }}</h4><p>{{ $c.pricing.team_description }}</p></article><article class="site-card compute-plan compute-plan--enterprise"><h3 class="card-heading">{{ $c.pricing.enterprise_name }}</h3><strong class="compute-plan__custom">{{ $c.pricing.enterprise_price }}</strong><p>{{ $c.pricing.enterprise_description }}</p><a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech">contact@mutating.tech<span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a></article></div>
-    <div class="compute-pricing__footer"><p class="compute-fineprint" data-pricing-copy="extra">{{ $c.pricing.extra }}</p><a class="button button--primary" href="https://platform.mutating.tech/">{{ $c.pricing.action }}{{ partial "tmc-ui/enter-icon.html" . }}</a></div>
-  </section>
-
-  <section class="compute-section section-shell compute-faq" aria-labelledby="faq-title">
-    <div class="compute-faq__intro"><p class="section-index">{{ $c.faq.index }}</p><h2 class="section-heading" id="faq-title">{{ $c.faq.heading }}</h2></div>
+  <section class="compute-section section-shell compute-faq" id="faq" aria-labelledby="faq-title">
+    <div class="compute-faq__intro"><p class="section-index compute-step">{{ $c.faq.index }}</p><h2 class="section-heading" id="faq-title">{{ $c.faq.heading }}</h2></div>
     <div class="compute-faq__grid">
       {{ range $i, $item := $c.faq.items }}
       <details class="compute-faq__item" name="compute-faq">
-        <summary class="compute-faq__summary"><h3 class="card-heading"><span class="item-number compute-faq__number">0{{ add $i 1 }}</span><span>{{ $item.question }}</span><span class="compute-faq__indicator" aria-hidden="true"></span></h3></summary>
-        <div class="compute-faq__answer">{{ range $item.answer }}<p>{{ . }}</p>{{ end }}</div>
+        <summary class="compute-faq__summary"><h3 class="card-heading"><span class="item-number compute-faq__number">{{ printf "%02d" (add $i 1) }}</span><span>{{ $item.question }}</span><span class="compute-faq__indicator" aria-hidden="true"></span></h3></summary>
+        <div class="compute-faq__answer">{{ range $item.answer }}<p>{{ . | markdownify }}</p>{{ end }}</div>
       </details>
       {{ end }}
     </div>

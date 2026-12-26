@@ -1,0 +1,295 @@
+/* Only visible sections take a number after the four shared topics. */
+.compute {
+  counter-reset: compute-step 4;
+  --compute-branch-line: color-mix(in srgb, var(--hot) 24%, transparent);
+}
+.compute-choice, .compute-pricing, .compute-download, .compute-faq { counter-increment: compute-step; }
+.compute-step::before { content: counter(compute-step, decimal-leading-zero) " / "; }
+html:has(.compute[data-opening]) { overflow-anchor: none; scroll-behavior: auto; }
+.compute-pricing__controls { justify-content: flex-end; }
+.compute-choice {
+  position: relative;
+  container-type: inline-size;
+  padding: clamp(28px, 3vw, 51px) 0 clamp(24px, 2.8vw, 44px);
+  text-align: center;
+  border-radius: clamp(22px, 2.4vw, 38px);
+  background: linear-gradient(108deg,
+    color-mix(in srgb, #ffb196 18%, var(--bg)),
+    color-mix(in srgb, #ffbfd3 15%, var(--bg)) 47%,
+    color-mix(in srgb, #c1a7fa 21%, var(--bg)));
+}
+.compute-choice h2 {
+  margin: 12px 12px 20px;
+  font-size: clamp(32px, 4.4cqw, 68px);
+  font-weight: 765;
+  letter-spacing: -.065em;
+  line-height: 1.02;
+}
+.compute-rooms {
+  /* Let the pulse emerge from under the button without covering the arrowhead. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  max-width: 81%;
+  margin-inline: auto;
+}
+.compute-room, .compute-dock button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+}
+.compute-room {
+  width: 50%;
+  flex-direction: column;
+  gap: 1.7cqw;
+  border-radius: 22px;
+  text-align: left;
+}
+/* Both buttons crop the same miniature so the whole room is clickable. */
+.compute-room__scene {
+  position: relative;
+  width: calc(100% + .5px);
+  aspect-ratio: 1.49;
+  overflow: hidden;
+  transition: opacity .28s ease;
+}
+.compute-room__scene img {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 200%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+}
+.compute-room:last-child img { left: auto; right: 0; }
+@media (hover: hover) {
+  .compute-rooms:has(.compute-room:hover) .compute-room:not(:hover) .compute-room__scene {
+    opacity: .56;
+  }
+}
+.compute-room__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 88%;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  padding-top: 1.65cqw;
+}
+.compute-room strong {
+  display: block;
+  font-size: clamp(23px, 2.45cqw, 40px);
+  font-weight: 750;
+  line-height: 1.04;
+  letter-spacing: -.06em;
+  transition: color .2s;
+}
+.compute-room__hint {
+  display: block;
+  margin-top: 7px;
+  color: var(--ink-muted);
+  font-size: clamp(14px, 1.22cqw, 21px);
+  line-height: 1.42;
+  letter-spacing: -.024em;
+  text-wrap: pretty;
+}
+.compute-room__arrow {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  color: var(--bg);
+  background: var(--ink);
+  will-change: transform;
+  transition: transform .27s cubic-bezier(.28,.36,.24,1);
+}
+.compute-room svg, .compute-dock svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.9;
+}
+.compute-room[aria-pressed="true"] strong { color: var(--compute-accent); }
+.compute-room[aria-pressed="true"] .compute-room__arrow {
+  transform: rotate(90deg);
+  animation: compute-arrow-pop .36s ease-in-out;
+  background: var(--hot);
+  box-shadow: 0 0 0 5px #ff25841c;
+  color: #180b12;
+}
+@keyframes compute-arrow-pop {
+  50% { scale: 1.105; }
+}
+.compute[data-opening="replay"] .compute-room[aria-pressed="true"] .compute-room__arrow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--hot);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: compute-arrow-ring .38s ease-out forwards;
+}
+@keyframes compute-arrow-ring {
+  to { scale: 1.65; opacity: 0; }
+}
+
+/* Keep focused controls clear of the switch only while it is active. */
+html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+.compute-dock {
+  position: fixed;
+  left: 50%;
+  translate: -50% calc(14px * (1 - var(--dock-entry, 0)));
+  bottom: calc(19px + env(safe-area-inset-bottom));
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100vw - 20px);
+  padding: 6px;
+  color: #fff7fa;
+  border-radius: 99px;
+  border: 1px solid #ff7bb85c;
+  background: #160b12f7;
+  box-shadow: 0 10px 40px #30071c23, 0 3px 10px #30071c0d;
+  backdrop-filter: blur(18px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .compute-dock { translate: -50% 0; }
+}
+.compute-dock[inert] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.compute-dock button {
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 30px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 670;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background .2s, color .2s;
+}
+.compute-dock button:hover { background: #3c172d; color: #ff97c4; }
+.compute-dock button[aria-pressed="true"] { background: #ff459d; color: #200a13; }
+.compute-dock .compute-dock__return { width: 43px; min-height: 42px; padding: 0; color: #ffe6f0; }
+.compute-dock svg { width: 18px; height: 18px; }
+
+/* Follow the visible sections as the examples, prices and line breaks change. */
+.compute-branch { position: relative; }
+.compute-branch__bounds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.compute-branch__outline {
+  position: absolute;
+  inset: -16px;
+  border: 2px solid var(--compute-branch-line);
+  border-radius: min(32px, 5.5vw);
+}
+@media (max-width: 860px) {
+  .compute-branch__outline { inset: -8px -8px -16px; }
+}
+@media (max-width: 580px) {
+  .compute-branch__outline { inset: -6px -6px -16px; }
+}
+
+/* The pulse stays anchored to the room while a panel folds or unfolds. */
+.compute[data-opening] .compute-choice { z-index: 2; }
+.compute[data-opening="initial"] .compute-download { position: relative; pointer-events: none; counter-increment: none; }
+.compute [data-unfolding] { position: relative; z-index: 1; will-change: clip-path; }
+.compute-pulse {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+}
+.compute .compute-wire {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.compute-wire__line { stroke: var(--compute-branch-line); }
+.compute-wire__glow {
+  display: none;
+  filter: drop-shadow(0 0 5px #ff107ca1);
+}
+.compute-pulse__edge, .compute-pulse__rim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  transform-origin: top center;
+  will-change: transform, opacity;
+}
+.compute-pulse__edge {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff98ba, #ff2689, #f29de3);
+  box-shadow: 0 0 22px #ff227e95;
+}
+.compute-pulse__rim {
+  height: 100%;
+  border: 3px solid #ff5098;
+  background: radial-gradient(ellipse, #ff3f9208, transparent 73%);
+  box-shadow: 0 3px 12px #ff196373, inset 0 1px 10px #f6a1cf;
+}
+.compute[data-opening="replay"] .compute-pulse__rim { background: none; }
+@media (min-width: 960px) and (max-height: 900px) {
+  .compute-choice { padding-block: 23px; }
+  .compute-choice h2 { margin: 9px 0 12px; }
+  .compute-rooms { max-width: clamp(660px, calc(285svh - 1290px), 81%); }
+  .compute-room { gap: 16px; }
+  .compute-room__label { padding-top: 16px; }
+}
+@media (max-width: 960px) {
+  .compute-rooms { max-width: 96%; }
+  .compute-room__label { gap: 5px; width: 94%; }
+  .compute-room__arrow { width: 36px; height: 36px; }
+  .compute-room__hint { max-width: 18ch; }
+}
+@media (max-width: 760px) {
+  .compute-room svg { width: 20px; height: 20px; }
+  .compute-dock { gap: 2px; padding: 4px; bottom: calc(11px + env(safe-area-inset-bottom)); }
+  .compute-dock button { font-size: 13px; padding: 0 12px; gap: 6px; }
+  .compute-dock .compute-dock__return { width: 36px; }
+}
+@media (max-width: 610px) {
+  .compute-choice h2 { font-size: clamp(28px, 7.6cqw, 40px); }
+  .compute-room { gap: 10px; }
+  .compute-room__label {
+    flex-direction: column;
+    text-align: center;
+    gap: 15px;
+    border: 0;
+    flex: 1;
+  }
+  .compute-room strong { font-size: clamp(17px, 4.5cqw, 24px); line-height: 1.1; }
+  .compute-room__hint { font-size: 13px; text-wrap: balance; }
+}
+@media (max-width: 425px) {
+  .compute-dock button { font-size: 12px; padding-inline: 9px; }
+  .compute-dock [data-audience] svg { display: none; }
+}
+@media (max-width: 355px) {
+  .compute-dock button { padding-inline: 6px; }
+  .compute-room__label { width: 100%; }
+  .compute-room strong { font-size: 15px; }
+  .compute-room__hint { font-size: 12px; }
+}
