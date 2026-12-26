@@ -26,7 +26,7 @@
   </section>
 
   <section class="compute-section section-shell compute-network" id="network" aria-label="{{ $c.network.label }}">
-    <p class="section-index">{{ $c.network.index }}</p>
+    {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
     <div class="compute-network__lines">
       {{ range $c.network.lines }}
       <div class="compute-network__line">
@@ -39,14 +39,13 @@
 
   <section class="compute-section section-shell compute-security" id="security" aria-labelledby="security-title">
     <div class="compute-security__intro">
-      <p class="section-index">{{ $c.security.index }}</p>
+      {{ partial "compute/section-index.html" (dict "id" "security" "label" $c.security.index) }}
       <h2 class="section-heading" id="security-title">{{ $c.security.heading }}<br><em>{{ $c.security.emphasis }}</em></h2>
       <p class="section-lede">{{ $c.security.description }}</p>
     </div>
     <div class="compute-security__grid">
       {{ range $c.security.points }}
-      <article class="compute-security__card">
-        <div class="compute-security__card-top"><span>{{ .number }} / {{ .label }}</span></div>
+      <article class="compute-security__card" id="security-{{ .number }}">
         <div class="compute-security__visual" aria-hidden="true">
           <img class="compute-security__art" src="{{ .image | relURL }}" width="768" height="647" alt="" loading="lazy" decoding="async">
         </div>
@@ -58,7 +57,7 @@
   </section>
 
   <section class="compute-section section-shell compute-control" id="resources" aria-labelledby="control-title" data-resource-demo>
-    <div class="compute-section__intro"><p class="section-index">{{ $c.control.index }}</p><h2 class="section-heading" id="control-title">{{ $c.control.heading }}<br><em>{{ $c.control.emphasis }}</em></h2><p class="section-lede">{{ $c.control.description }}</p></div>
+    <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "resources" "label" $c.control.index) }}<h2 class="section-heading" id="control-title">{{ $c.control.heading }}<br><em>{{ $c.control.emphasis }}</em></h2><p class="section-lede">{{ $c.control.description }}</p></div>
     <div class="compute-control__layout">
       <div class="chart-panel compute-policy" data-policy data-active="true">
         <div class="chart-panel__header compute-policy__top"><span class="chart-panel__label">{{ $c.control.chart_label }}</span><span class="chart-panel__label" data-resource-state data-active="{{ $c.control.active_state }}" data-idle="{{ $c.control.idle_state }}">{{ $c.control.active_state }}</span></div>
@@ -80,12 +79,12 @@
   </section>
 
   <section class="compute-section section-shell compute-applications" id="applications" aria-labelledby="applications-title">
-    <div class="compute-section__intro"><p class="section-index">{{ $c.applications.index }}</p><h2 class="section-heading" id="applications-title">{{ $c.applications.heading }}<br><em>{{ $c.applications.emphasis }}</em></h2><p class="section-lede">{{ $c.applications.description }}</p></div>
+    <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "applications" "label" $c.applications.index) }}<h2 class="section-heading" id="applications-title">{{ $c.applications.heading }}<br><em>{{ $c.applications.emphasis }}</em></h2><p class="section-lede">{{ $c.applications.description }}</p></div>
     <section class="site-card compute-pool" id="pool" aria-labelledby="pool-title" data-ci-scene data-stage="done"
       data-vm-select="{{ $c.demo.vm_select }}" data-vm-create="{{ $c.demo.vm_create }}"
       data-vm-run="{{ $c.demo.vm_run }}" data-vm-clean="{{ $c.demo.vm_clean }}" data-vm-done="{{ $c.demo.vm_done }}">
       <div class="compute-pool__intro">
-        <p class="eyebrow">{{ $c.demo.eyebrow }}</p><h3 id="pool-title" class="card-heading">{{ $c.demo.label }}</h3><p class="section-lede">{{ $c.demo.description }}</p>
+        {{ partial "compute/section-index.html" (dict "id" "pool" "label" $c.demo.eyebrow) }}<h3 id="pool-title" class="card-heading">{{ $c.demo.label }}</h3><p class="section-lede">{{ $c.demo.description }}</p>
       </div>
       <div class="compute-ci-flow" data-ci-flow>
         <svg class="compute-ci-wires" aria-hidden="true" data-ci-wires><path data-ci-input></path>{{ range $c.demo.hosts }}<path data-ci-route class="{{ if .busy }}compute-ci-wires__busy{{ end }}"></path>{{ end }}</svg>
@@ -119,7 +118,7 @@
     </section>
 
     <section class="compute-economics" id="economics" aria-labelledby="economics-title">
-      <div class="compute-section__intro"><p class="section-index">{{ $c.economics.index }}</p><h3 class="section-heading" id="economics-title">{{ $c.economics.heading }}<br><em>{{ $c.economics.emphasis }}</em></h3><p class="section-lede">{{ $c.economics.description }}</p></div>
+      <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "economics" "label" $c.economics.index) }}<h3 class="section-heading" id="economics-title">{{ $c.economics.heading }}<br><em>{{ $c.economics.emphasis }}</em></h3><p class="section-lede">{{ $c.economics.description }}</p></div>
       <div class="chart-panel compute-cost" data-cost>
         <div class="compute-cost__rented">
           <h4 class="card-heading">{{ $c.economics.hosted }}</h4>
@@ -142,7 +141,7 @@
       <span class="compute-branch__outline" hidden></span>
     </div>
     <section class="site-card compute-section section-shell compute-team" id="team" aria-labelledby="team-title">
-      <div class="compute-team__copy"><p class="section-index">{{ $c.team.index }}</p><h2 class="section-heading" id="team-title">{{ $c.team.heading }}<br><em>{{ $c.team.emphasis }}</em></h2><p class="section-lede">{{ $c.team.description }}</p><span class="compute-team__note">{{ partial "compute/icon.html" "shield" }}{{ $c.team.note }}</span></div>
+      <div class="compute-team__copy">{{ partial "compute/section-index.html" (dict "id" "team" "label" $c.team.index) }}<h2 class="section-heading" id="team-title">{{ $c.team.heading }}<br><em>{{ $c.team.emphasis }}</em></h2><p class="section-lede">{{ $c.team.description }}</p><span class="compute-team__note">{{ partial "compute/icon.html" "shield" }}{{ $c.team.note }}</span></div>
       <div class="compute-team__diagram">
         <p class="eyebrow">{{ $c.team.members }}</p>
         <div class="compute-team__people">{{ range $c.team.roles }}<span>{{ . }}</span>{{ end }}</div>
@@ -157,26 +156,45 @@
 
     {{ partial "compute/estimate.html" $c }}
 
-    <section class="compute-section section-shell compute-pricing" id="pricing" aria-labelledby="pricing-title" data-pricing data-month="{{ $c.pricing.month }}" data-year="{{ $c.pricing.year }}" data-monthly-status="{{ $c.pricing.billing_monthly }}" data-yearly-status="{{ $c.pricing.billing_yearly }}" data-yearly-savings="{{ $c.pricing.yearly_savings }}" data-organization-copy="{{ $c.pricing.organization_intro | jsonify }}">
-      <div class="compute-section__intro"><p class="section-index compute-step">{{ $c.pricing.index }}</p><h2 class="section-heading" id="pricing-title"><span data-pricing-copy="heading">{{ $c.pricing.heading }}</span><br><em data-pricing-copy="emphasis">{{ $c.pricing.emphasis }}</em></h2><p class="section-lede" data-pricing-copy="description">{{ $c.pricing.description }}</p></div>
+    {{ $org := hugo.Data.compute.organization }}
+    {{ $orgIntro := $c.pricing.organization_intro }}
+    {{ $orgCopy := merge $orgIntro (dict "extra" (printf $orgIntro.extra $org.max_people $org.monthly $org.yearly)) }}
+    <section class="compute-section section-shell compute-pricing" id="pricing" aria-labelledby="pricing-title" data-pricing data-month="{{ $c.pricing.month }}" data-year="{{ $c.pricing.year }}" data-monthly-status="{{ $c.pricing.billing_monthly }}" data-yearly-status="{{ $c.pricing.billing_yearly }}" data-yearly-savings="{{ $c.pricing.yearly_savings }}" data-organization-copy="{{ $orgCopy | jsonify }}">
+      <span class="section-list-anchor" id="pricing-personal" aria-hidden="true"></span>
+      <span class="section-list-anchor" id="pricing-organization" aria-hidden="true"></span>
+      <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "pricing" "label" $c.pricing.index) }}<h2 class="section-heading" id="pricing-title"><span data-pricing-copy="heading">{{ $c.pricing.heading }}</span><br><em data-pricing-copy="emphasis">{{ $c.pricing.emphasis }}</em></h2><p class="section-lede" data-pricing-copy="description">{{ $c.pricing.description }}</p></div>
       <div class="compute-pricing__controls" data-pricing-controls hidden><div class="compute-segment" role="group" aria-label="{{ $c.pricing.period }}"><button type="button" data-period="monthly" aria-pressed="true">{{ $c.pricing.monthly }}</button><button type="button" data-period="yearly" aria-pressed="false">{{ $c.pricing.yearly }}</button></div></div>
       <p class="compute-pricing__status" data-billing-status aria-live="polite">{{ $c.pricing.billing_monthly }}</p>
       <div class="compute-plans" data-plans="personal">
         {{ range $c.pricing.plans }}<article class="site-card compute-plan{{ if .featured }} compute-plan--featured{{ end }}"><h3 class="card-heading">{{ .name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="{{ .monthly }}" data-yearly="{{ .yearly }}">${{ .monthly }}</strong><span data-price-period>{{ if eq .monthly "0" }}{{ $c.pricing.free }}{{ else }}{{ $c.pricing.month }}{{ end }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ if ne .monthly "0" }}{{ printf $c.pricing.yearly_hint .yearly }}{{ end }}</p><h4>{{ .count }}</h4></article>{{ end }}
       </div>
-      <div class="compute-plans compute-plans--team" data-plans="organization"><article class="site-card compute-plan compute-plan--featured"><h3 class="card-heading">{{ $c.pricing.team_name }}</h3><div class="compute-plan__price"><strong data-price data-monthly="1" data-yearly="10">$1</strong><span data-price-period>{{ $c.pricing.month }}</span></div><p class="compute-plan__annual" data-annual-hint>{{ printf $c.pricing.yearly_hint "10" }}</p><h4>{{ $c.pricing.team_count }}</h4><p>{{ $c.pricing.team_description }}</p></article><article class="site-card compute-plan compute-plan--enterprise"><h3 class="card-heading">{{ $c.pricing.enterprise_name }}</h3><strong class="compute-plan__custom">{{ $c.pricing.enterprise_price }}</strong><p>{{ $c.pricing.enterprise_description }}</p><a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech">contact@mutating.tech<span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a></article></div>
+      <div class="compute-plans compute-plans--team" data-plans="organization">
+        <article class="site-card compute-plan compute-plan--featured">
+          <h3 class="card-heading">{{ printf $c.pricing.team_name $org.max_people }}</h3>
+          <div class="compute-plan__price"><strong data-price data-monthly="{{ $org.monthly }}" data-yearly="{{ $org.yearly }}">${{ $org.monthly }}</strong><span data-price-period>{{ $c.pricing.month }}</span></div>
+          <p class="compute-plan__annual" data-annual-hint>{{ printf $c.pricing.yearly_hint $org.yearly }}</p>
+          <h4>{{ $c.pricing.team_count }}</h4><p>{{ $c.pricing.team_description }}</p>
+        </article>
+        <article class="site-card compute-plan compute-plan--enterprise">
+          <h3 class="card-heading">{{ printf $c.pricing.enterprise_name $org.max_people }}</h3>
+          <strong class="compute-plan__custom">{{ $c.pricing.enterprise_price }}</strong>
+          <p>{{ $c.pricing.enterprise_description }}</p>
+          <a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech">contact@mutating.tech<span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a>
+        </article>
+      </div>
       <div class="compute-pricing__footer"><p class="compute-fineprint" data-pricing-copy="extra">{{ $c.pricing.extra }}</p><a class="button button--primary" href="https://platform.mutating.tech/">{{ $c.pricing.action }}{{ partial "tmc-ui/enter-icon.html" . }}</a></div>
     </section>
   </div>
 
+  {{ partial "compute/electricity.html" $c }}
+
   <section class="compute-section section-shell compute-download" id="download" aria-labelledby="download-title">
-    <div class="compute-section__intro"><p class="section-index compute-step">{{ $c.download.index }}</p><h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
+    <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "download" "label" $c.download.index) }}<h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
     {{ partial "compute/platforms.html" . }}
-    <p class="compute-fineprint">{{ $c.download.note }}</p>
   </section>
 
   <section class="compute-section section-shell compute-faq" id="faq" aria-labelledby="faq-title">
-    <div class="compute-faq__intro"><p class="section-index compute-step">{{ $c.faq.index }}</p><h2 class="section-heading" id="faq-title">{{ $c.faq.heading }}</h2></div>
+    <div class="compute-faq__intro">{{ partial "compute/section-index.html" (dict "id" "faq" "label" $c.faq.index) }}<h2 class="section-heading" id="faq-title">{{ $c.faq.heading }}</h2></div>
     <div class="compute-faq__grid">
       {{ range $i, $item := $c.faq.items }}
       <details class="compute-faq__item" name="compute-faq">

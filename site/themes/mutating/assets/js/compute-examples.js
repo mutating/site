@@ -20,31 +20,37 @@ function initOffice(office, updateRangeProgress) {
   updateOffice();
 }
 
-function initEstimate(estimate, locale) {
+function initEstimate(root, locale) {
+  const estimate = root.querySelector('#calculator');
   const plans = estimate.querySelectorAll('[data-devices]');
   const seeds = estimate.querySelectorAll('.compute-ledger__seeds span');
-  const usage = estimate.querySelector('#compute-kwh');
-  const rate = estimate.querySelector('#compute-rate');
-  const total = estimate.querySelector('output');
+  const power = root.querySelector('[data-power-fields]');
+  const usage = power.querySelector('#compute-kwh');
+  const rate = power.querySelector('#compute-rate');
+  const total = power.querySelector('output');
+  const label = power.querySelector('[data-personal-label]');
+  const powerOnly = label.textContent;
   const unit = Number(estimate.dataset.unit);
   const free = Number(plans[0].dataset.devices);
   const whole = new Intl.NumberFormat(locale);
   const fraction = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = value => '$' + (Number.isInteger(value) ? whole : fraction).format(value);
-  let fee;
 
   function updatePower() {
+    const bundle = estimate.hidden ? null : estimate.querySelector('[data-devices][aria-pressed="true"]');
+    const fee = bundle ? Number(bundle.dataset.fee) : 0;
     const kwh = usage.valueAsNumber;
     const price = rate.valueAsNumber;
     const amount = fee + kwh * price;
     const valid = kwh >= 0 && price >= 0 && Number.isFinite(amount);
+    label.textContent = bundle ? label.dataset.personalLabel.replace('%s', bundle.textContent) : powerOnly;
     total.classList.toggle('is-invalid', !valid);
     total.textContent = valid ? `${money(amount)} ${total.dataset.month}` : total.dataset.invalid;
   }
 
   function select(plan) {
     const count = Number(plan.dataset.devices);
-    fee = Number(plan.dataset.fee);
+    const fee = Number(plan.dataset.fee);
     const extra = count - free;
     const subtotal = extra * unit;
     const discount = subtotal - fee;
@@ -59,12 +65,14 @@ function initEstimate(estimate, locale) {
   }
 
   plans.forEach(button => button.addEventListener('click', () => select(button)));
+  root.addEventListener('compute:pool', updatePower);
   usage.addEventListener('input', updatePower);
   rate.addEventListener('input', updatePower);
   select(estimate.querySelector('[aria-pressed="true"]'));
+  power.hidden = false;
 }
 
 export function initComputeExamples(root, locale, updateRangeProgress) {
   initOffice(root.querySelector('.compute-office'), updateRangeProgress);
-  initEstimate(root.querySelector('[data-estimate]'), locale);
+  initEstimate(root, locale);
 }

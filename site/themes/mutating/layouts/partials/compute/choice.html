@@ -1,15 +1,19 @@
+{{- $art := hugo.Data.compute.rooms -}}
 {{- $pools := slice
-    (dict "key" "personal" "name" .personal "hint" .personal_hint "sections" "calculator electricity pricing")
+    (dict "key" "personal" "name" .personal "hint" .personal_hint "sections" "calculator pricing")
     (dict "key" "organization" "name" .organization "hint" .organization_hint "sections" "team office pricing")
 -}}
 <section class="compute-section section-shell compute-choice" id="selection" aria-labelledby="selection-title" hidden>
-  <p class="section-index compute-step">{{ .index }}</p>
+  {{ partial "compute/section-index.html" (dict "id" "selection" "label" .index) }}
   <h2 id="selection-title">{{ .heading }}</h2>
   <div class="compute-rooms">
     {{ range $pools }}
       <button class="compute-room" type="button" data-pick="{{ .key }}" aria-pressed="false" aria-controls="{{ .sections }}">
         <span class="compute-room__scene">
-          <img src="{{ "compute-rooms.webp" | relURL }}" alt="" width="2172" height="724" loading="lazy" decoding="async" draggable="false">
+          <img src="{{ "compute-rooms.webp" | relURL }}" alt="" width="{{ $art.width }}" height="{{ $art.height }}" loading="lazy" decoding="async" draggable="false">
+          <svg viewBox="0 0 {{ div $art.width 2 }} {{ $art.height }}" preserveAspectRatio="none" fill="none" aria-hidden="true">
+            <path d="{{ index $art.paths .key }}"/>
+          </svg>
         </span>
         <span class="compute-room__label">
           <span><strong>{{ .name }}</strong><span class="compute-room__hint">{{ .hint }}</span></span>

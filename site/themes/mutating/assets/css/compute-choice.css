@@ -1,10 +1,12 @@
-/* Only visible sections take a number after the four shared topics. */
+/* Keep the static page numbered when JavaScript is unavailable. */
 .compute {
-  counter-reset: compute-step 4;
+  counter-reset: compute-step;
   --compute-branch-line: color-mix(in srgb, var(--hot) 24%, transparent);
 }
-.compute-choice, .compute-pricing, .compute-download, .compute-faq { counter-increment: compute-step; }
-.compute-step::before { content: counter(compute-step, decimal-leading-zero) " / "; }
+.compute section[id] { counter-increment: compute-step; }
+.compute-step:empty::before { content: counter(compute-step, decimal-leading-zero); }
+.compute-choice > .section-index { margin-inline: auto; }
+.compute-office > .section-index { text-wrap: balance; }
 html:has(.compute[data-opening]) { overflow-anchor: none; scroll-behavior: auto; }
 .compute-pricing__controls { justify-content: flex-end; }
 .compute-choice {
@@ -49,8 +51,9 @@ html:has(.compute[data-opening]) { overflow-anchor: none; scroll-behavior: auto;
   gap: 1.7cqw;
   border-radius: 22px;
   text-align: left;
+  pointer-events: none;
 }
-/* Both buttons crop the same miniature so the whole room is clickable. */
+/* Crop the artwork and its invisible, alpha-derived hit area identically. */
 .compute-room__scene {
   position: relative;
   width: calc(100% + .5px);
@@ -58,17 +61,21 @@ html:has(.compute[data-opening]) { overflow-anchor: none; scroll-behavior: auto;
   overflow: hidden;
   transition: opacity .28s ease;
 }
-.compute-room__scene img {
+.compute-room__scene img,
+.compute-room__scene svg {
   position: absolute;
   inset: 0 auto auto 0;
-  width: 200%;
+  width: 100%;
   height: 100%;
   max-width: none;
   pointer-events: none;
 }
+.compute-room__scene img { width: 200%; }
 .compute-room:last-child img { left: auto; right: 0; }
+.compute-room__scene path { pointer-events: fill; }
+.compute-room__label > span { pointer-events: auto; }
 @media (hover: hover) {
-  .compute-rooms:has(.compute-room:hover) .compute-room:not(:hover) .compute-room__scene {
+  .compute-rooms:has(.compute-room__scene:hover) .compute-room__scene:not(:hover) {
     opacity: .56;
   }
 }
@@ -110,7 +117,7 @@ html:has(.compute[data-opening]) { overflow-anchor: none; scroll-behavior: auto;
   will-change: transform;
   transition: transform .27s cubic-bezier(.28,.36,.24,1);
 }
-.compute-room svg, .compute-dock svg {
+.compute-room__arrow svg, .compute-dock svg {
   width: 24px;
   height: 24px;
   fill: none;
@@ -210,7 +217,7 @@ html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92p
 
 /* The pulse stays anchored to the room while a panel folds or unfolds. */
 .compute[data-opening] .compute-choice { z-index: 2; }
-.compute[data-opening="initial"] .compute-download { position: relative; pointer-events: none; counter-increment: none; }
+.compute[data-opening="initial"] .compute-power { position: relative; pointer-events: none; }
 .compute [data-unfolding] { position: relative; z-index: 1; will-change: clip-path; }
 .compute-pulse {
   position: absolute;
@@ -265,7 +272,7 @@ html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92p
   .compute-room__hint { max-width: 18ch; }
 }
 @media (max-width: 760px) {
-  .compute-room svg { width: 20px; height: 20px; }
+  .compute-room__arrow svg { width: 20px; height: 20px; }
   .compute-dock { gap: 2px; padding: 4px; bottom: calc(11px + env(safe-area-inset-bottom)); }
   .compute-dock button { font-size: 13px; padding: 0 12px; gap: 6px; }
   .compute-dock .compute-dock__return { width: 36px; }
