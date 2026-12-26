@@ -1,8 +1,7 @@
-"""Atomically publish static download pages, the signed policy and immutable files."""
+"""Publish signed release metadata and static pages. Installers stay in object storage."""
 
 import base64
 import fcntl
-import hashlib
 import html
 import json
 import os
@@ -19,6 +18,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 ROOT = Path("/opt/mutating/compute")
 SITE = Path("/var/www/mutating.tech")
 KEY = Path(__file__).with_name("compute.pub")
+DELIVERY = json.loads(Path(__file__).with_name("compute-cdn.json").read_bytes())
+CDN = DELIVERY["cdn"]
 SLOT = re.compile(
     r'<div data-compute-release=["\x27]?([a-z0-9-]+)["\x27]?><p>.*?</p></div>',
     re.DOTALL,
@@ -26,8 +27,8 @@ SLOT = re.compile(
 EMPTY = {"schema": 1, "build": 0}
 
 
-def signed(path, key):
-    data = json.loads(path.read_bytes())
+def signed(payload, key):
+    data = json.loads(payload)
     if data != EMPTY:
         body = dict(data)
         signature = base64.b64decode(body.pop("signature"), validate=True)
@@ -35,7 +36,23 @@ def signed(path, key):
         public.verify(signature, json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
         if data["schema"] != 1 or not data["releases"]:
             raise ValueError("Invalid compute manifest")
+        # Build 101 predates the signed CDN field. Do not change its signed bytes.
+        if data.get("cdn", CDN if data["build"] == 101 else None) != CDN:
+            raise ValueError("Unexpected Compute CDN")
     return data
+
+
+def fetch():
+    # Read the small, mutable pointer from S3, outside the installer CDN cache.
+    url = DELIVERY["manifest"]
+    with urlopen(url, timeout=15) as response:
+        if response.status != 200 or response.url != url:
+            raise ValueError("Unexpected S3 catalog response")
+        return response.read(1024 * 1024)
+
+
+def download_url(item):
+    return f"{CDN}/compute-releases/{item['sha256']}/{item['name']}"
 
 
 def download_block(row, ru):
@@ -49,7 +66,7 @@ def download_block(row, ru):
         ext = Path(name).suffix[1:].upper()
         size = item["size"] / (1024 * 1024)
         output.append(
-            f'<div class="agent-file"><a href="/compute-releases/{name}" download>'
+            f'<div class="agent-file"><a href="{download_url(item)}" download>'
             f'{action} · {arch}<span aria-hidden="true">↓</span></a>'
             f"<small>{ext} · {size:.1f} {units}</small>"
             "<details><summary>SHA-256</summary>"
@@ -80,13 +97,14 @@ def render(site, target, data):
         raise ValueError(f"Missing static pages for {sorted(channels.keys() - seen)}")
 
 
-def probe(stage, item):
-    url = f"https://mutating.tech/compute-check/{stage.name}/{item['name']}"
+def probe(item):
+    url = download_url(item)
     with urlopen(Request(url, method="HEAD"), timeout=45) as response:
         if (
             response.status != 200
             or response.url != url
-            or int(response.headers["Content-Length"]) != item["size"]
+            or response.headers.get("Content-Length") != str(item["size"])
+            or response.headers.get("Content-Encoding", "identity") != "identity"
         ):
             raise ValueError(f"Public file check failed for {item['name']}")
 
@@ -96,6 +114,8 @@ def validate_name(item, latest):
     expected = f"compute-{latest}-{item['arch']}"
     if not re.fullmatch(r"compute-[a-z0-9.-]+\.[a-z0-9]+", name) or Path(name).stem != expected:
         raise ValueError("Unsafe or inconsistent artifact name")
+    if not re.fullmatch("[0-9a-f]{64}", item["sha256"]) or item["size"] <= 0:
+        raise ValueError("Invalid artifact digest or size")
     return name
 
 
@@ -117,6 +137,7 @@ def validate_change(data, old):
             continue
         if (
             row["latest"] != data["version"] + "-" + key
+            or row["build"] != data["build"]
             or not row["files"]
             or row["severity"] not in ("normal", "critical", "emergency")
         ):
@@ -148,47 +169,45 @@ def sync_site(source, destination, *, prune=False):
     )
 
 
-def publish(incoming=None, *, root=ROOT, site=SITE, key=KEY, check=probe, sync_from=None):
+def publish(payload=None, *, root=ROOT, site=SITE, key=KEY, check=probe, sync_from=None):
     with (root / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         live = root / "live"
         old = live.resolve(strict=True)
         if old.parent != root or not old.name.startswith("set-"):
             raise ValueError("Unexpected publication path")
-        before = signed(old / "public/manifest.json", key)
-        data = before if incoming is None else signed(incoming / "manifest.json", key)
-        if incoming is not None and data != before:
+        before = signed((old / "public/manifest.json").read_bytes(), key)
+        data = before if payload is None else signed(payload, key)
+        legacy = any((old / "public").glob("compute-*"))
+        if data != before:
             validate_change(data, before)
+        elif payload is not None and not legacy:
+            return  # No new catalog. A timer tick must not rebuild the site.
+        names = set()
+        for row in data.get("releases", {}).values():
+            for item in row["files"]:
+                name = validate_name(item, row["latest"])
+                if name in names:
+                    raise ValueError("Duplicate artifact")
+                names.add(name)
+                if payload is not None:
+                    check(item)
+
         stage = root / ("set-" + uuid4().hex)
         public = stage / "public"
         public.mkdir(parents=True)
         try:
-            names = set()
-            for channel, row in data.get("releases", {}).items():
-                changed = row != before.get("releases", {}).get(channel)
-                for item in row["files"]:
-                    name = validate_name(item, row["latest"])
-                    if name in names:
-                        raise ValueError("Duplicate artifact")
-                    names.add(name)
-                    uploaded = incoming is not None and (incoming / name).exists()
-                    source = (incoming if changed or uploaded else old / "public") / name
-                    if (
-                        not source.is_file()
-                        or source.is_symlink()
-                        or source.stat().st_size != item["size"]
-                    ):
-                        raise ValueError(f"Missing or truncated artifact: {name}")
-                    if incoming is not None:
-                        with source.open("rb") as stream:
-                            if hashlib.file_digest(stream, "sha256").hexdigest() != item["sha256"]:
-                                raise ValueError(f"Digest mismatch: {name}")
-                    os.link(source, public / name)
-                    if incoming is not None:
-                        check(stage, item)
-            render(sync_from or site, stage / "pages", data)
+            pages = stage / "pages"
+            render(sync_from or site, pages, data)
             if sync_from is not None:
                 sync_site(sync_from, site)
+            if legacy and payload is None:
+                # A site deployment can precede the one-time nginx migration.
+                # Only a verified pull may retire that original set.
+                sync_site(pages, old / "pages", prune=True)
+                if sync_from is not None:
+                    sync_site(sync_from, site, prune=True)
+                return
             (public / "manifest.json").write_text(
                 json.dumps(data, sort_keys=True, separators=(",", ":"))
             )
@@ -199,7 +218,7 @@ def publish(incoming=None, *, root=ROOT, site=SITE, key=KEY, check=probe, sync_f
         finally:
             if live.resolve() != stage:
                 shutil.rmtree(stage)
-        # Delete superseded packages, also reclaim interrupted staging directories.
+        # Retire the previous set only after the atomic switch.
         for directory in root.glob("set-*"):
             if directory != stage:
                 shutil.rmtree(directory)
@@ -211,5 +230,9 @@ if __name__ == "__main__":
     os.umask(0o022)
     if sys.argv[1] == "--sync":
         publish(sync_from=Path(sys.argv[2]), site=Path(sys.argv[3]))
+    elif sys.argv[1:] == ["--pull"]:
+        publish(fetch())
+    elif sys.argv[1:] == ["--refresh"]:
+        publish()
     else:
-        publish(None if sys.argv[1] == "--refresh" else Path(sys.argv[1]))
+        sys.exit("Expected --pull, --refresh or --sync SOURCE DESTINATION")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new Compute release catalog
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

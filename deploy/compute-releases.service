@@ -1,0 +1,16 @@
+[Unit]
+Description=Refresh signed Compute release metadata from Beget
+After=network-online.target
+
+[Service]
+Type=oneshot
+User={{ deploy_user }}
+WorkingDirectory=/opt/mutating/current
+ExecStart=/opt/mutating/current/platform/api/.venv/bin/python /opt/mutating/current/deploy/compute_release.py --pull
+TimeoutStartSec=5min
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/mutating/compute

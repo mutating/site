@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+from fastapi import HTTPException, Request, Response
+
 from throng_api.transport import ProtocolError
 
 # A transient catalog outage suspends dispatch without changing the session's capacity.
@@ -82,3 +84,20 @@ def check_agent_version(request):
     if error := rejection(request, level):
         raise error
     return level
+
+
+def legacy_download(request: Request, name: str):
+    """Agents 0.1.0 expect a 200 at the old URL. Only nginx streams installer bytes."""
+    manifest = request.app.state.settings.agent_release_manifest
+    if not manifest or not re.fullmatch(r"compute-[a-z0-9.-]+\.[a-z0-9]+", name):
+        raise HTTPException(404)
+    try:
+        rows = json.loads(manifest.read_bytes()).get("releases", {}).values()
+        for row in rows:
+            for item in row["files"]:
+                if item["name"] == name and re.fullmatch("[0-9a-f]{64}", item["sha256"]):
+                    path = f"/compute-releases/{item['sha256']}/{name}"
+                    return Response(headers={"X-Accel-Redirect": path})
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise HTTPException(503) from error
+    raise HTTPException(404)

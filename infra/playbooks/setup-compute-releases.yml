@@ -6,11 +6,26 @@
   vars:
     deploy_user: user
     directory: /opt/mutating/compute
+    compute_cdn: "{{ (lookup('file', playbook_dir + '/../../deploy/compute-cdn.json') | from_json).cdn }}"
+    compute_resolvers: "{{ ansible_facts.dns.nameservers | select('match', '^[0-9.]+$') | join(' ') }}"
+    snippet: /etc/nginx/snippets/compute-downloads.conf
     site_config: /etc/nginx/sites-available/mutating.tech-tls
     ansible_ssh_common_args: >-
       -o StrictHostKeyChecking=yes -o HostKeyAlias=mutating-production
       -o UserKnownHostsFile="{{ playbook_dir }}/../../deploy/known_hosts"
   tasks:
+    - name: Read the system DNS resolvers for the CDN
+      ansible.builtin.setup:
+        filter: ansible_dns
+    - name: Read the installed delivery configuration
+      ansible.builtin.slurp:
+        src: /opt/mutating/current/deploy/compute-cdn.json
+      register: delivery
+    - name: Require a matching site deployment and resolver
+      ansible.builtin.assert:
+        that:
+          - compute_resolvers | length > 0
+          - (delivery.content | b64decode | from_json).cdn == compute_cdn
     - name: Prepare the publication root outside the Hugo deployment
       ansible.builtin.file:
         path: "{{ directory }}"
@@ -40,11 +55,10 @@
             dest: "{{ directory }}/live"
             owner: "{{ deploy_user }}"
             state: link
-    - name: Install static routes
-      ansible.builtin.copy:
-        src: ../../deploy/compute-downloads.nginx
-        dest: /etc/nginx/snippets/compute-downloads.conf
-        mode: '0644'
+    - name: Read the current public catalog for compatibility probes
+      ansible.builtin.slurp:
+        src: "{{ directory }}/live/public/manifest.json"
+      register: published
     - name: Include download routes before general asset locations
       ansible.builtin.lineinfile:
         path: "{{ site_config }}"
@@ -52,14 +66,83 @@
         line: '    include /etc/nginx/snippets/compute-downloads*.conf;'
         insertbefore: '^\s*location / \{'
         backup: true
-    - ansible.builtin.command: nginx -t
-      changed_when: false
-    - ansible.builtin.service:
-        name: nginx
-        state: reloaded
+    - name: Migrate download routes without losing the old endpoints
+      block:
+        - name: Install the CDN compatibility route
+          ansible.builtin.template:
+            src: ../../deploy/compute-downloads.nginx
+            dest: "{{ snippet }}"
+            mode: '0644'
+            backup: true
+          register: routes
+        - ansible.builtin.command: nginx -t
+          changed_when: false
+        - ansible.builtin.service:
+            name: nginx
+            state: reloaded
+        - name: Check every old URL through nginx before retiring any VPS files
+          vars:
+            catalog: "{{ published.content | b64decode | from_json }}"
+          ansible.builtin.command:
+            argv:
+              - curl
+              - -q
+              - -fsSI
+              - --max-time
+              - '45'
+              - --resolve
+              - mutating.tech:443:127.0.0.1
+              - "https://mutating.tech/compute-releases/{{ item.name }}"
+          loop: "{{ catalog.get('releases', {}).values() | map(attribute='files') | flatten }}"
+          loop_control:
+            label: "{{ item.name }}"
+          register: probe
+          changed_when: false
+          retries: 3
+          delay: 2
+          until:
+            - probe.rc == 0
+            - probe.stdout is search('HTTP/[^ ]+ 200')
+            - "'x-compute-delivery: cdn' in (probe.stdout | lower)"
+            - "('content-length: ' ~ item.size) in (probe.stdout | lower).splitlines()"
+      rescue:
+        - name: Restore previous routes
+          ansible.builtin.copy:
+            src: "{{ routes.backup_file }}"
+            dest: "{{ snippet }}"
+            remote_src: true
+            mode: '0644'
+          when: routes.backup_file is defined
+        - name: Remove an invalid first installation
+          ansible.builtin.file:
+            path: "{{ snippet }}"
+            state: absent
+          when: routes is changed and routes.backup_file is not defined
+        - ansible.builtin.service:
+            name: nginx
+            state: reloaded
+        - ansible.builtin.fail:
+            msg: Failed to verify CDN compatibility routes. The published set was retained.
     - name: Enable minimum version enforcement after the first publication
       ansible.builtin.lineinfile:
         path: /etc/throng/throng.env
         regexp: '^THRONG_AGENT_RELEASE_MANIFEST='
         line: "THRONG_AGENT_RELEASE_MANIFEST={{ directory }}/live/public/manifest.json"
       no_log: true
+
+    - name: Install the catalog refresh service and timer
+      ansible.builtin.template:
+        src: "../../deploy/compute-releases.{{ item }}"
+        dest: "/etc/systemd/system/compute-releases.{{ item }}"
+        mode: '0644'
+      loop: [service, timer]
+    - name: Verify the S3 catalog and activate metadata-only delivery
+      ansible.builtin.systemd_service:
+        name: compute-releases.service
+        daemon_reload: true
+        state: started
+    - name: Keep the signed catalog current
+      ansible.builtin.systemd_service:
+        name: compute-releases.timer
+        enabled: true
+        state: started

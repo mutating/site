@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from throng_api import (
     __version__,
     accounts,
+    agent_versions,
     agents,
     api_tokens,
     artifacts,
@@ -197,6 +198,13 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
                 "detail": "Conflict: duplicate value, referenced resource, or database constraint"
             },
         )
+
+    app.add_api_route(
+        "/compute-releases/{name}",
+        agent_versions.legacy_download,
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
 
     @app.get("/health/live", tags=["health"])
     async def live():

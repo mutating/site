@@ -3,14 +3,16 @@
 import base64
 import hashlib
 import json
-import os
 import shutil
 
 import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from fastapi.testclient import TestClient
 
 from deploy import compute_release as publisher
+from throng_api.app import create_app
+from throng_api.config import Settings
 
 
 def test_atomic_publish_and_refresh(tmp_path):
@@ -27,13 +29,12 @@ def test_atomic_publish_and_refresh(tmp_path):
     (initial / "manifest.json").write_text(json.dumps(publisher.EMPTY))
     checked = []
 
-    def check(stage, item):
-        checked.append((stage, item["name"]))
-        assert (stage / "public" / item["name"]).read_bytes() == item["name"].encode()
-        assert live.resolve() != stage
+    def check(item):
+        checked.append(item["name"])
+        assert not (live / "public" / item["name"]).exists()
 
-    def publish(folder=None, probe=check):
-        publisher.publish(folder, root=root, site=site, key=public, check=probe)
+    def publish(payload=None, probe=check):
+        publisher.publish(payload, root=root, site=site, key=public, check=probe)
 
     versions = {}
     for channel in ("test", "linux"):
@@ -43,23 +44,21 @@ def test_atomic_publish_and_refresh(tmp_path):
             path.write_text(f'<div data-compute-release="{channel}"><p>Soon</p></div>')
 
     def prepare(patch, targets):
-        folder = tmp_path / str(patch)
-        folder.mkdir()
         for name in targets:
             latest = f"0.1.{patch}-{name}"
             files = []
             for arch in ("arm64", "x64"):
-                path = folder / f"compute-{latest}-{arch}.zip"
-                path.write_bytes(path.name.encode())
+                name_on_disk = f"compute-{latest}-{arch}.zip"
                 files.append(
                     {
-                        "name": path.name,
+                        "name": name_on_disk,
                         "arch": arch,
-                        "size": path.stat().st_size,
-                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                        "size": len(name_on_disk),
+                        "sha256": hashlib.sha256(name_on_disk.encode()).hexdigest(),
                     }
                 )
             versions[name] = {
+                "build": 101 + patch,
                 "latest": latest,
                 "minimum": "0.0.0-" + name,
                 "emergency": "0.0.0-" + name,
@@ -72,10 +71,11 @@ def test_atomic_publish_and_refresh(tmp_path):
             "version": f"0.1.{patch}",
             "releases": versions,
         }
+        if patch:
+            data["cdn"] = publisher.CDN
         payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
         data["signature"] = base64.b64encode(key.sign(payload)).decode()
-        (folder / "manifest.json").write_text(json.dumps(data))
-        return folder
+        return json.dumps(data).encode()
 
     first = prepare(0, ["test", "linux"])
     publish(first)
@@ -85,30 +85,37 @@ def test_atomic_publish_and_refresh(tmp_path):
     assert russian.read_text().count("SHA-256") == 2
     assert "Download · x64" in (live / "pages/downloads/test/index.html").read_text()
     old = live.resolve()
-    linux = live / "public/compute-0.1.0-linux-arm64.zip"
-    original = linux.stat().st_ino
-    next_set = prepare(1, ["test"])
-    candidate = next_set / "compute-0.1.1-test-x64.zip"
-    candidate.write_bytes(b"x" * candidate.stat().st_size)
-    with pytest.raises(ValueError, match="Digest"):
-        publish(next_set)
-    candidate.write_bytes(candidate.name.encode())
+    assert list((live / "public").iterdir()) == [live / "public/manifest.json"]
+    item = versions["linux"]["files"][0]
+    address = f"{publisher.CDN}/compute-releases/{item['sha256']}/{item['name']}"
+    linux = live / "pages/downloads/linux/index.html"
+    assert address in linux.read_text()
+    publish(first)
+    assert live.resolve() == old and len(checked) == 4
+
+    # The new site can be deployed before nginx and the polling service.
+    legacy = live / "public" / item["name"]
+    legacy.touch()
+    if shutil.which("rsync"):
+        publish()
+        assert legacy.exists()
     with pytest.raises(OSError):
-        publish(next_set, lambda *_: (_ for _ in ()).throw(OSError("HTTP 503")))
+        publish(first, lambda item: (_ for _ in ()).throw(OSError("HTTP 503")))
+    assert legacy.exists()
+    publish(first, lambda item: None)
+    assert not legacy.exists() and not old.exists()
+    old = live.resolve()
+    next_set = prepare(1, ["test"])
+    with pytest.raises(OSError):
+        publish(next_set, lambda item: (_ for _ in ()).throw(OSError("HTTP 503")))
     assert live.resolve() == old
-    assert (live / "public/compute-0.1.0-test-x64.zip").exists()
+    assert "0.1.0-test" in russian.read_text()
     publish(next_set)
-    assert not old.exists() and not (live / "public/compute-0.1.0-test-x64.zip").exists()
-    assert linux.stat().st_ino == original and "0.1.1-test" in russian.read_text()
+    assert not old.exists() and "0.1.1-test" in russian.read_text()
+    assert address in linux.read_text()
+    assert list((live / "public").iterdir()) == [live / "public/manifest.json"]
     with pytest.raises(ValueError, match="Stale"):
         publish(first)
-    damaged = live / "public" / candidate.name
-    damaged.unlink()  # Keep the incoming retry independent of the damaged inode.
-    damaged.write_bytes(b"x" * candidate.stat().st_size)
-    with pytest.raises(ValueError, match="Digest"):
-        publish(prepare(2, ["linux"]))
-    publish(next_set)
-    assert damaged.read_bytes() == candidate.read_bytes()
     (site / "downloads/test/index.html").write_text(
         "<div data-compute-release=test><p>Soon</p></div>FAQ"
     )
@@ -125,10 +132,105 @@ def test_atomic_publish_and_refresh(tmp_path):
         publisher.publish(root=root, site=site, key=public, sync_from=source)
         assert (site / "new.css").is_file() and not (site / "obsolete.css").exists()
         assert "new.css" in (live / "pages/downloads/test/index.html").read_text()
-    third = prepare(3, ["test"])
-    data = json.loads((third / "manifest.json").read_text())
-    data["build"] += 1
-    (third / "manifest.json").write_text(json.dumps(data))
+    damaged = json.loads(prepare(2, ["test"]))
+    damaged["build"] += 1
     with pytest.raises(InvalidSignature):
-        publish(third)
-    assert os.path.samefile(live, next(root.glob("set-*")))
+        publish(json.dumps(damaged).encode())
+    assert list(root.glob("set-*")) == [live.resolve()]
+
+
+def test_legacy_update_route(tmp_path):
+    """Only signed filenames can reach the internal nginx proxy."""
+    manifest = tmp_path / "manifest.json"
+    settings = Settings(agent_release_manifest=manifest)
+    client = TestClient(create_app(settings))
+    name = "compute-0.1.1-test-arm64.zip"
+    path = f"/compute-releases/{name}"
+    assert client.get(path).status_code == 503
+    assert client.get("/compute-releases/not-a-package").status_code == 404
+    digest = "a" * 64
+    item = {"name": name, "sha256": digest}
+    manifest.write_text(json.dumps({"releases": {"test": {"files": [item]}}}))
+    for method in ("GET", "HEAD"):
+        response = client.request(method, path)
+        assert response.status_code == 200
+        assert response.headers["X-Accel-Redirect"] == f"/compute-releases/{digest}/{name}"
+        assert not response.content
+    assert client.get(path.replace("arm64", "x64")).status_code == 404
+    manifest.write_text(manifest.read_text().replace(digest, "../../private"))
+    assert client.get(path).status_code == 404
+    manifest.write_text(json.dumps(publisher.EMPTY))
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.skipif(not shutil.which("nginx"), reason="nginx required")
+def test_nginx_streams_legacy_downloads_without_redirects(tmp_path):
+    """Exercise the real nginx template against an isolated metadata service and CDN."""
+    import socket
+    import subprocess
+    import time
+    from pathlib import Path
+
+    import httpx
+
+    name = "compute-0.1.1-linux-arm64.deb"
+    path = f"/compute-releases/{name}"
+    target = f"/compute-releases/{'a' * 64}/{name}"
+    asset = tmp_path / target.lstrip("/")
+    asset.parent.mkdir(parents=True)
+    asset.write_bytes(b"abcdef")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    origin = f"http://127.0.0.1:{port}"
+    routes = Path(publisher.__file__).with_name("compute-downloads.nginx").read_text()
+    routes = (
+        routes.replace("http://127.0.0.1:8000", origin + "/lookup$uri")
+        .replace("{{ compute_resolvers }}", "127.0.0.1")
+        .replace("{{ compute_cdn }}", origin + "/cdn")
+        .replace(
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/ssl/cert.pem"
+            if Path("/etc/ssl/cert.pem").exists()
+            else "/etc/ssl/certs/ca-certificates.crt",
+        )
+    )
+    config = tmp_path / "nginx.conf"
+    config.write_text(f"""
+        daemon off;
+        master_process off;
+        pid nginx.pid;
+        error_log stderr;
+        events {{}}
+        http {{
+            access_log off;
+            server {{
+                listen 127.0.0.1:{port};
+                location = /lookup{path} {{ add_header X-Accel-Redirect {target}; return 200; }}
+                location = /cdn{target} {{ alias {asset}; }}
+                {routes}
+            }}
+        }}
+    """)
+    (tmp_path / "logs").mkdir()
+    server = subprocess.Popen(["nginx", "-p", str(tmp_path), "-c", str(config)])
+    try:
+        with httpx.Client(base_url=origin, trust_env=False) as client:
+            for _ in range(100):
+                assert server.poll() is None
+                try:
+                    result = client.head(path)
+                    break
+                except httpx.ConnectError:
+                    time.sleep(0.02)
+            else:
+                pytest.fail("nginx did not start")
+            assert result.status_code == 200 and result.headers["Content-Length"] == "6"
+            assert result.headers["X-Compute-Delivery"] == "cdn"
+            assert client.get(path).content == b"abcdef"
+            partial = client.get(path, headers={"Range": "bytes=1-3"})
+            assert partial.status_code == 206 and partial.content == b"bcd"
+            assert client.get(target).status_code == 404
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
