@@ -179,28 +179,20 @@ security:
     title: Disposable VM
     text: A clean environment for one job. Nothing remains after it.
     image: compute-security-vm.webp
-benchmarks:
-  index: 04 / PERFORMANCE
-  heading: Built-in benchmarks
-  emphasis: for comparing CPU performance.
-  description: Compare different computers on the same performance scale.
-  chart_label: Built-in benchmarks
-  single: One thread
-  multi: All cores
-  selector: Benchmark mode
-  chart_title: CPU performance
-  reference_label: Raspberry Pi 5 reference
-  reference: Raspberry Pi 5’s score in this test. 2 × pi is twice that score.
-  caption: Devices and results are illustrative.
-  nodes:
-  - Device A
-  - Device B
-  - Device C
+choice:
+  index: Choose a pool
+  heading: Who is this pool for?
+  personal: For myself
+  personal_hint: My devices and my jobs
+  organization: For an organization
+  organization_hint: One pool for the entire team
+  switch: Change pool type
+  back: Back to pool selection
 team:
-  index: 05 / ORGANIZATIONS
+  index: ORGANIZATIONS
   heading: Share compute resources
   emphasis: with colleagues.
-  description: Create an organization in Mutating Compute, connect devices and invite colleagues.
+  description: Connect your team’s computers to a shared pool. The more machines are idle, the more builds and tests you can run in parallel.
   note: Access to shared computers is by invitation only.
   members: Organization members
   pool: Shared computers
@@ -209,14 +201,14 @@ team:
   - Dev
   - Ops
 download:
-  index: 07 / AGENTS
+  index: AGENTS
   heading: Install the agent
   emphasis: on your devices.
   description: A background app for running jobs. Connect your device to your account or organization.
   button: Download for %s
   note: Choose your platform for installation instructions and system requirements.
 pricing:
-  index: 08 / PRICING
+  index: PRICING
   heading: Device subscriptions.
   emphasis: No charge per minute.
   description: All personal plans include 2 free devices. Bundle sizes include them.
@@ -225,9 +217,6 @@ pricing:
     emphasis: Per connected device.
     description: Every connected organization device is billed, including the first two.
     extra: $1/month or $10/year per organization device.
-  audience: Choose an account type
-  personal: Personal
-  organization: Organizations
   period: Choose a billing period
   monthly: Monthly
   yearly: Yearly
@@ -242,6 +231,8 @@ pricing:
   yearly_savings: Save %s per year
   plans:
   - name: 2 free devices
+    devices: 2
+    short_name: 2 devices
     monthly: '0'
     yearly: '0'
     count: 2 personal devices
@@ -250,11 +241,13 @@ pricing:
     yearly: '10'
     count: Each device after your first 2
   - name: 7 devices
+    devices: 7
     monthly: '4'
     yearly: '39'
     count: 2 free + 5 paid devices
     featured: true
   - name: 12 devices
+    devices: 12
     monthly: '7.50'
     yearly: '75'
     count: 2 free + 10 paid devices
@@ -265,7 +258,7 @@ pricing:
   enterprise_price: On request
   enterprise_description: Tell us your tasks and device count for a custom quote.
 faq:
-  index: 09 / QUESTIONS & ANSWERS
+  index: QUESTIONS & ANSWERS
   heading: Frequently asked questions.
   items:
   - question: Whose machines run my jobs?
@@ -290,11 +283,56 @@ faq:
     answer:
     - Independent parallel jobs that take long enough to justify VM setup and data transfer — for example, tests
       split in advance. Devices don’t combine CPU or memory into one VM.
+  - question: Why can it cost so little?
+    answer:
+    - You already own the processors and memory. The agent puts spare capacity to work, so you don’t have to rent it by the minute.
+    - We plan to use the same Rust core across macOS, Windows, Linux, Android and 64-bit Android TV boxes.
+  - question: Could my bill go up unexpectedly?
+    answer:
+    - Running more jobs doesn’t change your subscription price. Using only your devices incurs no cloud charges. We plan to offer optional cloud capacity billed separately. You’ll be able to leave it off.
+  - question: What can I save money on?
+    answer:
+    - For example, you can cut spending on rented CI runners. An available computer automatically picks up your GitHub Actions job. For long Python test runs, try [throngtest](https://github.com/mutating/throngtest) to distribute tests across workers.
+  - question: Do I need a subscription for development?
+    answer:
+    - No. With [throng](https://github.com/mutating/throng), you can debug commands locally in copies of your project directory. The [mutacomp](https://github.com/mutating/mutacomp) plugin connects to Compute. Use pools for batch processing and [benchset](https://github.com/mutating/benchset) results from the API to account for differences in device performance.
+  - question: Am I paying to rent out my computer?
+    answer:
+    - No. You pay to pool your own devices. We don’t rent them out to strangers, and we only accept jobs from trusted sources. Isolation can fail, so even your own jobs run in disposable VMs isolated from the host. Each VM is destroyed after its job finishes.
 closing:
   line: Run compute jobs
   emphasis: on your own computers.
 applications:
-  index: 06 / USE CASE
+  index: 04 / USE CASE
   heading: CI with GitHub Actions.
   emphasis: On your own hardware.
   description: Run builds and tests on your own devices and spend less on rented CI runners.
+office:
+  index: A workday in numbers / 60 people · 60 computers
+  heading: When should you
+  next: start a big build?
+  available: Available computers / Example
+  busy: Most people are at their desks. The pool can take individual CI jobs.
+  break: More computers are free to run tests in parallel.
+  quiet: There’s room for a large batch of builds and long-running calculations.
+  time: Office time
+  hint: Move the slider
+  caption: Each lit window represents an available computer. These numbers are illustrative. Actual capacity depends on your hardware and how your team uses it.
+estimate:
+  index: Calculator / Personal pool
+  heading: Price your hardware.
+  intro: Pick a bundle. Connect your first two devices for free, regardless of how powerful they are.
+  group: Devices in your personal pool
+  note: Only you can use your personal pool. After the first two free devices, the base rate is $1 per additional device per month.
+  receipt: Mutating Compute · Monthly estimate
+  free: First two
+  discount: Bundle discount
+  cloud: Cloud off
+  due: Total without cloud
+  energy: The full cost
+  question: What about electricity?
+  explanation: You still pay for power. Add the cost of the extra energy your devices use to your subscription to estimate your monthly expenses.
+  usage: Additional monthly usage, kWh
+  rate: Price per kWh, $
+  example: Estimate for the selected bundle without cloud
+  invalid: Enter non-negative numbers.

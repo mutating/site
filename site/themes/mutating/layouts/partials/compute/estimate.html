@@ -1,0 +1,47 @@
+{{- $plans := where .pricing.plans "devices" "ne" nil -}}
+{{- $unit := index (where .pricing.plans "devices" "eq" nil) 0 -}}
+{{- $month := .pricing.month -}}
+{{- with .estimate }}
+<div data-estimate data-unit="{{ $unit.monthly }}" hidden>
+  <section class="compute-section section-shell compute-example compute-example__pair compute-ledger" id="calculator" aria-labelledby="calculator-title">
+    <div>
+      <p class="section-index">{{ .index }}</p>
+      <h2 class="section-heading" id="calculator-title">{{ .heading }}</h2>
+      <p class="compute-example__text">{{ .intro }}</p>
+      <div class="compute-ledger__choices" role="group" aria-label="{{ .group }}">
+        {{ range $plans }}
+          <button type="button" data-devices="{{ .devices }}" data-fee="{{ .monthly }}" aria-pressed="{{ eq .devices 12 }}">{{ .short_name | default .name }}</button>
+        {{ end }}
+      </div>
+      <div class="compute-ledger__seeds" aria-hidden="true">
+        {{ range seq 12 }}<span></span>{{ end }}
+      </div>
+      <p class="compute-example__text">{{ .note }}</p>
+    </div>
+    <div class="compute-receipt" aria-live="polite" aria-atomic="true">
+      <p class="section-index">{{ .receipt }}</p>
+      <h3 class="card-heading"></h3>
+      <dl>
+        <div><dt>{{ .free }}</dt><dd>$0</dd></div>
+        <div><dt data-extra-count></dt><dd data-subtotal></dd></div>
+        <div><dt>{{ .discount }}</dt><dd data-discount></dd></div>
+        <div><dt>{{ .cloud }}</dt><dd>$0</dd></div>
+      </dl>
+      <p class="section-index">{{ .due }}</p>
+      <strong data-fee-total></strong>
+    </div>
+  </section>
+  <section class="compute-section section-shell compute-example compute-example__pair compute-power" id="electricity" aria-labelledby="electricity-title">
+    <div>
+      <p class="section-index">{{ .energy }}</p>
+      <h2 class="section-heading" id="electricity-title">{{ .question }}</h2>
+      <p class="compute-example__text">{{ .explanation }}</p>
+      <label>{{ .usage }}<input type="number" inputmode="decimal" min="0" step="any" value="25" id="compute-kwh"></label>
+      <label>{{ .rate }}<input type="number" inputmode="decimal" min="0" step="any" value="0.12" id="compute-rate"></label>
+      <p class="compute-example__text">{{ .example }}</p>
+      <output class="compute-example__value" for="compute-kwh compute-rate" data-month="{{ $month }}" data-invalid="{{ .invalid }}"></output>
+    </div>
+    <img src="{{ "compute-electricity.webp" | relURL }}" alt="" width="1220" height="1220" loading="lazy" decoding="async">
+  </section>
+</div>
+{{ end }}

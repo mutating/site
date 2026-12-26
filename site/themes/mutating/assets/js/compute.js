@@ -1,3 +1,5 @@
+import { initComputeChoice } from "./compute-choice.js";
+import { initComputeExamples } from "./compute-examples.js";
 import { initComputeGlobe } from "./compute-globe.js";
 
 (() => {
@@ -5,7 +7,6 @@ import { initComputeGlobe } from "./compute-globe.js";
   if (!root) return;
   const locale = document.documentElement.lang === 'ru' ? 'ru-RU' : 'en-US';
   const number = new Intl.NumberFormat(locale);
-  const decimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const dollars = new Intl.NumberFormat('en-US', {
     style: 'currency', currency: 'USD', maximumFractionDigits: 2,
   });
@@ -118,6 +119,7 @@ import { initComputeGlobe } from "./compute-globe.js";
   drawRoutes();
 
   initComputeGlobe(root, motion);
+  initComputeExamples(root, locale, updateRangeProgress);
 
   root.querySelectorAll('.compute-faq__summary').forEach((summary) => {
     summary.addEventListener('click', () => {
@@ -164,23 +166,6 @@ import { initComputeGlobe } from "./compute-globe.js";
   resource.querySelector('[data-demo-controls]').hidden = false;
   updateBudget();
 
-  const benchmark = root.querySelector('[data-benchmark]');
-  benchmark.querySelectorAll('[data-benchmark-mode]').forEach((button) => {
-    button.addEventListener('click', () => {
-      const mode = button.dataset.benchmarkMode;
-      benchmark.querySelectorAll('[data-benchmark-mode]').forEach((choice) => {
-        choice.setAttribute('aria-pressed', String(choice === button));
-      });
-      benchmark.querySelectorAll('[data-benchmark-row]').forEach((row) => {
-        const value = Number(row.dataset[mode]);
-        row.querySelector('[data-benchmark-output]').value = `${decimal.format(value)} × pi`;
-        row.querySelector('[data-benchmark-bar]').style.width = `${value * 12.5}%`;
-      });
-    });
-  });
-  benchmark.querySelector('[data-benchmark-controls]').hidden = false;
-  benchmark.querySelector('[data-benchmark-mode="multi"]').click();
-
   const minutes = root.querySelector('[data-minutes]');
   function updateCosts() {
     updateRangeProgress(minutes);
@@ -219,9 +204,6 @@ import { initComputeGlobe } from "./compute-globe.js";
     copyElements.forEach((element) => {
       element.textContent = audienceCopy[audience][element.dataset.pricingCopy];
     });
-    pricing.querySelectorAll('[data-audience]').forEach((button) => {
-      button.setAttribute('aria-pressed', String(button.dataset.audience === audience));
-    });
     pricing.querySelectorAll('[data-period]').forEach((button) => {
       button.setAttribute('aria-pressed', String(button.dataset.period === period));
     });
@@ -240,25 +222,14 @@ import { initComputeGlobe } from "./compute-globe.js";
     pricing.querySelector('[data-billing-status]').textContent = period === 'yearly'
       ? pricing.dataset.yearlyStatus : pricing.dataset.monthlyStatus;
   }
-  pricing.querySelectorAll('[data-audience]').forEach((button) => {
-    button.addEventListener('click', () => {
-      if (audience === button.dataset.audience) return;
-      const controls = pricing.querySelector('[data-pricing-controls]');
-      const previousTop = controls.getBoundingClientRect().top;
-      const keepPosition = previousTop >= 0 && previousTop < window.innerHeight;
-      audience = button.dataset.audience;
-      updatePricing();
-      // A different heading can wrap onto more lines. Keep the visible tabs
-      // under the pointer instead of letting them move behind the sticky header.
-      if (keepPosition) {
-        const offset = controls.getBoundingClientRect().top - previousTop;
-        if (Math.abs(offset) > 1) window.scrollBy({ top: offset, behavior: 'instant' });
-      }
-    });
+  root.addEventListener('compute:pool', ({ detail }) => {
+    audience = detail;
+    updatePricing();
   });
   pricing.querySelectorAll('[data-period]').forEach((button) => {
     button.addEventListener('click', () => { period = button.dataset.period; updatePricing(); });
   });
   pricing.querySelector('[data-pricing-controls]').hidden = false;
   updatePricing();
+  initComputeChoice(root, motion);
 })();
