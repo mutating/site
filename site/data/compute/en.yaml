@@ -126,7 +126,7 @@ workflow:
   - title: Add the configuration to your workflow
     text: Copy it from Mutating Compute.
 network:
-  index: 01 / HOW IT WORKS
+  index: HOW IT WORKS
   label: How it works
   lines:
   - number: '01'
@@ -136,7 +136,7 @@ network:
   - number: '03'
     title: The command runs on a free machine.
 control:
-  index: 03 / RESOURCE LIMITS
+  index: RESOURCE LIMITS
   heading: Resource limits
   emphasis: for active and idle time.
   description: Allow jobs only while idle, or set different limits for active and idle time.
@@ -159,23 +159,20 @@ control:
     text: The agent stops taking new jobs. It lets the current job finish or stops it immediately, as configured.
   chart_label: CPU limit for jobs
 security:
-  index: 02 / SECURITY
+  index: SECURITY
   heading: Trusted commands.
   emphasis: Untrusted execution.
   description: We run only commands approved by you or your organization. Then we treat them as if they cannot be trusted.
   points:
   - number: '01'
-    label: SOURCE
     title: Only your network
     text: Your commands run only on your computers or your organization’s. Nothing leaks to other machines, and commands from other people’s machines never reach yours.
     image: compute-security-network.webp
   - number: '02'
-    label: BOUNDARY
     title: Untrusted runtime
     text: The code gets no access to your applications, files, or network.
     image: compute-security-sandbox.webp
   - number: '03'
-    label: LIFETIME
     title: Disposable VM
     text: A clean environment for one job. Nothing remains after it.
     image: compute-security-vm.webp
@@ -206,7 +203,6 @@ download:
   emphasis: on your devices.
   description: A background app for running jobs. Connect your device to your account or organization.
   button: Download for %s
-  note: Choose your platform for installation instructions and system requirements.
 pricing:
   index: PRICING
   heading: Device subscriptions.
@@ -216,7 +212,7 @@ pricing:
     heading: Organization pricing.
     emphasis: Per connected device.
     description: Every connected organization device is billed, including the first two.
-    extra: $1/month or $10/year per organization device.
+    extra: For organizations of up to %d people, each device costs $%s per month or $%s for a full year paid upfront.
   period: Choose a billing period
   monthly: Monthly
   yearly: Yearly
@@ -251,10 +247,10 @@ pricing:
     monthly: '7.50'
     yearly: '75'
     count: 2 free + 10 paid devices
-  team_name: Standard plan
+  team_name: Up to %d people
   team_count: Per connected device
   team_description: No extra charge for members.
-  enterprise_name: Custom plan
+  enterprise_name: More than %d people
   enterprise_price: On request
   enterprise_description: Tell us your tasks and device count for a custom quote.
 faq:
@@ -303,12 +299,12 @@ closing:
   line: Run compute jobs
   emphasis: on your own computers.
 applications:
-  index: 04 / USE CASE
+  index: USE CASE
   heading: CI with GitHub Actions.
   emphasis: On your own hardware.
   description: Run builds and tests on your own devices and spend less on rented CI runners.
 office:
-  index: A workday in numbers / 60 people · 60 computers
+  index: A workday in numbers · 60 people · 60 computers
   heading: When should you
   next: start a big build?
   available: Available computers / Example
@@ -319,7 +315,7 @@ office:
   hint: Move the slider
   caption: Each lit window represents an available computer. These numbers are illustrative. Actual capacity depends on your hardware and how your team uses it.
 estimate:
-  index: Calculator / Personal pool
+  index: Personal pool calculator
   heading: Price your hardware.
   intro: Pick a bundle. Connect your first two devices for free, regardless of how powerful they are.
   group: Devices in your personal pool
@@ -329,10 +325,12 @@ estimate:
   discount: Bundle discount
   cloud: Cloud off
   due: Total without cloud
-  energy: The full cost
+electricity:
+  index: The full cost
   question: What about electricity?
   explanation: You still pay for power. Add the cost of the extra energy your devices use to your subscription to estimate your monthly expenses.
   usage: Additional monthly usage, kWh
   rate: Price per kWh, $
-  example: Estimate for the selected bundle without cloud
+  power_only: Electricity cost excluding the subscription
+  personal: Subscription for %s plus electricity, excluding cloud
   invalid: Enter non-negative numbers.

@@ -9,23 +9,36 @@ export function initComputeChoice(root, motion) {
   const wire = choice.querySelector('.compute-wire');
   const team = root.querySelector('#team');
   const office = root.querySelector('#office');
-  const estimate = root.querySelector('[data-estimate]');
+  const calculator = root.querySelector('#calculator');
   const pricing = root.querySelector('#pricing');
+  const pricingLink = pricing.querySelector('a.section-index');
   const controls = pricing.querySelector('[data-pricing-controls]');
-  const download = root.querySelector('#download');
+  const afterBranch = root.querySelector('#electricity');
   const header = document.querySelector('.tmc-header-shell');
   const sections = {
-    personal: [estimate.querySelector('#calculator'), estimate.querySelector('#electricity'), pricing],
-    organization: [team, office, pricing],
+    personal: [calculator],
+    organization: [team, office],
   };
   const picks = choice.querySelectorAll('[data-pick]');
   const switches = dock.querySelectorAll('[data-audience]');
+  const steps = root.querySelectorAll('.compute-step');
   let selected;
   let transition;
 
   // Without JavaScript the static team description and both price lists stay available.
   pricing.hidden = team.hidden = true;
   choice.hidden = false;
+  numberSections();
+
+  // Make the number part of the link's accessible name and selectable text.
+  function numberSections() {
+    let position = 0;
+    for (const step of steps) {
+      if (step.closest('[hidden]')) continue;
+      const number = String(++position).padStart(2, '0');
+      if (step.textContent !== number) step.textContent = number;
+    }
+  }
 
   const headerBottom = () => Math.max(0, header?.getBoundingClientRect().bottom || 0);
   const clearance = () => headerBottom() + 22;
@@ -87,9 +100,11 @@ export function initComputeChoice(root, motion) {
 
   function show(type) {
     selected = type;
-    estimate.hidden = type !== 'personal';
+    calculator.hidden = type !== 'personal';
     team.hidden = office.hidden = type !== 'organization';
     pricing.hidden = dock.hidden = outline.hidden = false;
+    pricingLink.setAttribute('href', '#pricing-' + type);
+    numberSections();
     root.dispatchEvent(new CustomEvent('compute:pool', { detail: type }));
     layoutChoice();
   }
@@ -97,8 +112,8 @@ export function initComputeChoice(root, motion) {
   // From the dock keep the equivalent example or price list in view.
   function currentStage() {
     const point = clearance() + Math.min(230, innerHeight * .28);
-    if (pricing.getBoundingClientRect().top <= point) return 2;
-    return sections[selected][1].getBoundingClientRect().top <= point ? 1 : 0;
+    if (pricing.getBoundingClientRect().top <= point) return pricing;
+    return !office.hidden && office.getBoundingClientRect().top <= point ? office : null;
   }
 
   function choose(type, fromDock = false) {
@@ -108,21 +123,21 @@ export function initComputeChoice(root, motion) {
     const replay = type === selected;
     if (replay && (fromDock || motion.matches)) return align(sections[type][0], !fromDock);
     const previous = selected;
-    const stage = fromDock && previous ? currentStage() : 0;
-    const top = stage === 2 ? controls.getBoundingClientRect().top : 0;
-    const pinControls = stage === 2 && top >= headerBottom() && top < innerHeight - dock.offsetHeight;
+    const stage = fromDock && previous ? currentStage() : null;
+    const top = stage === pricing ? controls.getBoundingClientRect().top : 0;
+    const pinControls = stage === pricing && top >= headerBottom() && top < innerHeight - dock.offsetHeight;
 
     function changePool() {
       show(type);
       if (pinControls) {
         window.scrollBy({ top: controls.getBoundingClientRect().top - top, behavior: 'instant' });
       } else if (stage) {
-        align(sections[type][stage]);
+        align(stage === office ? calculator : pricing);
       }
     }
 
     // Don't scroll through the whole page if the dock is used outside either path.
-    const oldPanel = previous && sections[previous][stage].getBoundingClientRect();
+    const oldPanel = previous && (stage || sections[previous][0]).getBoundingClientRect();
     const outside = fromDock && oldPanel && (oldPanel.bottom < headerBottom() || choice.getBoundingClientRect().top > innerHeight);
     if (motion.matches || outside) {
       markSelection(type);
@@ -132,9 +147,9 @@ export function initComputeChoice(root, motion) {
     }
 
     function pulseFor(pool, previousTop) {
-      const branch = sections[pool];
+      const branch = [...sections[pool], pricing];
       const destination = stage ? scrollY : scrollY + branch[0].getBoundingClientRect().top - clearance();
-      const pulse = preparePulse({ root, choice, wire, fromRoom: !stage, branch, outline, download, previousTop, replay });
+      const pulse = preparePulse({ root, choice, wire, fromRoom: !stage, branch, outline, afterBranch, previousTop, replay });
       return { destination, pulse };
     }
 
@@ -146,9 +161,9 @@ export function initComputeChoice(root, motion) {
     const panel = previous ? pulseFor(previous) : null;
     if (!replay) markSelection(type);
     const { cancel, move } = playChoice({
-      motion, panel, meetingPoint, local: stage !== 0, replay,
+      motion, panel, meetingPoint, local: Boolean(stage), replay,
       open() {
-        const previousTop = selected ? undefined : download.getBoundingClientRect().top;
+        const previousTop = selected ? undefined : afterBranch.getBoundingClientRect().top;
         changePool();
         return pulseFor(type, previousTop);
       },
@@ -202,8 +217,10 @@ export function initComputeChoice(root, motion) {
       returnToChoice();
       return;
     }
-    for (const [type, [intro, example]] of Object.entries(sections)) {
-      const target = [intro, example].find(section => '#' + section.id === location.hash);
+    for (const [type, panels] of Object.entries(sections)) {
+      const target = location.hash === '#pricing-' + type
+        ? pricing
+        : panels.find(section => '#' + section.id === location.hash);
       if (target && selected !== type) {
         markSelection(type);
         show(type);
@@ -219,7 +236,7 @@ const part = (t, start, end) => Math.min(1, Math.max(0, (t - start) / (end - sta
 const smooth = t => t * t * (3 - 2 * t);
 const out = t => 1 - (1 - t) ** 3;
 
-function preparePulse({ root, choice, wire, fromRoom, branch, outline, download, previousTop, replay }) {
+function preparePulse({ root, choice, wire, fromRoom, branch, outline, afterBranch, previousTop, replay }) {
   const pulse = choice.querySelector('.compute-pulse');
   const line = wire.querySelector('.compute-wire__line');
   const glow = wire.querySelector('.compute-wire__glow');
@@ -234,7 +251,7 @@ function preparePulse({ root, choice, wire, fromRoom, branch, outline, download,
   const initial = previousTop !== undefined;
   const radius = parseFloat(getComputedStyle(outline).borderTopLeftRadius);
   const edgeScale = (width - 2 * radius) / width;
-  const oldOffset = initial ? previousTop - download.getBoundingClientRect().top : 0;
+  const oldOffset = initial ? previousTop - afterBranch.getBoundingClientRect().top : 0;
   const travel = Math.min(height, innerHeight) * .32;
   const offset = top - choice.getBoundingClientRect().top;
   // Below the room, fold toward a point inside the visible part of this example.
@@ -255,8 +272,8 @@ function preparePulse({ root, choice, wire, fromRoom, branch, outline, download,
     const t = fromRoom ? progress : .25 + progress * .75;
     if (initial) {
       const exit = smooth(part(t, 0, .46));
-      download.style.opacity = 1 - exit;
-      download.style.transform = exit < 1 ? `translateY(${oldOffset + travel * exit}px)` : '';
+      afterBranch.style.opacity = 1 - exit;
+      afterBranch.style.transform = exit < 1 ? `translateY(${oldOffset + travel * exit}px)` : '';
     }
     if (fromRoom) {
       const run = smooth(part(t, 0, .26));
@@ -312,7 +329,7 @@ function preparePulse({ root, choice, wire, fromRoom, branch, outline, download,
       element.removeAttribute('data-unfolding');
     }
     if (initial) {
-      download.style.opacity = download.style.transform = '';
+      afterBranch.style.opacity = afterBranch.style.transform = '';
     }
   }
   return { draw, clear };

@@ -1,0 +1,17 @@
+{{- $month := .pricing.month -}}
+{{- with .electricity }}
+<section class="compute-section section-shell compute-example compute-example__pair compute-power" id="electricity" aria-labelledby="electricity-title">
+  <div>
+    {{ partial "compute/section-index.html" (dict "id" "electricity" "label" .index) }}
+    <h2 class="section-heading" id="electricity-title">{{ .question }}</h2>
+    <p class="compute-example__text">{{ .explanation }}</p>
+    <div data-power-fields hidden>
+      <label>{{ .usage }}<input type="number" inputmode="decimal" min="0" step="any" value="25" id="compute-kwh"></label>
+      <label>{{ .rate }}<input type="number" inputmode="decimal" min="0" step="any" value="0.12" id="compute-rate"></label>
+      <p class="compute-example__text" data-personal-label="{{ .personal }}">{{ .power_only }}</p>
+      <output class="compute-example__value" for="compute-kwh compute-rate" data-month="{{ $month }}" data-invalid="{{ .invalid }}"></output>
+    </div>
+  </div>
+  <img src="{{ "compute-electricity.webp" | relURL }}" alt="" width="1220" height="1220" loading="lazy" decoding="async">
+</section>
+{{ end }}
