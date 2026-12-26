@@ -128,13 +128,21 @@ workflow:
 network:
   index: HOW IT WORKS
   label: How it works
-  lines:
-  - number: '01'
-    title: Install the agent on your computers.
-  - number: '02'
-    title: Spare capacity goes to the network.
-  - number: '03'
-    title: The command runs on a free machine.
+  heading: [Connect, your devices, once.]
+  install: Install
+  description: on each computer and sign in to the same account. The agent connects them all to your own compute network.
+  tasks: Run your tasks
+  emphasis: as usual.
+  methods:
+  - title: GitHub Actions builds
+    text: Connect your repository. When you push code, an idle computer picks up the build.
+    image: compute-network-github.webp
+  - title: Python commands
+    text: Define a task with throng. The mutacomp plugin sends it to an idle computer.
+    image: compute-network-python.webp
+  - title: Tests with pytest
+    text: Enable the throngtest plugin to distribute long-running tests across idle computers.
+    image: compute-network-pytest.webp
 control:
   index: RESOURCE LIMITS
   heading: Resource limits

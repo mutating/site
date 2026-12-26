@@ -26,14 +26,27 @@
   </section>
 
   <section class="compute-section section-shell compute-network" id="network" aria-label="{{ $c.network.label }}">
-    {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
-    <div class="compute-network__lines">
-      {{ range $c.network.lines }}
-      <div class="compute-network__line">
-        <span class="item-number" aria-hidden="true">{{ .number }}</span>
-        <h2>{{ .title }}</h2>
+    <div class="compute-network__panel">
+      <div class="compute-network__setup">
+        {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
+        <h2>{{ range $i, $line := $c.network.heading }}{{ if $i }}<br>{{ end }}{{ $line }}{{ end }}</h2>
+        <p>{{ $c.network.install }} <a href="#download">Mutating Compute Agent</a> {{ $c.network.description }}</p>
+        <img class="compute-network__room" src="{{ "compute-network-room.webp" | relURL }}" width="1450" height="916" alt="" loading="lazy" decoding="async">
       </div>
-      {{ end }}
+      <div class="compute-network__guide">
+        <h2>{{ $c.network.tasks }}<br><em>{{ $c.network.emphasis }}</em></h2>
+        <div class="compute-network__methods">
+          {{ range $c.network.methods }}
+          <article>
+            <img src="{{ .image | relURL }}" width="522" height="532" alt="" loading="lazy" decoding="async">
+            <div>
+              <h3>{{ .title }}</h3>
+              <p>{{ .text }}</p>
+            </div>
+          </article>
+          {{ end }}
+        </div>
+      </div>
     </div>
   </section>
 

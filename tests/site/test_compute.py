@@ -712,27 +712,21 @@ def test_compute_ci_example_respects_reduced_motion_without_a_pause_control(
 
 
 @pytest.mark.parametrize(
-    ("language", "prefix", "index", "lines"),
+    ("language", "prefix", "index", "headings", "methods"),
     [
         (
             "en",
             "",
             "01 / HOW IT WORKS",
-            [
-                "Install the agent on your computers.",
-                "Spare capacity goes to the network.",
-                "The command runs on a free machine.",
-            ],
+            ["Connect your devices once.", "Run your tasks as usual."],
+            ["GitHub Actions builds", "Python commands", "Tests with pytest"],
         ),
         (
             "ru",
             "/ru",
             "01 / КАК ЭТО РАБОТАЕТ",
-            [
-                "Установите агент на свои компьютеры.",
-                "Свободная мощность уходит в сеть.",
-                "Команда выполняется на свободной машине.",
-            ],
+            ["Один раз подключите устройства.", "Запускайте задачи как привыкли."],
+            ["Сборки из GitHub Actions", "Команды из Python", "Тесты из pytest"],
         ),
     ],
 )
@@ -741,7 +735,8 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     language: str,
     prefix: str,
     index: str,
-    lines: list[str],
+    headings: list[str],
+    methods: list[str],
 ) -> None:
     page = driver(
         initial_path=f"{prefix}/products/compute/",
@@ -753,10 +748,31 @@ def test_compute_network_section_precedes_security_and_states_the_model(
         "elements => elements.map(element => element.id || 'hero')"
     )
     assert section_ids[:3] == ["hero", "network", "security"]
-    expect(page.locator("#network .section-index")).to_have_text(index)
-    expect(page.locator("#network .compute-network__line h2")).to_have_text(lines)
-    expect(page.locator("#network .compute-network__foot")).to_have_count(0)
+    network = page.locator("#network")
+    expect(network.locator(".section-index")).to_have_text(index)
+    expect(network.locator("h2")).to_have_text(headings, use_inner_text=True)
+    expect(network.locator("article h3")).to_have_text(methods)
+    expect(network.locator("article p")).to_contain_text(["mutacomp", "throngtest"])
     expect(page.locator('.compute-hero a:is([href="#network"], [href="#applications"])')).to_have_count(0)
+
+    network.scroll_into_view_if_needed()
+    images = network.locator("img")
+    expect(images).to_have_count(4)
+    images.evaluate_all("images => Promise.all(images.map(image => image.decode()))")
+    for width, stacked in [(1440, False), (390, True)]:
+        page.set_viewport_size({"width": width, "height": 900})
+        setup, guide = network.locator("h2").evaluate_all(
+            "headings => headings.map(heading => heading.getBoundingClientRect())"
+        )
+        if stacked:
+            assert setup["bottom"] < guide["top"]
+        else:
+            assert setup["right"] < guide["left"]
+
+    download = network.get_by_role("link", name="Mutating Compute Agent")
+    expect(download).to_have_attribute("href", "#download")
+    download.click()
+    expect(page.locator("#download")).to_be_in_viewport()
 
 
 @pytest.mark.parametrize(
@@ -1107,8 +1123,9 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
     )
     typography = """link => {
         const style = getComputedStyle(link);
-        return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight,
-                style.letterSpacing, style.color, style.textTransform, style.textUnderlineOffset];
+        return {family: style.fontFamily, size: style.fontSize, weight: style.fontWeight,
+                height: style.lineHeight, spacing: style.letterSpacing, color: style.color,
+                transform: style.textTransform, offset: style.textUnderlineOffset};
     }"""
     home = page.locator('#complexity a.section-index').evaluate(typography)
     page.goto(f"{page.url.rstrip('/')}/products/compute/")
@@ -1120,7 +1137,10 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
         targets = [*shared, *branch, "electricity", "download", "faq"]
         assert links.evaluate_all("els => els.map(el => el.hash)") == [f"#{key}" for key in targets]
         assert links.evaluate_all("els => els.every(el => document.getElementById(el.hash.slice(1)))")
-        assert all(style == home for style in links.evaluate_all(f"els => els.map({typography})"))
+        setup, *others = links.evaluate_all(f"els => els.map({typography})")
+        # The setup panel keeps its light background in both themes.
+        assert setup == {**home, "color": "rgb(103, 35, 59)"}
+        assert all(style == home for style in others)
         titles = links.all_text_contents()
         assert len(titles) == len(targets)
         for number, title in enumerate(titles, 1):

@@ -128,13 +128,21 @@ workflow:
 network:
   index: КАК ЭТО РАБОТАЕТ
   label: Как это работает
-  lines:
-  - number: '01'
-    title: Установите агент на свои компьютеры.
-  - number: '02'
-    title: Свободная мощность уходит в сеть.
-  - number: '03'
-    title: Команда выполняется на свободной машине.
+  heading: [Один раз, подключите, устройства.]
+  install: Установите
+  description: на каждый компьютер и войдите в один аккаунт. Агент объединит их в вашу вычислительную сеть.
+  tasks: Запускайте задачи
+  emphasis: как привыкли.
+  methods:
+  - title: Сборки из GitHub Actions
+    text: Подключите репозиторий. При отправке кода сборку подхватит свободный компьютер.
+    image: compute-network-github.webp
+  - title: Команды из Python
+    text: Опишите задачу с помощью throng. Плагин mutacomp передаст её свободной машине.
+    image: compute-network-python.webp
+  - title: Тесты из pytest
+    text: Подключите throngtest. Плагин распределит долгие тесты между свободными компьютерами.
+    image: compute-network-pytest.webp
 control:
   index: ЛИМИТЫ НАГРУЗКИ
   heading: Лимиты нагрузки
