@@ -1,6 +1,7 @@
 import { initComputeChoice } from "./compute-choice.js";
 import { initComputeExamples } from "./compute-examples.js";
 import { initComputeGlobe } from "./compute-globe.js";
+import { initComputeNetwork } from "./compute-network.js";
 
 (() => {
   const root = document.querySelector('[data-compute]');
@@ -119,6 +120,7 @@ import { initComputeGlobe } from "./compute-globe.js";
   drawRoutes();
 
   initComputeGlobe(root, motion);
+  initComputeNetwork(root, motion);
   initComputeExamples(root, locale, updateRangeProgress);
 
   root.querySelectorAll('.compute-faq__summary').forEach((summary) => {

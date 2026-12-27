@@ -77,7 +77,7 @@ def download_block(row, ru):
 
 def render(site, target, data):
     channels = data.get("releases", {})
-    seen = set()
+    pages = {}
     for pattern in ("downloads/*/index.html", "*/downloads/*/index.html"):
         for source in site.glob(pattern):
             relative = source.relative_to(site)
@@ -87,14 +87,19 @@ def render(site, target, data):
                 continue
             channel = marker[1]
             if channel in channels:
-                seen.add(channel)
-                content = download_block(channels[channel], relative.parts[0] == "ru")
+                language = relative.parts[0] if len(relative.parts) == 4 else "en"
+                pages.setdefault((relative.parent.name, channel), set()).add(language)
+                content = download_block(channels[channel], language == "ru")
                 text = text[: marker.start()] + content + text[marker.end() :]
             output = target / relative
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_text(text)
-    if channels.keys() - seen:
-        raise ValueError(f"Missing static pages for {sorted(channels.keys() - seen)}")
+    for (slug, channel), languages in pages.items():
+        if not {"en", "ru"} <= languages:
+            raise ValueError(f"Missing or inconsistent translations for {slug} ({channel})")
+    missing = channels.keys() - {channel for _, channel in pages}
+    if missing:
+        raise ValueError(f"Missing static pages for {sorted(missing)}")
 
 
 def probe(item):
@@ -123,24 +128,45 @@ def version(value):
     return tuple(map(int, value.split("-")[0].split(".")))
 
 
+def validate_snapshot(key, row, data):
+    # A replacement server has no prior floors to compare with. Only a complete
+    # signed snapshot can seed it, including channels last built in older releases.
+    versions = [row[name] for name in ("emergency", "minimum", "latest")]
+    if not all(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-" + re.escape(key), v) for v in versions):
+        raise ValueError("Invalid release channel version")
+    emergency, minimum, latest = map(version, versions)
+    current = version(data["version"])
+    if not (
+        (0, 0, 0) < latest <= current
+        and emergency <= minimum <= latest
+        and 101 <= row["build"] <= data["build"]
+        and (row["build"] == data["build"]) == (latest == current)
+        and (row["severity"] == "emergency") == (emergency == latest)
+        and (row["severity"] != "normal") == (minimum == latest)
+    ):
+        raise ValueError("Inconsistent release snapshot")
+
+
 def validate_change(data, old):
-    expected_build = 101 if old == EMPTY else old["build"] + 1
+    restoring = old == EMPTY and data["build"] > 101
     if (
-        data["build"] != expected_build
+        data["build"] < 101
+        or (old != EMPTY and data["build"] != old["build"] + 1)
         or version(data["version"]) <= version(old.get("version", "0.0.0"))
         or old.get("releases", {}).keys() - data["releases"].keys()
+        or not any(row["build"] == data["build"] for row in data["releases"].values())
     ):
         raise ValueError("Stale or incomplete release")
     for key, row in data["releases"].items():
         previous = old.get("releases", {}).get(key, {})
         if row == previous:
             continue
-        if (
-            row["latest"] != data["version"] + "-" + key
-            or row["build"] != data["build"]
-            or not row["files"]
-            or row["severity"] not in ("normal", "critical", "emergency")
-        ):
+        if not row["files"] or row["severity"] not in ("normal", "critical", "emergency"):
+            raise ValueError("Invalid release channel")
+        if restoring:
+            validate_snapshot(key, row, data)
+            continue
+        if row["latest"] != data["version"] + "-" + key or row["build"] != data["build"]:
             raise ValueError("Invalid release channel")
         for floor in ("minimum", "emergency"):
             raised = row["severity"] == "emergency" or (
@@ -169,19 +195,32 @@ def sync_site(source, destination, *, prune=False):
     )
 
 
+def retire_inactive(root, active):
+    for directory in root.glob("set-*"):
+        if directory != active:
+            shutil.rmtree(directory)
+
+
 def publish(payload=None, *, root=ROOT, site=SITE, key=KEY, check=probe, sync_from=None):
     with (root / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         live = root / "live"
-        old = live.resolve(strict=True)
-        if old.parent != root or not old.name.startswith("set-"):
-            raise ValueError("Unexpected publication path")
-        before = signed((old / "public/manifest.json").read_bytes(), key)
+        # Only a successful pull may initialize live. Until then the API
+        # must treat missing policy as unavailable, even on a replacement VPS.
+        old = None
+        before = EMPTY
+        if payload is None or live.is_symlink() or live.exists():
+            old = live.resolve(strict=True)
+            if old.parent != root or not old.name.startswith("set-"):
+                raise ValueError("Unexpected publication path")
+            before = signed((old / "public/manifest.json").read_bytes(), key)
         data = before if payload is None else signed(payload, key)
-        legacy = any((old / "public").glob("compute-*"))
+        legacy = old is not None and any((old / "public").glob("compute-*"))
         if data != before:
             validate_change(data, before)
-        elif payload is not None and not legacy:
+        elif payload is not None and old is not None and not legacy:
+            # An interrupted switch may have left a retired set on disk.
+            retire_inactive(root, old)
             return  # No new catalog. A timer tick must not rebuild the site.
         names = set()
         for row in data.get("releases", {}).values():
@@ -219,9 +258,7 @@ def publish(payload=None, *, root=ROOT, site=SITE, key=KEY, check=probe, sync_fr
             if live.resolve() != stage:
                 shutil.rmtree(stage)
         # Retire the previous set only after the atomic switch.
-        for directory in root.glob("set-*"):
-            if directory != stage:
-                shutil.rmtree(directory)
+        retire_inactive(root, stage)
         if sync_from is not None:
             sync_site(sync_from, site, prune=True)
 

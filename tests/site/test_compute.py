@@ -14,6 +14,8 @@ from playwright.sync_api import Browser, Page, expect
 from conftest import PROJECT_ROOT, DriverFactory
 from controlled_content import copy_controlled_test_content
 
+DOWNLOAD_BUNDLES = sorted((PROJECT_ROOT / "content/downloads").glob("*/index.md"))
+
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -539,8 +541,7 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
         "суперкомпьютер" if language == "ru" else "supercomputer"
     )
     expect(page.locator('[data-demo-controls]')).to_be_visible()
-    bundles = list((PROJECT_ROOT / "content/downloads").glob("*/index.md"))
-    expect(page.locator('.compute-download__button')).to_have_count(len(bundles))
+    expect(page.locator('.compute-download__button')).to_have_count(len(DOWNLOAD_BUNDLES))
     expect(page.locator('a.compute-download__button').first).to_be_visible()
     assert not page.locator(".compute-download__button .compute-release-status:empty").count()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -756,7 +757,7 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     expect(page.locator('.compute-hero a:is([href="#network"], [href="#applications"])')).to_have_count(0)
 
     network.scroll_into_view_if_needed()
-    images = network.locator("img")
+    images = network.locator("img:visible")
     expect(images).to_have_count(4)
     images.evaluate_all("images => Promise.all(images.map(image => image.decode()))")
     for width, stacked in [(1440, False), (390, True)]:
@@ -773,6 +774,52 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     expect(download).to_have_attribute("href", "#download")
     download.click()
     expect(page.locator("#download")).to_be_in_viewport()
+
+
+@pytest.mark.parametrize("language,width", [("ru", 1440), ("en", 390)])
+def test_compute_network_switches_illustrations_only_on_activation(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    page = driver(
+        initial_path=f"{'/ru' if language == 'ru' else ''}/products/compute/#network",
+        stored_language=language,
+        viewport=(width, 900),
+        reduced_motion="reduce",
+    )
+    network = page.locator("#network")
+    buttons = network.locator(".compute-network__toggle")
+    selected = network.locator('[aria-expanded="true"]')
+    visible = network.locator(".compute-network__faces img:visible")
+
+    def expect_room() -> None:
+        expect(selected).to_have_count(0)
+        expect(visible).to_have_attribute("src", "/compute-network-room.webp")
+        expect(network.get_by_role("link", name="Mutating Compute Agent")).to_be_visible()
+
+    expect_room()
+    buttons.first.hover()
+    buttons.nth(1).focus()
+    expect_room()
+    for i, (method, art) in enumerate([("github", "build"), ("python", "command"), ("pytest", "tests")]):
+        buttons.nth(i).click()
+        expect(selected).to_have_count(1)
+        expect(selected).to_have_attribute("aria-controls", f"network-{method}")
+        expect(visible).to_have_attribute("src", f"/compute-network-{art}.webp")
+        visible.evaluate("image => image.decode()")
+        expect(network.locator(f"#network-{method}")).to_be_in_viewport()
+        expect(network.locator(f"#network-{method} p")).to_have_count(2)
+
+    buttons.last.click()
+    expect_room()
+    buttons.first.press("Enter")
+    expect(selected).to_have_attribute("aria-controls", "network-github")
+    network.locator(".compute-network__close:visible").click()
+    expect_room()
+    expect(buttons.first).to_be_focused()
+    buttons.last.press("Space")
+    expect(selected).to_have_attribute("aria-controls", "network-pytest")
+    buttons.last.press("Escape")
+    expect_room()
 
 
 @pytest.mark.parametrize(
@@ -815,10 +862,10 @@ def download_metadata(page):
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
-@pytest.mark.parametrize("slug", sorted(
-    path.parent.name for path in (PROJECT_ROOT / "content/downloads").glob("*/index.md")
+@pytest.mark.parametrize("slug", [
+    path.parent.name for path in DOWNLOAD_BUNDLES
     if not download_metadata(path).get("planned")
-))
+])
 def test_compute_downloads_open_localized_static_guides(driver, slug, language):
     prefix = "/ru" if language == "ru" else ""
     page = driver(initial_path=f"{prefix}/products/compute/", stored_language=language)
@@ -840,6 +887,23 @@ def test_compute_downloads_open_localized_static_guides(driver, slug, language):
         expect(page.locator(".agent-stores")).to_have_count(0)
     expect(page.locator(".agent-steps > li")).to_have_count(len(local.get("steps", [])))
     expect(page.locator(".agent-section details")).to_have_count(len(local.get("faq", [])))
+    if slug == "windows":
+        expect(page.locator(".agent-steps")).to_contain_text("Выйти" if language == "ru" else "Quit")
+        qemu = page.locator(".agent-section details").filter(has_text="qemu-img.exe")
+        qemu.locator("summary").click()
+        for folder in [r"%ProgramFiles%\qemu", *(rf"C:\msys64\{env}\bin" for env in ("clangarm64", "ucrt64", "mingw64"))]:
+            expect(qemu).to_contain_text(folder)
+        runtime = page.locator(".agent-section details").filter(has_text="VCRUNTIME140.dll")
+        runtime.locator("summary").click()
+        expect(runtime.get_by_role("link", name="Visual C++ Redistributable v14")).to_have_attribute(
+            "href", f"https://learn.microsoft.com/{'ru-ru' if language == 'ru' else 'en-us'}/cpp/windows/latest-supported-vc-redist?view=msvc-170"
+        )
+    elif slug == "macos":
+        guide = page.locator(".agent-section details").filter(has_text="SHA-256")
+        guide.locator("summary").click()
+        expect(guide.get_by_role("link")).to_have_attribute(
+            "href", f"https://support.apple.com/{'ru-ru/' if language == 'ru' else ''}guide/mac-help/mh40616/mac"
+        )
     expect(page.locator("[data-compute-release]")).to_have_attribute(
         "data-compute-release", metadata.get("channel", slug)
     )
@@ -1077,7 +1141,7 @@ def test_compute_pool_choice_separates_examples_and_rejoins_for_electricity(
             expect(page.locator(".compute-branch__outline")).to_be_hidden()
             expect(page.locator(".compute-wire__line")).to_be_hidden()
         expect(page.locator(".compute-faq__item")).to_have_count(10)
-        expect(page.locator(".compute-download__button")).to_have_count(5)
+        expect(page.locator(".compute-download__button")).to_have_count(len(DOWNLOAD_BUNDLES))
 
     assert_path()
     expect(page.locator(".compute-dock")).to_be_hidden()

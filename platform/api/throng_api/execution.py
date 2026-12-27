@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import aliased
 
-from throng_api.agent_versions import scheduling_restriction
+from throng_api.agent_versions import MANDATORY, policy, scheduling_restriction
 from throng_api.availability import sync_capacity
 from throng_api.models import (
     CPU_RESOURCE_ID,
@@ -292,6 +292,10 @@ async def invalidate_computer(session, computer, now, reason):
 
 
 async def clean_start(session, computer, now, settings):
+    if computer.online:
+        await withdraw_outdated_creates(
+            session, now, settings, computer_id=computer.id, quitting=True
+        )
     for isolate in await invalidate_computer(session, computer, now, "agent_restarted"):
         await release_reservation(session, isolate, now)
         isolate.destroyed_at = now
@@ -553,15 +557,64 @@ async def allocate_isolate(session, isolate, now, settings, *, computer_ids=()) 
     return True
 
 
+async def withdraw_outdated_creates(session, now, settings, *, computer_id=None, quitting=False):
+    """A release can make an assignment undeliverable between allocation and claim."""
+    if not settings.agent_release_manifest:
+        return
+    pending = (
+        select(Isolate, AgentTask, Computer)
+        .join(AgentTask, AgentTask.isolate_id == Isolate.id)
+        .join(Computer, Computer.id == Isolate.computer_id)
+        .where(
+            Isolate.status == "provisioning",
+            Isolate.reserved.is_(True),
+            AgentTask.kind == "create",
+            AgentTask.status == "pending",
+            AgentTask.delivered_at.is_(None),
+        )
+    )
+    if computer_id:
+        pending = pending.where(Computer.id == computer_id)
+    for isolate, task, computer in await session.execute(pending):
+        level, update = policy(
+            settings.agent_release_manifest, computer.agent_version or "", computer.host_os
+        )
+        # Optional updates only stop admission when the agent actually drains.
+        # A quiet agent can quit without first posting capacity. If disconnect
+        # was lost, a replacement session or lease expiry ends admissions.
+        expired = computer.lease_expires_at and computer.lease_expires_at <= now
+        if level not in MANDATORY:
+            ended = quitting or expired
+            # A missing catalog pauses dispatch. Keep a live session's
+            # reservation, but don't lose unclaimed work when it ends.
+            if level == "unavailable":
+                if not ended:
+                    continue
+            elif not update or (not ended and computer.accepting_work):
+                continue
+            # A pause may end. Once the lease expires, even a non-retryable
+            # request needs no VM cleanup if it was never sent to the agent.
+            if not isolate.retry_allowed and not expired:
+                continue
+        await release_reservation(session, isolate, now)
+        if not isolate.retry_allowed:
+            # In particular, a CI runner must never enter the unrestricted queue.
+            reason = "agent_update_required" if level in MANDATORY else "agent_lease_expired"
+            await fail_isolate(session, isolate, now, reason)
+            isolate.destroyed_at = now
+            continue
+        task.status = "obsolete"
+        task.finished_at = now
+        isolate.computer_id = isolate.session_id = isolate.effective_isolation = None
+        isolate.network_enabled = isolate.internet_only = None
+
+
 async def tick(session, now, settings):
     expired_computers = (
         await session.scalars(
             select(Computer).where(Computer.online.is_(True), Computer.lease_expires_at <= now)
         )
     ).all()
-    for computer in expired_computers:
-        await invalidate_computer(session, computer, now, "agent_lease_expired")
-
     isolates = (
         await session.scalars(
             select(Isolate).where(
@@ -575,6 +628,11 @@ async def tick(session, now, settings):
             )
         )
     ).all()
+    if any(row.status == "provisioning" and row.reserved for row in isolates):
+        await withdraw_outdated_creates(session, now, settings)
+    for computer in expired_computers:
+        await invalidate_computer(session, computer, now, "agent_lease_expired")
+
     for isolate in isolates:
         if isolate.status in {"provisioning", "ready"} and isolate.expires_at <= now:
             await destroy_isolate(session, isolate, now, settings, "isolate_expired")

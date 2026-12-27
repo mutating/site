@@ -4,15 +4,96 @@ import base64
 import hashlib
 import json
 import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+import yaml
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 
 from deploy import compute_release as publisher
+from throng_api.agent_versions import policy, scheduling_restriction
 from throng_api.app import create_app
 from throng_api.config import Settings
+
+
+def test_first_deployment_waits_for_the_catalog(tmp_path, monkeypatch):
+    """A replacement VPS may already have a restored database at first startup."""
+    root = Path(__file__).resolve().parents[4]
+    (play,) = yaml.safe_load((root / "infra/playbooks/setup-platform.yml").read_text())
+    initial = next(
+        task["ansible.builtin.copy"]["content"]
+        for task in play["tasks"]
+        if task.get("ansible.builtin.copy", {}).get("dest") == "/etc/throng/throng.env"
+    )
+    monkeypatch.delenv("THRONG_AGENT_RELEASE_MANIFEST", raising=False)
+    computer = SimpleNamespace(agent_version="0.1.0-macos", host_os="macos")
+    for template in (initial, (root / "deploy/server.env.example").read_text()):
+        env = tmp_path / "throng.env"
+        env.write_text(template.replace("/opt/mutating", str(tmp_path)))
+        settings = Settings(_env_file=env)
+        assert scheduling_restriction(settings, computer) == "unavailable"
+        assert settings.agent_release_manifest == tmp_path / "compute/live/public/manifest.json"
+
+
+def test_compute_setup_allows_a_cold_controller_to_catch_up():
+    playbooks = Path(__file__).resolve().parents[4] / "infra/playbooks"
+    # A fast 503 must not exhaust the retries before deploy/run.py's 15-minute deadline.
+    for name, result in [
+        ("setup-compute-releases", "ready"),
+        ("recover-release", "recovery_health"),
+    ]:
+        play = yaml.safe_load((playbooks / f"{name}.yml").read_text())[0]
+        probe = next(task for task in play["tasks"] if task.get("register") == result)
+        assert probe["retries"] * probe["delay"] >= 900
+        assert probe["ansible.builtin.uri"]["timeout"] <= 5
+
+
+def test_recovery_only_probes_old_urls_when_installers_are_local():
+    # The restored metadata can refer to files already retired from S3.
+    playbooks = Path(__file__).resolve().parents[4] / "infra/playbooks"
+    tasks = yaml.safe_load((playbooks / "setup-compute-releases.yml").read_text())[0]["tasks"]
+    steps = [step for task in tasks for step in task.get("block", [task])]
+    scan = next(step for step in steps if step.get("register") == "installers")
+    assert scan["ansible.builtin.find"]["patterns"] == "compute-*"
+    before, after = [
+        step
+        for step in steps
+        if step.get("ansible.builtin.include_tasks") == "tasks/check-compute-downloads.yml"
+    ]
+    pull = next(
+        step
+        for step in steps
+        if step.get("ansible.builtin.systemd_service", {}).get("name") == "compute-releases.service"
+    )
+    assert steps.index(scan) < steps.index(before) < steps.index(pull) < steps.index(after)
+    assert "installers.matched > 0" in before["when"]
+    assert "when" not in after
+
+
+def test_repeated_policy_checks_reuse_only_the_current_catalog(tmp_path):
+    live = tmp_path / "live"
+    for name, urgent in (("old", False), ("new", True)):
+        folder = tmp_path / name
+        folder.mkdir()
+        floor = "1.1.0-test" if urgent else "0.0.0-test"
+        row = {"minimum": floor, "emergency": floor, "latest": "1.1.0-test"}
+        (folder / "manifest.json").write_text(json.dumps({"build": 105, "releases": {"test": row}}))
+    manifest = live / "manifest.json"
+    live.symlink_to("old")
+    with patch("throng_api.agent_versions.json.loads", wraps=json.loads) as parse:
+        for _ in range(10):
+            assert policy(manifest, "1.0.0-test") == ("", 105)
+        assert parse.call_count == 1
+        pending = tmp_path / "next"
+        pending.symlink_to("new")
+        pending.replace(live)
+        assert policy(manifest, "1.0.0-test") == ("emergency", 0)
+        live.unlink()
+        assert policy(manifest, "1.0.0-test") == ("unavailable", 0)
 
 
 def test_atomic_publish_and_refresh(tmp_path):
@@ -22,11 +103,8 @@ def test_atomic_publish_and_refresh(tmp_path):
     key = Ed25519PrivateKey.generate()
     public = tmp_path / "public"
     public.write_bytes(base64.b64encode(key.public_key().public_bytes_raw()))
-    initial = root / "set-initial/public"
-    initial.mkdir(parents=True)
+    root.mkdir()
     live = root / "live"
-    live.symlink_to("set-initial")
-    (initial / "manifest.json").write_text(json.dumps(publisher.EMPTY))
     checked = []
 
     def check(item):
@@ -60,9 +138,9 @@ def test_atomic_publish_and_refresh(tmp_path):
             versions[name] = {
                 "build": 101 + patch,
                 "latest": latest,
-                "minimum": "0.0.0-" + name,
-                "emergency": "0.0.0-" + name,
-                "severity": "normal",
+                "minimum": latest if patch else "0.0.0-" + name,
+                "emergency": latest if patch else "0.0.0-" + name,
+                "severity": "emergency" if patch else "normal",
                 "files": files,
             }
         data = {
@@ -77,6 +155,8 @@ def test_atomic_publish_and_refresh(tmp_path):
         data["signature"] = base64.b64encode(key.sign(payload)).decode()
         return json.dumps(data).encode()
 
+    publish(json.dumps(publisher.EMPTY).encode())
+    assert json.loads((live / "public/manifest.json").read_bytes()) == publisher.EMPTY
     first = prepare(0, ["test", "linux"])
     publish(first)
     assert len(checked) == 4
@@ -102,10 +182,53 @@ def test_atomic_publish_and_refresh(tmp_path):
     with pytest.raises(OSError):
         publish(first, lambda item: (_ for _ in ()).throw(OSError("HTTP 503")))
     assert legacy.exists()
-    publish(first, lambda item: None)
-    assert not legacy.exists() and not old.exists()
+    with (
+        patch.object(shutil, "rmtree", side_effect=OSError("busy")),
+        pytest.raises(OSError, match="busy"),
+    ):
+        publish(first, lambda item: None)
+    activated = live.resolve()
+    assert activated != old and (old / "public" / item["name"]).exists()
+    publish(first)
+    assert live.resolve() == activated and not old.exists() and len(checked) == 4
     old = live.resolve()
     next_set = prepare(1, ["test"])
+    # A replacement VPS starts with no local history and pulls a complete snapshot.
+    restored = tmp_path / "restored"
+    restored.mkdir()
+    manifest = restored / "live/public/manifest.json"
+    with pytest.raises(OSError):
+        publisher.publish(
+            next_set,
+            root=restored,
+            site=site,
+            key=public,
+            check=lambda item: (_ for _ in ()).throw(OSError("CDN unavailable")),
+        )
+    assert not (restored / "live").is_symlink()
+    assert policy(manifest, "0.1.0-test")[0] == "unavailable"
+    with pytest.raises(InvalidSignature):
+        publisher.publish(
+            next_set.replace(b"102", b"103"), root=restored, site=site, key=public, check=check
+        )
+    inconsistent = json.loads(next_set)
+    inconsistent["releases"]["linux"]["minimum"] = "0.1.1-linux"
+    with pytest.raises(ValueError, match="snapshot"):
+        publisher.validate_change(inconsistent, publisher.EMPTY)
+    publisher.publish(next_set, root=restored, site=site, key=public, check=check)
+    assert policy(manifest, "0.1.0-test")[0] == "emergency"
+    assert address in (restored / "live/pages/downloads/linux/index.html").read_text()
+    assert "0.1.1-test" in (restored / "live/pages/downloads/test/index.html").read_text()
+    with pytest.raises(ValueError, match="Stale"):
+        publish(prepare(2, ["test"]))
+    localized = site / "ru/downloads/test/index.html"
+    original = localized.read_text()
+    for broken in ("<p>Soon</p>", original.replace('="test"', '="linux"')):
+        localized.write_text(broken)
+        with pytest.raises(ValueError, match="translations"):
+            publish(next_set)
+        assert live.resolve() == old
+    localized.write_text(original)
     with pytest.raises(OSError):
         publish(next_set, lambda item: (_ for _ in ()).throw(OSError("HTTP 503")))
     assert live.resolve() == old
@@ -169,7 +292,6 @@ def test_nginx_streams_legacy_downloads_without_redirects(tmp_path):
     import socket
     import subprocess
     import time
-    from pathlib import Path
 
     import httpx
 

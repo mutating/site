@@ -133,16 +133,38 @@ network:
   description: на каждый компьютер и войдите в один аккаунт. Агент объединит их в вашу вычислительную сеть.
   tasks: Запускайте задачи
   emphasis: как привыкли.
+  close: Вернуться к подключению устройств
   methods:
   - title: Сборки из GitHub Actions
     text: Подключите репозиторий. При отправке кода сборку подхватит свободный компьютер.
     image: compute-network-github.webp
+    id: github
+    label: GitHub Actions
+    heading: От пуша до
+    emphasis: зелёной галочки.
+    setup: В Compute подключите репозиторий, выберите ветку main и задание build. Вставьте конфигурацию в workflow.
+    result: После пуша свободный Mac с Apple Silicon выполнит сборку в Linux VM. Статус и журнал появятся в GitHub Actions.
+    illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Команды из Python
     text: Опишите задачу с помощью throng. Плагин mutacomp передаст её свободной машине.
     image: compute-network-python.webp
+    id: python
+    label: Python
+    heading: Один скрипт,
+    emphasis: два способа запуска.
+    setup: Запустите python report.py через throng. Выберите directories для отладки в локальной копии проекта.
+    result: Переключитесь на mutacomp. Свободная машина выполнит команду, а скрипт получит её вывод и код завершения.
+    illustration: { image: compute-network-command.webp, width: 1150, height: 875 }
   - title: Тесты из pytest
     text: Подключите throngtest. Плагин распределит долгие тесты между свободными компьютерами.
     image: compute-network-pytest.webp
+    id: pytest
+    label: pytest
+    heading: Двенадцать тестов,
+    emphasis: один отчёт.
+    setup: Установите throngtest. По умолчанию тесты идут локально. Для пула Compute выберите mutacomp и запустите pytest.
+    result: Две машины могут параллельно выполнить по шесть независимых тестов. Плагин соберёт все 12 результатов в один отчёт pytest.
+    illustration: { image: compute-network-tests.webp, width: 1070, height: 1000 }
 control:
   index: ЛИМИТЫ НАГРУЗКИ
   heading: Лимиты нагрузки

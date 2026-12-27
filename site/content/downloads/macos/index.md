@@ -35,7 +35,7 @@
     },
     {
       "question": "Why does macOS warn me about the developer?",
-      "answer": "This release uses a local certificate. Apple has not notarized it. If macOS blocks the app, check its origin and contact support before continuing."
+      "answer": "We sign the app with our own certificate. Apple has not notarized it. If macOS only warns about an unidentified developer, make sure you trust the source and compare the DMG’s SHA-256 with the value next to the download button. If they match, follow [Apple’s instructions](https://support.apple.com/guide/mac-help/mh40616/mac) in **System Settings → Privacy & Security** after the first launch attempt. If the values differ, macOS reports malware or damage, or you have doubts, leave the app closed and contact support."
     }
   ]
 }

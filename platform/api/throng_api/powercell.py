@@ -21,6 +21,7 @@ from throng_api.execution import (
     invalidate_computer,
     release_reservation,
     task_for_evidence,
+    withdraw_outdated_creates,
 )
 from throng_api.models import (
     CPU_RESOURCE_ID,
@@ -282,7 +283,15 @@ async def disconnect(data: Disconnect, request: Request, idempotency_key: str = 
             return previous
         # Exact retries work after disconnect, but a stale session cannot disconnect a new one.
         await agent_auth(session, request)
-        await settle(session, computer, request.app.state.clock(), data.reason)
+        now = request.app.state.clock()
+        await withdraw_outdated_creates(
+            session,
+            now,
+            request.app.state.settings,
+            computer_id=computer.id,
+            quitting=data.reason == "agent_quit",
+        )
+        await settle(session, computer, now, data.reason)
         response = {"disconnected": True, "computer_id": computer.id}
         mutation_save(session, request, "disconnect", idempotency_key, payload, response)
         return response
