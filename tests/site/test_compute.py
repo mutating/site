@@ -753,7 +753,7 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     expect(network.locator(".section-index")).to_have_text(index)
     expect(network.locator("h2")).to_have_text(headings, use_inner_text=True)
     expect(network.locator("article h3")).to_have_text(methods)
-    expect(network.locator("article p")).to_contain_text(["mutacomp", "throngtest"])
+    expect(network.locator("article p")).to_contain_text(["Python SDK", "throngtest"])
     expect(page.locator('.compute-hero a:is([href="#network"], [href="#applications"])')).to_have_count(0)
 
     network.scroll_into_view_if_needed()
@@ -800,13 +800,17 @@ def test_compute_network_switches_illustrations_only_on_activation(
     buttons.first.hover()
     buttons.nth(1).focus()
     expect_room()
-    for i, (method, art) in enumerate([("github", "build"), ("python", "command"), ("pytest", "tests")]):
+    for i, (method, art) in enumerate([("github", "build"), ("python", None), ("pytest", "tests")]):
         buttons.nth(i).click()
         expect(selected).to_have_count(1)
         expect(selected).to_have_attribute("aria-controls", f"network-{method}")
-        expect(visible).to_have_attribute("src", f"/compute-network-{art}.webp")
-        visible.evaluate("image => image.decode()")
         expect(network.locator(f"#network-{method}")).to_be_in_viewport()
+        if art:
+            expect(visible).to_have_attribute("src", f"/compute-network-{art}.webp")
+            visible.evaluate("image => image.decode()")
+        else:
+            expect(visible).to_have_count(0)
+            expect(network.locator("#network-python h3")).to_have_text("Python SDK")
         expect(network.locator(f"#network-{method} p")).to_have_count(2)
 
     buttons.last.click()
@@ -820,6 +824,64 @@ def test_compute_network_switches_illustrations_only_on_activation(
     expect(selected).to_have_attribute("aria-controls", "network-pytest")
     buttons.last.press("Escape")
     expect_room()
+
+
+@pytest.mark.parametrize("language,width", [("ru", 320), ("en", 1440)])
+def test_compute_python_sdk_walkthrough_and_copy(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    page = driver(
+        initial_path=f"{'/ru' if language == 'ru' else ''}/products/compute/#network",
+        stored_language=language,
+        viewport=(width, 900),
+        reduced_motion="reduce",
+        init_scripts=("""
+            Object.defineProperty(navigator, 'clipboard', {
+              value: {writeText: async text => { window.copied = text; }}
+            });
+        """,),
+    )
+    toggle = page.locator('[aria-controls="network-python"]')
+    sdk = page.locator("#network-python")
+    toggle.press("Enter")
+    expect(sdk.locator(".compute-network__close")).to_be_focused()
+    for library in ("throng", "mutacomp"):
+        expect(sdk.locator(f'a[href="https://github.com/mutating/{library}"]')).to_be_visible()
+
+    note = sdk.locator("[data-help]:visible")
+    for mode, plugin, setup in [
+        ("cluster", "mutacomp", "pip install throng mutacomp\nmutacomp init"),
+        ("local", "directories", "pip install throng"),
+    ]:
+        if mode == "local":
+            sdk.locator('[data-place="local"]').click()
+        expect(sdk.locator('[data-place][aria-pressed="true"]')).to_have_attribute("data-place", mode)
+        expect(note).to_contain_text(plugin)
+        expect(sdk.locator(".is-current")).to_have_text(f'"{plugin}"')
+        assert sdk.locator("pre:visible").evaluate_all(
+            "blocks => blocks.every(block => block.scrollWidth <= block.clientWidth + 1)"
+        )
+        sdk.locator('[data-copy="shell"]').click()
+        assert page.evaluate("window.copied") == setup
+        sdk.locator('[data-copy="python"]').click()
+        assert page.evaluate("window.copied") == (
+            "from throng import throng\n\n"
+            f'runner = throng()["{plugin}"]\n'
+            'print(runner.run("python3 script.py").stdout)'
+        )
+        sdk.locator('[data-mark="command"]').click()
+        expect(note).to_contain_text("python3 script.py")
+        expect(note).to_have_attribute("data-target", mode)
+        expect(sdk.locator('[data-step="command"]')).to_have_attribute("aria-pressed", "true")
+        sdk.locator('[data-step="result"]').press("Space")
+        expect(sdk.locator(".is-current")).to_have_text(".stdout")
+        expect(note).to_contain_text("42")
+
+    sdk.locator('[data-place="cluster"]').click()
+    expect(note).to_contain_text("mutacomp")
+    page.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(sdk).to_be_hidden()
 
 
 @pytest.mark.parametrize(

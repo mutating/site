@@ -146,15 +146,33 @@ network:
     result: When you push, an idle Mac with Apple silicon runs the build in a Linux VM. Check the status and logs in GitHub Actions.
     illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Python commands
-    text: Define a task with throng. The mutacomp plugin sends it to an idle computer.
+    text: Use the Python SDK to test commands locally, send them to your own cluster and get results back.
     image: compute-network-python.webp
     id: python
-    label: Python
-    heading: One script,
-    emphasis: two ways to run it.
-    setup: Use throng to run python report.py. Choose directories to debug the command locally in a copy of your project.
-    result: Switch to the mutacomp plugin to run the command on an idle device. Your Python script gets the output and exit code back.
-    illustration: { image: compute-network-command.webp, width: 1150, height: 875 }
+    sdk:
+      intro: Use your devices as one cluster. Send a command from Python and read the output in .stdout.
+      target: Where should the command run?
+      local: Debug locally
+      cluster: Compute cluster
+      install: Install
+      init: init asks for a token
+      offline: No token needed
+      local_hint: You only need throng for local runs.
+      walkthrough: Code walkthrough
+      plugin: Plugin
+      command: Command
+      result: Result
+      local_plugin: directories makes a local copy of the working folder so you can debug without Compute.
+      cluster_plugin: mutacomp sends your command and the files in the current folder to an idle device in your cluster.
+      local_command: run() executes python3 script.py on this computer. Put script.py in the working folder.
+      cluster_command: run() executes python3 script.py in a disposable isolate. Put script.py in your working folder.
+      output: If script.py prints 42, .stdout holds the text 42. The outer print() displays it on your machine.
+      libraries: '%s runs commands from Python. Its %s plugin connects to your cluster.'
+      copy_shell: Copy install commands
+      copy_python: Copy Python code
+      copy: Copy
+      copied: Copied
+      manual: Press Ctrl/Cmd + C
   - title: Tests with pytest
     text: Enable the throngtest plugin to distribute long-running tests across idle computers.
     image: compute-network-pytest.webp

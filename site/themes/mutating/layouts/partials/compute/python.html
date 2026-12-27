@@ -1,0 +1,67 @@
+{{- $sdk := .sdk -}}
+<div class="compute-sdk" data-mode="cluster" data-copied="{{ $sdk.copied }}" data-manual="{{ $sdk.manual }}">
+  <div class="compute-sdk__heading">
+    <h3>Python SDK</h3>
+    {{ partial "compute/network-close.html" .close }}
+  </div>
+  <p class="compute-sdk__intro">{{ $sdk.intro }}</p>
+  <div class="compute-sdk__target" role="group" aria-label="{{ $sdk.target }}">
+    <button type="button" data-place="local" aria-pressed="false">{{ $sdk.local }}</button>
+    <button type="button" data-place="cluster" aria-pressed="true">{{ $sdk.cluster }}</button>
+  </div>
+
+  {{ range $kind := slice "shell" "python" }}
+    {{- $install := eq $kind "shell" -}}
+    <div class="compute-sdk__box compute-sdk__box--{{ $kind }}">
+      <div class="compute-sdk__bar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ if $install }}m4 6 6 6-6 6m9 0h7{{ else }}m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16{{ end }}"/></svg>
+        {{ if $install }}
+          <strong>{{ $sdk.install }}</strong>
+          <small data-for="cluster">{{ $sdk.init }}</small>
+          <small data-for="local" hidden>{{ $sdk.offline }}</small>
+        {{ else }}
+          <strong>run.py</strong>
+        {{ end }}
+        <button type="button" class="compute-sdk__copy" data-copy="{{ $kind }}" data-hint="{{ $sdk.copy }}" aria-label="{{ index $sdk (printf "copy_%s" $kind) }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 8h10a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H10a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1ZM4 15H3V4a1 1 0 0 1 1-1h11v1"/>
+            <path d="m4 12 5 5L20 6"/>
+          </svg>
+        </button>
+      </div>
+      {{ if $install }}
+        <pre data-for="cluster"><code><span class="compute-sdk__line"><b>pip</b> install throng mutacomp</span>
+<span class="compute-sdk__line"><b>mutacomp</b> init</span></code></pre>
+        <pre data-for="local" hidden><code><span class="compute-sdk__line"><b>pip</b> install throng</span></code></pre>
+        <div class="compute-sdk__hint" data-for="local" hidden>{{ $sdk.local_hint }}</div>
+      {{ else }}
+        <pre><code><span class="compute-sdk__line" data-part="plugin"><b>from</b> throng <b>import</b> throng</span>
+
+<span class="compute-sdk__line" data-part="plugin">runner = <i>throng</i>()[<span data-mark="plugin" class="is-current">"mutacomp"</span>]</span>
+<span class="compute-sdk__line" data-part="command"><i data-part="result">print</i>(runner.<i>run</i>(<span class="compute-sdk__argument"><span data-mark="command">"python3 script.py"</span></span>)<span data-mark="result" data-part="result">.stdout</span>)</span></code></pre>
+        <div class="compute-sdk__walkthrough">
+          <div class="compute-sdk__steps" role="group" aria-label="{{ $sdk.walkthrough }}">
+            {{ range $step := slice "plugin" "command" "result" }}
+            <button type="button" data-step="{{ $step }}" aria-pressed="{{ eq $step "plugin" }}">{{ index $sdk $step }}</button>
+            {{ end }}
+          </div>
+          <div class="compute-sdk__help" aria-live="polite">
+            <span data-help="plugin" data-target="cluster">{{ $sdk.cluster_plugin }}</span>
+            <span data-help="plugin" data-target="local" aria-hidden="true">{{ $sdk.local_plugin }}</span>
+            <span data-help="command" data-target="cluster" aria-hidden="true">{{ $sdk.cluster_command }}</span>
+            <span data-help="command" data-target="local" aria-hidden="true">{{ $sdk.local_command }}</span>
+            <span data-help="result" aria-hidden="true">{{ $sdk.output }}</span>
+          </div>
+        </div>
+      {{ end }}
+    </div>
+  {{ end }}
+
+  {{- $text := split $sdk.libraries "%s" -}}
+  <p class="compute-sdk__libraries">{{ index $text 0 }}
+    {{- range $i, $name := slice "throng" "mutacomp" -}}
+      <a href="https://github.com/mutating/{{ $name }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $name }} · GitHub">{{ $name }}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></a>{{ index $text (add $i 1) }}
+    {{- end -}}
+  </p>
+  <span class="compute-sdk__feedback" role="status"></span>
+</div>
