@@ -110,7 +110,7 @@
         - http://127.0.0.1:8001/login
       register: recovery_health
       retries: 300
-      delay: 2
+      delay: 3
       until: recovery_health is succeeded
       ignore_errors: true
 
@@ -148,6 +148,12 @@
             assert result == [('ok',)], 'Database integrity check failed';
             print('SQLite integrity: ok')
       changed_when: false
+
+    - name: Finish static publication if activation stopped after switching current
+      ansible.builtin.script:
+        cmd: '"{{ playbook_dir }}/../../deploy/activate.sh" {{ recovery_release_id }} sync-site'
+        executable: /bin/bash
+      when: recovery_current.stdout == '/opt/mutating/releases/' + recovery_release_id
 
     - name: Record the successful Ansible recovery in the existing activation log
       ansible.builtin.lineinfile:

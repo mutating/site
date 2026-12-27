@@ -27,11 +27,29 @@
 
   <section class="compute-section section-shell compute-network" id="network" aria-label="{{ $c.network.label }}">
     <div class="compute-network__panel">
-      <div class="compute-network__setup">
-        {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
-        <h2>{{ range $i, $line := $c.network.heading }}{{ if $i }}<br>{{ end }}{{ $line }}{{ end }}</h2>
-        <p>{{ $c.network.install }} <a href="#download">Mutating Compute Agent</a> {{ $c.network.description }}</p>
-        <img class="compute-network__room" src="{{ "compute-network-room.webp" | relURL }}" width="1450" height="916" alt="" loading="lazy" decoding="async">
+      <div class="compute-network__faces" aria-live="polite">
+        <div class="compute-network__setup">
+          {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
+          <h2>{{ range $i, $line := $c.network.heading }}{{ if $i }}<br>{{ end }}{{ $line }}{{ end }}</h2>
+          <p>{{ $c.network.install }} <a href="#download">Mutating Compute Agent</a> {{ $c.network.description }}</p>
+          <img class="compute-network__room" src="{{ "compute-network-room.webp" | relURL }}" width="1450" height="916" alt="" loading="lazy" decoding="async">
+        </div>
+        {{ range $c.network.methods }}
+        <div class="compute-network__detail" id="network-{{ .id }}" role="region" aria-label="{{ .title }}" inert>
+          <div class="compute-network__top">
+            <span>{{ .label }}</span>
+            <button class="compute-network__close" type="button" aria-label="{{ $c.network.close }}">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <h3>{{ .heading }}<br><em>{{ .emphasis }}</em></h3>
+          <p>{{ .setup }}</p>
+          <p>{{ .result }}</p>
+          {{ with .illustration }}
+          <img src="{{ .image | relURL }}" width="{{ .width }}" height="{{ .height }}" alt="" loading="lazy" decoding="async">
+          {{ end }}
+        </div>
+        {{ end }}
       </div>
       <div class="compute-network__guide">
         <h2>{{ $c.network.tasks }}<br><em>{{ $c.network.emphasis }}</em></h2>
@@ -40,9 +58,14 @@
           <article>
             <img src="{{ .image | relURL }}" width="522" height="532" alt="" loading="lazy" decoding="async">
             <div>
-              <h3>{{ .title }}</h3>
+              <h3>
+                <button class="compute-network__toggle" type="button" aria-expanded="false" aria-controls="network-{{ .id }}" disabled>{{ .title }}</button>
+              </h3>
               <p>{{ .text }}</p>
             </div>
+            <span class="compute-network__flip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7m-2-7 5-5m-5 5L1 6"/></svg>
+            </span>
           </article>
           {{ end }}
         </div>

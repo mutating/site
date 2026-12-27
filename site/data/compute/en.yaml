@@ -133,16 +133,38 @@ network:
   description: on each computer and sign in to the same account. The agent connects them all to your own compute network.
   tasks: Run your tasks
   emphasis: as usual.
+  close: Back to device setup
   methods:
   - title: GitHub Actions builds
     text: Connect your repository. When you push code, an idle computer picks up the build.
     image: compute-network-github.webp
+    id: github
+    label: GitHub Actions
+    heading: From a push to
+    emphasis: a green check.
+    setup: Connect your repository in Compute. Select the main branch and the build job, then paste the configuration into your workflow.
+    result: When you push, an idle Mac with Apple silicon runs the build in a Linux VM. Check the status and logs in GitHub Actions.
+    illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Python commands
     text: Define a task with throng. The mutacomp plugin sends it to an idle computer.
     image: compute-network-python.webp
+    id: python
+    label: Python
+    heading: One script,
+    emphasis: two ways to run it.
+    setup: Use throng to run python report.py. Choose directories to debug the command locally in a copy of your project.
+    result: Switch to the mutacomp plugin to run the command on an idle device. Your Python script gets the output and exit code back.
+    illustration: { image: compute-network-command.webp, width: 1150, height: 875 }
   - title: Tests with pytest
     text: Enable the throngtest plugin to distribute long-running tests across idle computers.
     image: compute-network-pytest.webp
+    id: pytest
+    label: pytest
+    heading: Twelve tests,
+    emphasis: one report.
+    setup: Install throngtest. Tests run locally by default. To use your Compute pool, select mutacomp and run pytest.
+    result: Two idle computers can run six independent tests each at the same time. The plugin combines all 12 results into one pytest report.
+    illustration: { image: compute-network-tests.webp, width: 1070, height: 1000 }
 control:
   index: RESOURCE LIMITS
   heading: Resource limits

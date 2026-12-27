@@ -2,6 +2,7 @@
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import HTTPException, Request, Response
@@ -17,9 +18,16 @@ def number(text):
     return tuple(map(int, text.partition("-")[0].split(".")))
 
 
+@lru_cache(maxsize=1)
+def _catalog(payload: bytes):
+    # Long polls recheck after every await. Key by the bytes just read so an
+    # atomic switch or a read failure never falls back to an old policy.
+    return json.loads(payload)
+
+
 def policy(manifest: Path, version: str, host_os=None) -> tuple[str, int]:
     try:
-        data = json.loads(manifest.read_bytes())
+        data = _catalog(manifest.read_bytes())
         if data == {"schema": 1, "build": 0}:
             return "", 0
         channels = data["releases"]
@@ -92,7 +100,7 @@ def legacy_download(request: Request, name: str):
     if not manifest or not re.fullmatch(r"compute-[a-z0-9.-]+\.[a-z0-9]+", name):
         raise HTTPException(404)
     try:
-        rows = json.loads(manifest.read_bytes()).get("releases", {}).values()
+        rows = _catalog(manifest.read_bytes()).get("releases", {}).values()
         for row in rows:
             for item in row["files"]:
                 if item["name"] == name and re.fullmatch("[0-9a-f]{64}", item["sha256"]):

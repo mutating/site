@@ -6,6 +6,7 @@
   vars:
     deploy_user: user
     directory: /opt/mutating/compute
+    manifest_setting: "THRONG_AGENT_RELEASE_MANIFEST={{ directory }}/live/public/manifest.json"
     compute_cdn: "{{ (lookup('file', playbook_dir + '/../../deploy/compute-cdn.json') | from_json).cdn }}"
     compute_resolvers: "{{ ansible_facts.dns.nameservers | select('match', '^[0-9.]+$') | join(' ') }}"
     snippet: /etc/nginx/snippets/compute-downloads.conf
@@ -37,28 +38,43 @@
         path: "{{ directory }}/live"
         follow: false
       register: live
-    - name: Initialize an empty catalog only once
-      when: not live.stat.exists
-      block:
-        - ansible.builtin.file:
-            path: "{{ directory }}/set-initial/public"
-            state: directory
-            owner: "{{ deploy_user }}"
-            mode: '0755'
-        - ansible.builtin.copy:
-            content: '{"schema":1,"build":0}'
-            dest: "{{ directory }}/set-initial/public/manifest.json"
-            owner: "{{ deploy_user }}"
-            mode: '0644'
-        - ansible.builtin.file:
-            src: set-initial
-            dest: "{{ directory }}/live"
-            owner: "{{ deploy_user }}"
-            state: link
-    - name: Read the current public catalog for compatibility probes
-      ansible.builtin.slurp:
-        src: "{{ directory }}/live/public/manifest.json"
-      register: published
+    - name: Detect local installers that must be protected during migration
+      ansible.builtin.find:
+        paths: "{{ directory }}/live/public"
+        patterns: 'compute-*'
+        file_type: any
+      when: live.stat.exists
+      register: installers
+    - name: Configure the API to follow the live catalog
+      ansible.builtin.lineinfile:
+        path: /etc/throng/throng.env
+        regexp: '^THRONG_AGENT_RELEASE_MANIFEST='
+        line: "{{ manifest_setting }}"
+      no_log: true
+    - name: Check the running service even if a previous run already wrote the file
+      ansible.builtin.shell: |
+        pid=$(systemctl show throng.service --property=MainPID --value) || exit 2
+        test "$pid" != 0 && grep -Fzxq -- {{ manifest_setting | quote }} "/proc/$pid/environ"
+      register: live_setting
+      changed_when: false
+      failed_when: live_setting.rc not in [0, 1]
+      no_log: true
+    - name: Load the new catalog path before switching download routes
+      ansible.builtin.systemd_service:
+        name: throng.service
+        state: restarted
+      when: live_setting.rc != 0
+    - name: Wait for the API used by legacy updaters
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/health/ready
+        timeout: 5
+      register: ready
+      until: ready is succeeded
+      # Allow the same cold-start window as deploy/run.py, even on fast 503s.
+      retries: 300
+      delay: 3
+      changed_when: false
+
     - name: Include download routes before general asset locations
       ansible.builtin.lineinfile:
         path: "{{ site_config }}"
@@ -80,31 +96,9 @@
         - ansible.builtin.service:
             name: nginx
             state: reloaded
-        - name: Check every old URL through nginx before retiring any VPS files
-          vars:
-            catalog: "{{ published.content | b64decode | from_json }}"
-          ansible.builtin.command:
-            argv:
-              - curl
-              - -q
-              - -fsSI
-              - --max-time
-              - '45'
-              - --resolve
-              - mutating.tech:443:127.0.0.1
-              - "https://mutating.tech/compute-releases/{{ item.name }}"
-          loop: "{{ catalog.get('releases', {}).values() | map(attribute='files') | flatten }}"
-          loop_control:
-            label: "{{ item.name }}"
-          register: probe
-          changed_when: false
-          retries: 3
-          delay: 2
-          until:
-            - probe.rc == 0
-            - probe.stdout is search('HTTP/[^ ]+ 200')
-            - "'x-compute-delivery: cdn' in (probe.stdout | lower)"
-            - "('content-length: ' ~ item.size) in (probe.stdout | lower).splitlines()"
+        - name: Verify existing links before retiring any VPS files
+          ansible.builtin.include_tasks: tasks/check-compute-downloads.yml
+          when: live.stat.exists and installers.matched > 0
       rescue:
         - name: Restore previous routes
           ansible.builtin.copy:
@@ -123,13 +117,6 @@
             state: reloaded
         - ansible.builtin.fail:
             msg: Failed to verify CDN compatibility routes. The published set was retained.
-    - name: Enable minimum version enforcement after the first publication
-      ansible.builtin.lineinfile:
-        path: /etc/throng/throng.env
-        regexp: '^THRONG_AGENT_RELEASE_MANIFEST='
-        line: "THRONG_AGENT_RELEASE_MANIFEST={{ directory }}/live/public/manifest.json"
-      no_log: true
-
     - name: Install the catalog refresh service and timer
       ansible.builtin.template:
         src: "../../deploy/compute-releases.{{ item }}"
@@ -141,6 +128,8 @@
         name: compute-releases.service
         daemon_reload: true
         state: started
+    - name: Verify the active catalog after catching up with S3
+      ansible.builtin.include_tasks: tasks/check-compute-downloads.yml
     - name: Keep the signed catalog current
       ansible.builtin.systemd_service:
         name: compute-releases.timer

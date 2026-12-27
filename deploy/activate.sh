@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Root-owned activation wrapper, installed by Ansible. Application code runs as throng.
 set -euo pipefail
-release_id="${1:?Usage: mutating-activate RELEASE_ID [activate|rotate|rotate-plan]}"
+release_id="${1:?Usage: mutating-activate RELEASE_ID [activate|sync-site|rotate|rotate-plan]}"
 phase="${2:-activate}"
 [[ "$release_id" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || exit 2
-[[ "$phase" =~ ^(activate|rotate|rotate-plan)$ && $# -le 2 ]] || exit 2
+[[ "$phase" =~ ^(activate|sync-site|rotate|rotate-plan)$ && $# -le 2 ]] || exit 2
 deploy_root="/opt/mutating"
-if [[ "$phase" != activate ]]; then
+if [[ "$phase" == rotate* ]]; then
   rotation_args=(--expected-current "$release_id")
   if [[ "$phase" == rotate ]]; then rotation_args+=(--apply); fi
   exec /usr/bin/python3 /usr/local/lib/mutating/rotate_deployments.py "${rotation_args[@]}"
@@ -21,9 +21,26 @@ activation_log() {
   printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" || true
 }
 
+publish_site() {
+  activation_log 'Publishing the static site'
+  if [[ -L "$deploy_root/compute/live" && -f "$release/deploy/compute_release.py" ]]; then
+    runuser -u "$(stat -c %U "$deploy_root/compute")" -- \
+      "$release/platform/api/.venv/bin/python" "$release/deploy/compute_release.py" \
+      --sync "$release/site/public" /var/www/mutating.tech
+  else
+    rsync --archive --checksum --delete-delay --delay-updates --no-links \
+      --chmod=D755,F644 "$release/site/public/" /var/www/mutating.tech/
+  fi
+}
+
 activation_log 'Waiting for the deployment lock'
 exec 9>"$deploy_root/deploy.lock"
 flock --exclusive --wait 1200 9
+if [[ "$phase" == sync-site ]]; then
+  [[ "$(readlink -f "$deploy_root/current")" == "$release" ]] || { echo "Release is no longer current." >&2; exit 2; }
+  publish_site
+  exit 0
+fi
 if [[ -n "${MUTATING_EXPECTED_CURRENT:-}" && "$(readlink -f "$deploy_root/current")" != "$MUTATING_EXPECTED_CURRENT" ]]; then
   echo "The active release changed during preparation; inspect it before activating this release." >&2
   exit 2
@@ -63,18 +80,11 @@ activation_log 'Waiting for API and dashboard readiness'
 # The controller can take several minutes to catch up after a long maintenance
 # window. Do not stop a running service just because readiness is slow: that
 # turns a transient delay into an outage. Leave it running for inspection.
-for attempt in $(seq 1 300); do
+deadline=$((SECONDS + 900))
+while (( SECONDS < deadline )); do
   if curl --fail --silent --max-time 2 http://127.0.0.1:8000/health/ready --output /dev/null \
     && curl --fail --silent --max-time 2 http://127.0.0.1:8001/login --output /dev/null; then
-    activation_log 'Publishing the static site'
-    if [[ -L "$deploy_root/compute/live" && -f "$release/deploy/compute_release.py" ]]; then
-      runuser -u "$(stat -c %U "$deploy_root/compute")" -- \
-        "$release/platform/api/.venv/bin/python" "$release/deploy/compute_release.py" \
-        --sync "$release/site/public" /var/www/mutating.tech
-    else
-      rsync --archive --checksum --delete-delay --delay-updates --no-links \
-        --chmod=D755,F644 "$release/site/public/" /var/www/mutating.tech/
-    fi
+    publish_site
     printf 'Deployed %s; SQLite backup: %s\n' "$release_id" "$backup_id"
     exit 0
   fi

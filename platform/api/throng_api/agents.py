@@ -190,7 +190,6 @@ def session_info(computer, now):
 async def start_session(data: SessionStart, request: Request, idempotency_key: str = Header()):
     async with request.app.state.db.write() as session:
         computer = await agent_auth(session, request, require_session=False)
-        computer.agent_version = request.headers.get("x-compute-version")
         if computer.runtime in POWERCELL_GUESTS and "protocol_version" not in data.model_fields_set:
             raise HTTPException(422, "Power Cell session requires protocol_version")
         now = request.app.state.clock()
@@ -218,6 +217,8 @@ async def start_session(data: SessionStart, request: Request, idempotency_key: s
             remember(
                 session, namespace, "start_session", idempotency_key, payload, computer.session_id
             )
+        # Clean up the previous session under its own release policy.
+        computer.agent_version = request.headers.get("x-compute-version")
         check_agent_version(request)
         return session_info(computer, now)
 
