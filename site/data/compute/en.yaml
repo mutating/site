@@ -128,11 +128,11 @@ workflow:
 network:
   index: HOW IT WORKS
   label: How it works
-  heading: [Connect, your devices, once.]
+  heading: [Connect, all your, devices]
   install: Install
-  description: on each computer and sign in to the same account. The agent connects them all to your own compute network.
-  tasks: Run your tasks
-  emphasis: as usual.
+  description: on each device and sign in to the same account. The agent connects them all to your own compute network.
+  tasks: Use them
+  emphasis: as a single cluster
   close: Back to device setup
   sdk:
     cluster: Compute cluster
@@ -144,16 +144,10 @@ network:
     copied: Copied
     manual: Press Ctrl/Cmd + C
   methods:
-  - title: GitHub Actions builds
-    text: Connect your repository. When you push code, an idle computer picks up the build.
+  - title: CI with GitHub Actions
+    text: Connect your repository. Idle devices pick up tests, builds and releases.
     image: compute-network-github.webp
     id: github
-    label: GitHub Actions
-    heading: From a push to
-    emphasis: a green check.
-    setup: Connect your repository in Compute. Select the main branch and the build job, then paste the configuration into your workflow.
-    result: When you push, an idle Mac with Apple silicon runs the build in a Linux VM. Check the status and logs in GitHub Actions.
-    illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Python commands
     text: Use the Python SDK to test commands locally, send them to your own cluster and get results back.
     image: compute-network-python.webp

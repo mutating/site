@@ -1,5 +1,5 @@
 {{ define "page-head" }}
-  {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-python.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
+  {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-actions.css") (resources.Get "css/compute-python.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
   <link rel="stylesheet" href="{{ $styles.RelPermalink }}" integrity="{{ $styles.Data.Integrity }}" crossorigin="anonymous">
   <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-gelatin.webp" | relURL }}">
 {{ end }}
@@ -10,6 +10,7 @@
 {{ define "main" }}
 {{- $c := index hugo.Data.compute site.Language.Lang | default hugo.Data.compute.en -}}
 {{- $rates := hugo.Data.compute.runners -}}
+{{- $actions := index hugo.Data.compute.actions site.Language.Lang | default hugo.Data.compute.actions.en -}}
 <div class="compute" data-compute>
   <section class="compute-hero" aria-labelledby="compute-title">
     <div class="section-shell compute-hero__body">
@@ -32,23 +33,14 @@
           {{ partial "compute/section-index.html" (dict "id" "network" "label" $c.network.index) }}
           <h2>{{ range $i, $line := $c.network.heading }}{{ if $i }}<br>{{ end }}{{ $line }}{{ end }}</h2>
           <p>{{ $c.network.install }} <a href="#download">Mutating Compute Agent</a> {{ $c.network.description }}</p>
-          <img class="compute-network__room" src="{{ "compute-network-room.webp" | relURL }}" width="1450" height="916" alt="" loading="lazy" decoding="async">
+          <img class="compute-network__illustration" src="{{ "compute-network-tree.webp" | relURL }}" width="1680" height="1060" alt="" loading="lazy" decoding="async">
         </div>
         {{ range $c.network.methods }}
         <div class="compute-network__detail" id="network-{{ .id }}" role="region" aria-label="{{ .title }}" inert>
-          {{ if .sdk }}
-            {{ partial "compute/python.html" (dict "kind" .id "sdk" (merge $c.network.sdk .sdk) "close" $c.network.close) }}
+          {{ if eq .id "github" }}
+            {{ partial "compute/actions.html" (dict "copy" $actions "close" $c.network.close "plans" $c.pricing.plans) }}
           {{ else }}
-            <div class="compute-network__top">
-              <span>{{ .label }}</span>
-              {{ partial "compute/network-close.html" $c.network.close }}
-            </div>
-            <h3>{{ .heading }}<br><em>{{ .emphasis }}</em></h3>
-            <p>{{ .setup }}</p>
-            <p>{{ .result }}</p>
-            {{ with .illustration }}
-            <img src="{{ .image | relURL }}" width="{{ .width }}" height="{{ .height }}" alt="" loading="lazy" decoding="async">
-            {{ end }}
+            {{ partial "compute/python.html" (dict "kind" .id "sdk" (merge $c.network.sdk .sdk) "close" $c.network.close) }}
           {{ end }}
         </div>
         {{ end }}
@@ -65,9 +57,6 @@
               </h3>
               <p>{{ .text }}</p>
             </div>
-            <span class="compute-network__flip" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2 7m-2-7 5-5m-5 5L1 6"/></svg>
-            </span>
           </article>
           {{ end }}
         </div>
@@ -245,4 +234,5 @@
 
   <section class="compute-closing section-shell"><span class="compute-closing__spark" aria-hidden="true">✳</span><h2 class="section-heading">{{ $c.closing.line }}<br><em>{{ $c.closing.emphasis }}</em></h2></section>
 </div>
+{{ partial "compute/actions-details.html" $actions }}
 {{ end }}

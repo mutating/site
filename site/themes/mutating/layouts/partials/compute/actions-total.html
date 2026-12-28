@@ -1,0 +1,8 @@
+{{- $key := .key -}}
+{{ if ne $key "rent" }}
+  <div class="compute-actions__line is-total"><span>{{ .monthly }}</span><b data-result="{{ $key }}"></b></div>
+{{ end }}
+<div class="compute-actions__line"><span data-result="period"></span><b data-result="{{ $key }}Total"></b></div>
+{{ if ne $key "compute" }}
+  <div class="compute-actions__line"><span data-result="{{ $key }}Benefit"></span><b data-result="{{ $key }}Saving"></b></div>
+{{ end }}
