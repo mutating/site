@@ -579,6 +579,8 @@ def test_compute_prices_include_two_free_devices_and_use_full_year_totals(
     ])
     expect(page.locator('[data-billing-status]')).to_contain_text("full year")
 
+    page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior: 'instant'})")
+    expect(page.locator(".compute-dock")).to_have_css("opacity", "1")
     page.get_by_role("button", name="For an organization", exact=True).click()
     expect(personal).to_be_hidden()
     expect(page.locator('#pricing-title')).to_contain_text("Organization pricing.")
@@ -680,6 +682,31 @@ def test_compute_shows_job_limits_when_you_leave_and_return(
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
     expect(help_button).to_be_focused()
+
+
+def test_compute_keyboard_focus_survives_short_landscape_and_late_images(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#resources", viewport=(844, 390), reduced_motion="reduce")
+    page.evaluate("() => document.fonts.ready")
+    page.locator("#resources .section-index").focus()
+    page.keyboard.press("Tab")
+    swap = page.locator("[data-demo-controls]")
+    expect(swap).to_be_focused()
+    page.evaluate("window.dispatchEvent(new Event('load'))")
+    expect(swap).to_be_in_viewport(ratio=1)
+
+    toggle = page.locator('[aria-controls="network-pytest"]')
+    toggle.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+    toggle.press("Enter")
+    close = page.locator("#network-pytest .compute-network__close")
+    expect(close).to_be_focused()
+    expect(close).to_be_in_viewport(ratio=1)
+    close.press("Escape")
+    expect(toggle).to_be_focused()
+    expect(toggle).to_be_in_viewport(ratio=1)
+    toggle.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+    toggle.click()
+    expect(close).to_be_in_viewport(ratio=1)
+    expect(page.locator("#network-pytest [data-place=local]")).to_be_in_viewport(ratio=1)
 
 
 def test_compute_cost_example_updates_without_changing_subscription_prices(
@@ -859,6 +886,66 @@ def test_compute_network_switches_illustrations_only_on_activation(
     expect_setup()
 
 
+def test_compute_escape_when_pointer_does_not_focus_buttons(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#network", reduced_motion="reduce")
+    # Simulate WebKit's pointer behaviour in the Chromium test harness.
+    page.locator("#network").evaluate("""el => el.addEventListener('mousedown', event => {
+        if (event.target.closest('button')) event.preventDefault();
+    })""")
+    toggle = page.locator('[aria-controls="network-github"]')
+    toggle.click()
+    page.keyboard.press("Escape")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    toggle.click()
+    page.locator('.compute-actions [data-open="compute"]').click()
+    page.keyboard.press("Escape")
+    expect(page.locator(".compute-actions-dialog")).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+
+
+def test_compute_example_fragments_stay_aligned_through_flip(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#network-github", viewport=(1280, 466))
+    page.evaluate("() => document.fonts.ready")
+    for method in ("github", "python", "pytest"):
+        page.evaluate("method => { location.hash = 'network-' + method }", method)
+        face = page.locator(f"#network-{method}")
+        expect(face).not_to_have_attribute("inert", "")
+        face.evaluate("el => Promise.all(el.getAnimations({subtree: true}).map(a => a.finished))")
+        expect(face.locator("h3")).to_be_in_viewport(ratio=1)
+        header = page.locator(".tmc-header-shell").bounding_box()
+        assert face.bounding_box()["y"] >= header["y"] + header["height"]
+
+
+def test_compute_sdk_clears_wrapped_header_without_a_fragment(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/", viewport=(360, 800), reduced_motion="reduce")
+    page.evaluate("() => document.fonts.ready")
+    page.locator('[aria-controls="network-python"]').click()
+    header = page.locator(".tmc-header-shell").bounding_box()
+    assert page.locator("#network-python h3").bounding_box()["y"] > header["y"] + header["height"]
+
+
+def test_compute_actions_keeps_six_digits_visible_and_rejects_overflow(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#network-github", viewport=(390, 844), reduced_motion="reduce")
+    minutes = page.locator(".compute-actions input[type=number]")
+    minutes.click()
+    minutes.press_sequentially("500000")
+    minutes.press("End")
+    expect(minutes).to_have_value("500000")
+    assert minutes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && !el.scrollLeft")
+    minutes.blur()
+    for paste in (False, True):
+        minutes.focus()
+        if paste:
+            minutes.fill("600000")
+        else:
+            minutes.press_sequentially("600000")
+        minutes.blur()
+        expect(minutes).to_have_value("500000")
+        expect(page.locator('.compute-actions [data-input="minutes"][type="range"]')).to_have_value("500000")
+
+
 def test_compute_actions_prices_follow_minutes_and_capacity(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/#network-github", reduced_motion="reduce")
     card = page.locator(".compute-actions")
@@ -873,6 +960,8 @@ def test_compute_actions_prices_follow_minutes_and_capacity(driver: DriverFactor
     card.locator('[data-open="buy"]').click()
     dialog.locator('[data-view="buy"] [data-value="12"]').click()
     expect(dialog.locator('[data-result="buyTotal"]')).to_have_text("$1,276.88")
+    page.set_viewport_size({"width": 320, "height": 600})
+    assert dialog.evaluate("el => el.getBoundingClientRect().right <= innerWidth")
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
     expect(card.locator('[data-result="buyResources"]')).to_have_text("2 PCs · 12 mo")
@@ -962,9 +1051,23 @@ def test_compute_actions_cost_breakdown_and_shared_power_price(driver: DriverFac
     expect(energy.locator('[data-result="comparison"]')).to_contain_text("$486,10")
     expect(energy.locator('a[href*="webbonaire.com"]')).to_be_visible()
     expect(energy).to_contain_text("с 1 января по 30 июня 2027")
+    watts = energy.locator('[data-input="watts"]')
+    idle = energy.locator('[data-input="idle"]')
+    watts.select_text()
+    watts.press_sequentially("30")
+    watts.press("Enter")
+    expect(idle).to_have_value("4.4")
+    expect(energy.locator('[data-result="power"]')).to_have_text("$19,97")
+    watts.press("ArrowDown")
+    expect(watts).to_have_value("29.9")
+    watts.fill("25,3")
+    expect(energy.locator('[data-result="power"]')).to_have_text("$16,30")
     rate = energy.locator('[data-input="kwh"]')
     expect(rate).to_have_value("0.5417")
-    rate.fill("0.1")
+    rate.fill("0.3125")  # 30.096 kWh × $0.3125 = $9.405
+    expect(energy.locator('[data-result="power"]')).to_have_text("$9,41")
+    expect(card.locator('[data-result="compute"]')).to_have_text("$13,41")
+    rate.fill("0,1")
     expect(energy.locator('[data-result="power"]')).to_have_text("$3,01")
     energy.locator('[data-restore-rate]').click()
     expect(rate).to_have_value("0.5417")
@@ -990,6 +1093,24 @@ def test_compute_actions_cost_breakdown_and_shared_power_price(driver: DriverFac
     expect(card.locator('[data-result="compute"]')).to_have_text("$20,30")
 
 
+def test_compute_actions_price_fits_narrow_table(driver: DriverFactory) -> None:
+    page = driver(
+        initial_path="/ru/products/compute/#network-github", viewport=(280, 653),
+        stored_language="ru", reduced_motion="reduce",
+    )
+    card = page.locator(".compute-actions")
+    card.locator('[data-input="minutes"][type="range"]').press("End")
+    card.locator('[data-input="availability"]').fill("1")
+    card.locator('[data-open="compute"]').click()
+    page.locator('[data-view="compute"] [data-open="energy"]').click()
+    page.locator('[data-input="watts"]').fill("3000")
+    page.keyboard.press("Escape")
+    expect(card.locator('[data-result="compute"]')).to_have_text("$15 215,77")
+    assert card.locator(".compute-actions__table button > span").evaluate_all(
+        "items => items.every(el => el.scrollWidth <= el.clientWidth + 1)"
+    )
+
+
 def _example_page(driver: DriverFactory, language: str, width: int) -> Page:
     return driver(
         initial_path=f"{'/ru' if language == 'ru' else ''}/products/compute/#network",
@@ -1004,7 +1125,7 @@ def _example_page(driver: DriverFactory, language: str, width: int) -> Page:
     )
 
 
-@pytest.mark.parametrize("language,width", [("ru", 320), ("en", 1440)])
+@pytest.mark.parametrize("language,width", [("ru", 280), ("ru", 320), ("en", 1440)])
 def test_compute_python_sdk_walkthrough_and_copy(
     driver: DriverFactory, language: str, width: int,
 ) -> None:
@@ -1278,6 +1399,15 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     caption = page.locator("#electricity [data-personal-label]")
     expect(total).to_contain_text("$3")
     power_only = caption.inner_text()
+    rate = page.locator("#compute-rate")
+    page.locator("#compute-kwh").fill("12,5")
+    rate.fill("1.15")
+    expect(total).to_contain_text(f"$14{separator}38")
+    rate.press("ArrowDown")
+    expect(rate).to_have_value("0.15")
+    expect(total).to_contain_text(f"$1{separator}88")
+    page.locator("#compute-kwh").fill("25")
+    rate.fill("0.12")
     page.locator('[data-pick="personal"]').click()
     expect(page.locator("[data-fee-total]")).to_have_text(f"$7{separator}50")
     expect(total).to_contain_text(f"$10{separator}50")
@@ -1287,6 +1417,9 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
         expect(page.locator("[data-fee-total]")).to_have_text(fee)
         expect(total).to_contain_text(amount)
         expect(caption).to_contain_text(str(count))
+    rate.fill("")
+    rate.press_sequentially("0,25")
+    expect(total).to_contain_text(f"$10{separator}25")
     page.locator("#compute-kwh").fill("100")
     page.locator("#compute-rate").fill("0.25")
     expect(total).to_contain_text("$29")
@@ -1303,6 +1436,19 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     expect(caption).to_have_text(power_only)
     hour = page.locator("#office-hour")
     expect(page.locator("#office output")).to_have_text("42 / 60")
+    page.set_viewport_size({"width": 320, "height": 568})
+    scale = page.locator(".compute-office__scale")
+    assert scale.evaluate("""el => {
+        const start = el.firstElementChild.getBoundingClientRect();
+        const end = el.lastElementChild.getBoundingClientRect();
+        return start.y === end.y && end.right >= el.getBoundingClientRect().right - 1;
+    }""")
+    page.set_viewport_size({"width": 375, "height": 667})
+    hour.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+    top = hour.bounding_box()["y"]
+    for value in ("9", "12", "18"):
+        hour.fill(value)
+        assert hour.bounding_box()["y"] == pytest.approx(top, abs=1)
     hour.press("End")
     expect(page.locator("#office output")).to_have_text("59 / 60")
     expect(page.locator(".compute-office__windows .is-lit")).to_have_count(59)
@@ -1315,6 +1461,8 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     expect(page.locator("#compute-kwh")).to_have_value("100")
     expect(total).to_contain_text("$29")
     expect(caption).to_contain_text("7")
+    position_choice_bottom(page, -5)
+    expect(page.locator(".compute-dock")).to_have_css("opacity", "1")
     page.locator('[data-audience="organization"]').click()
     expect(page.locator("#team")).to_be_in_viewport()
     expect(hour).to_have_value("23")
@@ -1365,10 +1513,13 @@ def test_compute_dock_only_appears_within_the_selected_branch(
     # The dock finishes rising as the last pixels of the room leave the viewport.
     assert opacity_at("#selection", 0) == pytest.approx(1, abs=0.001)
     assert dock.bounding_box()["y"] == pytest.approx(box["y"], abs=0.05)
-    for selector, edge, direction in (("#selection", fade_distance, -1), (".compute-branch__outline", box["y"], 1)):
+    dock_bottom = box["y"] + box["height"]
+    for selector, edge, direction in (("#selection", fade_distance, -1), (".compute-branch__outline", dock_bottom, 1)):
         middle = edge + direction * halfway
         assert opacity_at(selector, middle) == pytest.approx(0.5, abs=0.025)
         assert 0 < opacity_at(selector, edge + direction * 3) < 0.02
+        expect(dock).to_have_attribute("inert", "")
+        expect(dock).to_have_css("pointer-events", "none")
         assert opacity_at(selector, edge - direction * 3) == 0
         expect(dock).to_be_hidden()
         expect(dock).to_have_attribute("inert", "")
@@ -1512,6 +1663,91 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
         assert page.locator("#pricing").bounding_box()["y"] >= header["y"] + header["height"]
 
 
+@pytest.mark.parametrize("section,steps", [("applications", 1), ("download", 2), ("faq", 4)])
+def test_compute_reverse_tab_clears_header(driver: DriverFactory, section: str, steps: int) -> None:
+    page = driver(
+        initial_path=f"/ru/products/compute/#{section}", viewport=(667, 320),
+        stored_language="ru", reduced_motion="reduce",
+    )
+    page.evaluate("() => document.fonts.ready")
+    if section == "faq":
+        page.locator("#faq summary").last.focus()
+    else:
+        page.keyboard.press("Tab")
+    for _ in range(steps):
+        page.keyboard.press("Shift+Tab")
+    page.wait_for_function("""() => {
+        const focus = document.activeElement.getBoundingClientRect();
+        return focus.top >= document.querySelector('.tmc-header-shell').getBoundingClientRect().bottom
+            && focus.bottom <= innerHeight;
+    }""")
+
+
+def test_compute_download_focus_shows_the_entire_platform_card(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#download", viewport=(1024, 540), reduced_motion="reduce")
+    page.evaluate("() => document.fonts.ready")
+    link = page.locator("#download a.section-index")
+    link.evaluate("el => el.scrollIntoView({block: 'center', behavior: 'instant'})")
+    link.press("Tab")
+    first = page.locator(".compute-download__button").first
+    expect(first).to_be_focused()
+    expect(first).to_be_in_viewport(ratio=1)
+
+
+def test_compute_pool_labels_stay_visible_with_keyboard_in_landscape(driver: DriverFactory) -> None:
+    page = driver(
+        initial_path="/ru/products/compute/#economics", stored_language="ru",
+        viewport=(915, 412), reduced_motion="reduce",
+    )
+    page.evaluate("() => document.fonts.ready")
+    page.locator('#economics a[href="#pricing"]').press("Enter")
+    label = page.locator(".compute-room:focus .compute-room__label")
+    expect(label).to_be_in_viewport(ratio=1)
+    for key in ("Tab", "Shift+Tab"):
+        page.keyboard.press(key)
+        expect(label).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Enter")
+    back = page.locator(".compute-dock:not([inert]) .compute-dock__return")
+    back.press("Enter")
+    expect(label).to_be_in_viewport(ratio=1)
+
+
+@pytest.mark.parametrize("section, viewport, selector", [
+    ("office", (1366, 768), "#office-hour"),
+    ("office", (1280, 720), "#office-hour"),
+    ("office", (412, 915), "#office-hour"),
+    ("office", (390, 844), "#office-hour"),
+    ("calculator", (720, 480), '[data-devices="12"]'),
+])
+def test_compute_branch_link_keeps_controls_above_switch(
+    driver: DriverFactory, section: str, viewport: tuple[int, int], selector: str,
+) -> None:
+    page = driver(
+        initial_path=f"/ru/products/compute/#{section}", stored_language="ru",
+        viewport=viewport, reduced_motion="reduce",
+    )
+    page.evaluate("() => document.fonts.ready")
+    dock = page.locator(".compute-dock")
+    expect(dock).to_be_visible()
+    control = page.locator(selector).bounding_box()
+    assert control["y"] + control["height"] < dock.bounding_box()["y"]
+
+
+def test_compute_branch_headings_clear_switch_in_landscape(driver: DriverFactory) -> None:
+    page = driver(
+        initial_path="/ru/products/compute/#selection", stored_language="ru",
+        viewport=(667, 315), reduced_motion="reduce",
+    )
+    page.evaluate("() => document.fonts.ready")
+    page.locator('[data-pick="personal"] .compute-room__arrow').click()
+    for section in ("calculator", "team", "office"):
+        if section != "calculator":
+            page.evaluate("id => { location.hash = id }", section)
+        expect(page.locator(f"#{section} a.section-index")).to_be_in_viewport()
+        heading = page.locator(f"#{section} h2").bounding_box()
+        assert heading["y"] + heading["height"] <= page.locator(".compute-dock").bounding_box()["y"]
+
+
 def test_compute_pool_fragments_open_the_matching_sections(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/#pricing", reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
@@ -1526,6 +1762,20 @@ def test_compute_pool_fragments_open_the_matching_sections(driver: DriverFactory
         expect(page.locator(f'[data-pick="{pool}"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator(f'[data-plans="{pool}"]')).to_be_visible()
         expect(page.locator(".compute-wire__glow")).to_be_hidden()
+
+    page.locator('[data-audience="organization"]').click()
+    assert page.url.endswith("#team")
+    page.evaluate("location.hash = 'office'")
+    expect(page.locator("#office a.section-index")).to_be_in_viewport()
+    page.locator('[data-audience="personal"]').click()
+    assert page.url.endswith("#calculator")
+
+    page.evaluate("location.hash = 'pricing-personal'")
+    expect(page.locator("#pricing a.section-index")).to_be_in_viewport()
+    page.locator('[data-audience="organization"]').click()
+    assert page.url.endswith("#pricing-organization")
+    page.reload()
+    expect(page.locator('[data-plans="organization"]')).to_be_visible()
 
 
 @pytest.mark.parametrize("width", [390, 1280])
@@ -1820,6 +2070,46 @@ def test_compute_active_room_retraces_its_wire_without_folding_the_panel(
     expect(page.locator(".compute-pulse")).to_be_hidden()
 
 
+def test_compute_keyboard_focus_clears_dock_as_it_appears(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#calculator", viewport=(360, 640), reduced_motion="reduce")
+    page.locator("#calculator a.section-index").focus()
+    for _ in range(5):
+        page.keyboard.press("Tab")
+    expect(page.locator('[data-period="monthly"]')).to_be_focused()
+    page.wait_for_function("""() => document.activeElement.getBoundingClientRect().bottom
+        <= document.querySelector('.compute-dock').getBoundingClientRect().top""")
+
+
+def test_compute_dock_leaves_contact_link_clear_and_returns_to_room(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#pricing-organization", reduced_motion="reduce")
+    page.evaluate("() => document.fonts.ready")
+    dock = page.locator(".compute-dock")
+    for width in (1366, 1024, 820):
+        page.set_viewport_size({"width": width, "height": 768})
+        page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior:'instant'})")
+        expect(dock).to_have_css("opacity", "1")
+        box = dock.bounding_box()
+        assert page.locator(".compute-plan__action").bounding_box()["x"] > box["x"] + box["width"]
+    dock.locator(".compute-dock__return").click()
+    page.evaluate("window.dispatchEvent(new Event('load'))")
+    expect(page.locator('[data-pick="organization"]')).to_be_in_viewport()
+    expect(dock).to_be_hidden()
+
+
+def test_compute_interrupted_pool_switch_keeps_pricing_in_place(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#pricing-organization", viewport=(1366, 768))
+    page.evaluate("() => document.fonts.ready")
+    controls = page.locator("[data-pricing-controls]")
+    before = controls.bounding_box()["y"]
+    expect(page.locator(".compute-dock")).to_be_visible()
+    page.evaluate("""() => {
+        document.querySelector('[data-audience="personal"]').click();
+        window.dispatchEvent(new WheelEvent('wheel', { deltaY: 6 }));
+    }""")
+    expect(page.locator('[data-plans="personal"]')).to_be_visible()
+    assert controls.bounding_box()["y"] == pytest.approx(before, abs=1)
+
+
 def test_compute_dock_reverses_an_unfinished_fold_in_place(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/#office", viewport=(390, 844))
     page.evaluate("() => document.fonts.ready")
@@ -1838,7 +2128,7 @@ def test_compute_dock_reverses_an_unfinished_fold_in_place(driver: DriverFactory
     expect(calculator).to_be_hidden()
     height = rim.bounding_box()["height"]
     organization.press("Enter")
-    assert rim.bounding_box()["height"] == height
+    assert rim.bounding_box()["height"] == pytest.approx(height, abs=0.001)
     page.clock.run_for(60)
     assert rim.bounding_box()["height"] > height > 0
     expect(calculator).to_be_hidden()

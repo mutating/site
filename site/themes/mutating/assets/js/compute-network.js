@@ -1,4 +1,4 @@
-export function initComputeNetwork(root, motion) {
+export function initComputeNetwork(root, motion, measureHeader) {
   const network = root.querySelector('.compute-network');
   const faces = network.querySelector('.compute-network__faces');
   const setup = faces.querySelector('.compute-network__setup');
@@ -18,11 +18,20 @@ export function initComputeNetwork(root, motion) {
     if (!selected) trigger.focus({ preventScroll: true });
     // The interactive example precedes its trigger in tab order.
     if (selected && keyboard) face.querySelector('.compute-network__close').focus({ preventScroll: true });
-    if (faces.getBoundingClientRect().bottom <= trigger.getBoundingClientRect().top) {
+    // On short screens a side-by-side example can also start behind the header.
+    const panel = faces.getBoundingClientRect();
+    const clearance = measureHeader();
+    if (keyboard || !selected || panel.top < clearance || panel.bottom <= trigger.getBoundingClientRect().top) {
       const target = selected ? faces : trigger.closest('article');
       target.scrollIntoView({ block: selected ? 'start' : 'nearest', behavior: motion.matches ? 'instant' : 'smooth' });
     }
   }
+
+  // WebKit can leave focus on the body after a pointer click. Keep Escape
+  // local to this example and let dialogs return focus to their opener.
+  network.addEventListener('click', event => {
+    if (document.activeElement === document.body) event.target.closest('button')?.focus({ preventScroll: true });
+  }, { capture: true });
 
   for (const button of buttons) {
     button.disabled = false;

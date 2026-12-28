@@ -15,19 +15,37 @@ import { initComputePython } from "./compute-python.js";
   });
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  // Measure the current header before the browser scrolls to a section.
-  // Its height can change when a compact viewport wraps the header controls.
-  root.querySelectorAll('a[href^="#"]').forEach((link) => {
-    link.addEventListener('click', () => {
-      const header = document.querySelector('.tmc-header-shell');
-      if (!header) return;
-      const style = getComputedStyle(header);
-      const top = Number.parseFloat(style.top) || 0;
-      const clearance = style.position === 'sticky'
-        ? Math.ceil(header.getBoundingClientRect().height + top + 8) : 0;
-      document.documentElement.style.setProperty('--tmc-header-clearance', `${clearance}px`);
+  // Keep keyboard focus clear of both the header and the floating pool switch.
+  const header = document.querySelector('.tmc-header-shell');
+  const dock = root.querySelector('.compute-dock');
+  root.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    window.__tmcAnchorAlignmentInterrupted = true;
+    requestAnimationFrame(() => {
+      const target = document.activeElement;
+      if (!target.closest('.compute-section') || target.closest('dialog')) return;
+      const rect = target.getBoundingClientRect();
+      const top = (header?.getBoundingClientRect().bottom || 0) + 8;
+      // The dock can appear during the very scroll caused by Tab.
+      const bottom = target.closest('.compute-branch') ? dock.offsetTop : innerHeight;
+      // A tall room can only fit in part. Keep its label and arrow visible.
+      const tallRoom = target.matches('.compute-room') && rect.height + 8 > bottom - top;
+      const shift = rect.top < top && !tallRoom ? rect.top - top : Math.max(0, rect.bottom + 8 - bottom);
+      if (shift) window.scrollBy({ top: shift, behavior: 'instant' });
     });
   });
+
+  // A compact viewport can wrap the header even before the first anchor click.
+  function measureHeader() {
+    if (!header) return 0;
+    const style = getComputedStyle(header);
+    const top = Number.parseFloat(style.top) || 0;
+    const clearance = style.position === 'sticky'
+      ? Math.ceil(header.getBoundingClientRect().height + top + 8) : 0;
+    document.documentElement.style.setProperty('--tmc-header-clearance', `${clearance}px`);
+    return clearance;
+  }
+  root.querySelectorAll('a[href^="#"]').forEach(link => link.addEventListener('click', measureHeader));
 
   // The CI lifecycle repeats while the page is visible.
   const scene = root.querySelector('[data-ci-scene]');
@@ -122,7 +140,7 @@ import { initComputePython } from "./compute-python.js";
   drawRoutes();
 
   initComputeGlobe(root, motion);
-  initComputeNetwork(root, motion);
+  initComputeNetwork(root, motion, measureHeader);
   initComputeActions(root, motion, locale, updateRangeProgress);
   initComputePython(root, motion);
   initComputeExamples(root, locale, updateRangeProgress, motion);

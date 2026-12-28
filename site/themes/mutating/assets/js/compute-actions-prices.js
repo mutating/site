@@ -1,4 +1,4 @@
-const cents = value => Math.round((value + Number.EPSILON) * 100) / 100;
+import { cents } from "./compute-numbers.js";
 
 // A larger bundle can be cheaper even if one of its slots goes unused.
 function personalPlan(devices, rates) {

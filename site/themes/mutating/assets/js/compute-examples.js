@@ -1,3 +1,5 @@
+import { cents, decimalReader } from "./compute-numbers.js";
+
 function initResources(section, motion) {
   const example = section.querySelector('#control-example');
   const [work, arrow, idle] = example.children;
@@ -27,7 +29,7 @@ function initResources(section, motion) {
 function initOffice(office, updateRangeProgress) {
   const hour = office.querySelector('input');
   const windows = office.querySelectorAll('.compute-office__windows span');
-  const task = office.querySelector('[data-office-task]');
+  const tasks = office.querySelectorAll('[data-office-task]');
   const available = [42, 18, 6, 8, 20, 32, 24, 10, 12, 16, 28, 38, 46, 54, 56, 59];
 
   function updateOffice() {
@@ -37,7 +39,8 @@ function initOffice(office, updateRangeProgress) {
     office.querySelector('[data-office-time]').textContent = time;
     hour.setAttribute('aria-valuetext', time);
     office.querySelector('output').textContent = `${free} / ${windows.length}`;
-    task.textContent = free < 20 ? task.dataset.busy : free < 40 ? task.dataset.break : task.dataset.quiet;
+    const level = free < 20 ? 'busy' : free < 40 ? 'break' : 'quiet';
+    tasks.forEach(task => task.setAttribute('aria-hidden', String(task.dataset.officeTask !== level)));
     // A fixed permutation keeps the same windows lit as capacity grows.
     windows.forEach((pane, i) => pane.classList.toggle('is-lit', (i * 17) % windows.length < free));
   }
@@ -62,12 +65,15 @@ function initEstimate(root, locale) {
   const fraction = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = value => '$' + (Number.isInteger(value) ? whole : fraction).format(value);
 
+  const readUsage = decimalReader(usage);
+  const readRate = decimalReader(rate);
+
   function updatePower() {
     const bundle = estimate.hidden ? null : estimate.querySelector('[data-devices][aria-pressed="true"]');
     const fee = bundle ? Number(bundle.dataset.fee) : 0;
-    const kwh = usage.valueAsNumber;
-    const price = rate.valueAsNumber;
-    const amount = fee + kwh * price;
+    const kwh = readUsage();
+    const price = readRate();
+    const amount = cents(fee + kwh * price);
     const valid = kwh >= 0 && price >= 0 && Number.isFinite(amount);
     label.textContent = bundle ? label.dataset.personalLabel.replace('%s', bundle.textContent) : powerOnly;
     total.classList.toggle('is-invalid', !valid);
