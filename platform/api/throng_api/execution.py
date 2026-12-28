@@ -318,6 +318,10 @@ async def task_for_agent(session, task_id, computer):
     return task
 
 
+class TaskNotAssigned(HTTPException):
+    """An authenticated lookup found no assignment in the caller's scope."""
+
+
 async def task_for_evidence(session, task_id, computer, credential, session_id):
     """Scope task evidence to its assignment and, for Power Cell, its connection."""
     task = await session.get(AgentTask, str(task_id))
@@ -327,7 +331,7 @@ async def task_for_evidence(session, task_id, computer, credential, session_id):
         or (session_id is not None and task.session_id != str(session_id))
         or (computer.runtime in POWERCELL_GUESTS and task.agent_credential_id != credential.id)
     ):
-        raise HTTPException(404, "Task not assigned to this computer and session")
+        raise TaskNotAssigned(404, "Task not assigned to this computer and session")
     return task
 
 

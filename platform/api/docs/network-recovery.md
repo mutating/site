@@ -4,7 +4,8 @@ The server advertises `powercell.recovery.v1`. Selected protocol rejections
 expose a stable `code`:
 `session_expired`, `task_expired`, `task_terminal`, `completion_conflict`,
 `idempotency_conflict`, `capacity_conflict`, `agent_not_accepting`,
-`task_not_awaiting_ack`, `task_not_startable`, and `isolate_session_expired`.
+`task_not_awaiting_ack`, `task_not_startable`, `isolate_session_expired`,
+`task_not_found`, and `assignment_obsolete`.
 Do not interpret every HTTP 409 as an expired session or a successful delivery.
 
 `POST /agent/v1/tasks/{task_id}/receipt` accepts the same TaskComplete JSON as
@@ -24,6 +25,22 @@ response is
 * Receipt lookup does not renew leases, dispatch work, change completion state or
   revive execution rights. With a valid bearer it returns `404` for a different
   computer or original session, or for a different Power Cell binding.
+
+For a run the agent can include its command UUID in `X-Agent-Command`.
+When the authenticated lookup finds no assignment in the requested scope,
+the receipt endpoint returns HTTP 404 with a stable `code`. A nonexistent
+task and a task belonging to another scope have identical responses for the
+same caller, session and command.
+
+* `task_not_found` rules out direct delivery for that assignment. Keep run
+  output that could still supply a cancellation. Retry the receipt with
+  backoff while that session remains open.
+* `assignment_obsolete` additionally confirms that the supplied command has
+  no open work or pending cancellation in the caller's current session. The
+  agent can use the same cleanup rules as for an inactive `obsolete` run,
+  after accounting for cancellations already received or in flight.
+* A generic 404 has no such meaning. An agent getting one from an upload or
+  completion must check the exact receipt before discarding saved results.
 
 `ack` and `started` are already repeatable while their assignment is active.
 `complete` deduplicates normalized content; artifact PUTs deduplicate size/SHA-256.

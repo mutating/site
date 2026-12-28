@@ -84,6 +84,7 @@ async def test_completion_receipt_survives_expiry_and_rejects_changed_or_foreign
         json=report,
     )
     assert foreign.status_code == 404
+    assert foreign.json() == {"detail": "Resource not found", "code": "task_not_found"}
 
 
 async def test_receipt_requires_original_session_and_unknown_tasks_stay_private(
@@ -96,7 +97,82 @@ async def test_receipt_requires_original_session_and_unknown_tasks_stay_private(
         json={},
     )
     assert response.status_code == 404
-    assert (await agent_api.post(f"/agent/v1/tasks/{uuid4()}/receipt", json={})).status_code == 404
+    assert response.json() == {"detail": "Resource not found", "code": "task_not_found"}
+    unknown = f"/agent/v1/tasks/{uuid4()}"
+    missing = await agent_api.post(unknown + "/receipt", json={})
+    assert missing.status_code == 404
+    assert missing.json() == response.json()
+    for suffix in ("/complete", "/unknown"):
+        ordinary = await agent_api.post(unknown + suffix, json={})
+        assert ordinary.status_code == 404
+        assert ordinary.json() == {"detail": "Resource not found"}
+
+
+async def test_missing_run_keeps_output_until_its_cancellation_finishes(
+    app, api, agent_api, running_command
+):
+    """Losing the run row cannot rule out a later request to deliver its output via cancel."""
+    from throng_api.models import AgentTask, Command
+
+    task = running_command["task"]
+    path = f"/agent/v1/tasks/{task['id']}/receipt"
+    headers = {"X-Agent-Command": task["command_id"]}
+    active = await agent_api.post(path, headers=headers, json={})
+    assert active.status_code == 200 and active.json()["active"]
+    async with app.state.db.write() as session:
+        await session.delete(await session.get(AgentTask, task["id"]))
+    missing = await agent_api.post(path, headers=headers, json={})
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "task_not_found"
+    cancel = await api.post(f"/v1/commands/{task['command_id']}/cancel")
+    assert cancel.status_code == 202, cancel.text
+    claim = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 2})
+    (control,) = claim.json()["tasks"]
+    assert control["kind"] == "cancel"
+    pending = await agent_api.post(path, headers=headers, json={})
+    assert pending.status_code == 404 and pending.json() == missing.json()
+    # A still-deliverable control takes precedence even if a legacy command
+    # row already appears terminal.
+    async with app.state.db.write() as session:
+        command = await session.get(Command, task["command_id"])
+        command.status = "cancelled"
+    pending = await agent_api.post(path, headers=headers, json={})
+    assert pending.status_code == 404 and pending.json() == missing.json()
+    async with app.state.db.write() as session:
+        command = await session.get(Command, task["command_id"])
+        command.status = "cancel_requested"
+    delivered = await agent_api.post(
+        f"/agent/v1/tasks/{control['id']}/complete", json={"stdout": "saved output"}
+    )
+    assert delivered.status_code == 200, delivered.text
+    retired = await agent_api.post(path, headers=headers, json={})
+    assert retired.status_code == 404
+    assert retired.json() == {"detail": "Resource not found", "code": "assignment_obsolete"}
+    assert (await agent_api.post(path, json={})).json() == missing.json()
+
+
+async def test_absent_commands_and_foreign_assignments_have_the_same_receipt(
+    agent_api, run_task, client, other_agent
+):
+    """A command lookup is limited to the authenticated computer and its current session."""
+    headers = {"X-Agent-Command": run_task["command_id"]}
+    missing = await agent_api.post(
+        f"/agent/v1/tasks/{uuid4()}/receipt", headers={"X-Agent-Command": str(uuid4())}, json={}
+    )
+    assert missing.status_code == 404 and missing.json()["code"] == "assignment_obsolete"
+    foreign = await client.post(
+        f"/agent/v1/tasks/{run_task['id']}/receipt",
+        headers={**other_agent["headers"], **headers},
+        json={},
+    )
+    assert foreign.status_code == 404 and foreign.json() == missing.json()
+    wrong_session = await agent_api.post(
+        f"/agent/v1/tasks/{run_task['id']}/receipt",
+        headers={**headers, "X-Agent-Session": str(uuid4())},
+        json={},
+    )
+    assert wrong_session.status_code == 404
+    assert wrong_session.json()["code"] == "task_not_found"
 
 
 async def test_expired_session_has_machine_code_without_changing_detail(agent_api, clock):
