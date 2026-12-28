@@ -1,0 +1,7 @@
+.g-next .g-bar nav a{width:clamp(32px,3vw,45px)}
+.g-next .g-picture{aspect-ratio:auto}
+.g-next .g-card{background:var(--surface)}
+.g-next .g-info{margin-top:auto}
+@media(min-width:1500px){.g-next .g-overview{padding-inline:3.5vw}.g-next .g-cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(min-width:1920px){.g-next .g-cards{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:1050px){.g-next .g-bar nav a{width:auto;min-width:0;flex:1}}

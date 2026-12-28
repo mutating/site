@@ -1,0 +1,118 @@
+<section id="lab">
+  <small>01 / Python CDK · интерактивный пример</small>
+  <h2>От одной папки<br />до <em>четырёх исполнителей.</em></h2>
+  <div class="editor">
+    <div class="choices" data-mode="code">
+      <button>01 / Локально</button><button>02 / Compute</button
+      ><button>03 / Пакет</button>
+    </div>
+    <div class="workbench">
+      <div>
+        <small>run.py</small>
+        <pre><code></code></pre>
+      </div>
+      <div class="explain">
+        <h3></h3>
+        <p></p>
+      </div>
+    </div>
+    <div class="runbar">
+      <button class="cta" id="run">▶ Показать запуск</button
+      ><small>Симуляция · код не отправляется</small>
+    </div>
+    <div id="lanes" aria-live="polite"></div>
+  </div>
+  <p>
+    Для локальной отладки достаточно {{throng}}. Установите и настройте плагин
+    {{mutacomp}} для доступа к пулу. Локальная копия каталога удобна для
+    разработки, но не обеспечивает изоляцию уровня VM.
+  </p>
+</section>
+<section id="balance" class="duo">
+  <div>
+    <small>02 / Распределение работы</small>
+    <h2>Медленная машина не должна получить половину архива.</h2>
+    <p>
+      Возьмите результаты {{benchset}} из метаданных throng и задайте
+      собственные веса для очереди. Если замера пока нет, в этом примере
+      используется вес 1.
+    </p>
+    <pre><code>with manager.scope as isolate:
+    scores = isolate.meta.resources.benchmarks
+    cpu = scores.multi_core
+    weight = cpu.number if cpu else 1</code></pre>
+  </div>
+  <div class="splitter">
+    <small>Пример · 120 файлов · веса 3 / 2 / 1</small>
+    <div class="choices" data-mode="weights">
+      <button>Поровну</button><button>По весу</button>
+    </div>
+    <div class="bars"></div>
+    <p>
+      Это иллюстрация назначения задач. Результат бенчмарка описывает весь
+      компьютер и не гарантирует скорость конкретной программы.
+    </p>
+  </div>
+</section>
+<div class="wash">
+  <section id="integrations">
+    <small>03 / Без своего планировщика</small>
+    <h2>Два коротких пути.</h2>
+    <div class="duo">
+      <div>
+        <h3>Уже есть pytest?</h3>
+        <pre><code>pip install throngtest mutacomp
+pytest --backend=mutacomp --isolates=4</code></pre>
+        <p>
+          С настроенным доступом к Compute плагин {{throngtest}} автоматически
+          разделит долгие Python-тесты. Подберите число параллельных
+          исполнителей под свой пул.
+        </p>
+      </div>
+      <div>
+        <h3>Уже есть GitHub Actions?</h3>
+        <div class="pipeline">push <i>→</i> workflow <i>→</i> свободный ПК</div>
+        <p>
+          Подключите Compute к CI. Устройство для задания подберётся
+          автоматически. Не нужно заранее выбирать машину, которая окажется
+          свободна к моменту коммита.
+        </p>
+      </div>
+    </div>
+  </section>
+</div>
+<section id="runtime" class="duo">
+  <canvas data-art="code" aria-hidden="true"></canvas>
+  <div>
+    <small>04 / Среда выполнения</small>
+    <h2>Что за <em>run()</em>?</h2>
+    <details open>
+      <summary>Где исполняется код</summary>
+      <p>
+        Единое Rust-ядро агента объединяет свободные устройства на macOS, Linux,
+        Windows, Android и Android TV (64 бита). Владелец вернулся — агент
+        уступает ресурсы. Облако дополняет этот вычислительный континуум по
+        желанию и оплачивается отдельно.
+      </p>
+    </details>
+    <details>
+      <summary>Кто получает доступ</summary>
+      <p>
+        Только доверенные пользователи и компьютеры. Мы не сдаём вашу машину
+        посторонним и не рассчитываем на безупречную изоляцию. Отдельный запуск
+        получает одноразовую VM, изолированную от хоста. После выполнения
+        Compute её уничтожает.
+      </p>
+    </details>
+    <details>
+      <summary>Сколько стоит подключение</summary>
+      <p>
+        Личный пул нельзя делить. Две машины бесплатно, дальше $1 за каждую в
+        месяц независимо от мощности. Пакет на 7 стоит $4, на 12 — $7,50. В
+        организации больше свободных машин для параллельного CI. До 500 человек
+        ставка $2 за устройство в месяц, свыше —
+        <a href="mailto:contact@mutating.tech">индивидуальные условия ↗</a>.
+      </p>
+    </details>
+  </div>
+</section>

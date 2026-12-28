@@ -1,0 +1,32 @@
+.g-bar strong{min-width:0}
+.g-tools [data-lang]{font:660 13px var(--mono);min-width:34px;border:1px solid var(--line);padding:0 8px;border-radius:20px}
+.g-intro p{max-width:69ch}
+.g-picture{aspect-ratio:auto;background:var(--surface)}
+.g-picture img{position:static;display:block;object-fit:contain;aspect-ratio:auto .69;height:auto}
+.g-cards {grid-template-columns:repeat(3,minmax(0,1fr))}
+.g-info {border-top:0;border-bottom:1px solid var(--line);order:-1;padding:clamp(17px,1.55vw,25px);gap:.84em}
+.g-info h2{font-size:clamp(24px,1.8vw,30px)}
+.g-card {align-self:start;border-radius:clamp(16px,1.65vw,26px)}
+@media(max-width:1400px){.g-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:805px){.g-cards{grid-template-columns:1fr}}
+@media(max-width:435px){.g-bar strong{flex:1}}
+
+@media(min-width:806px){.g-info{min-height:126px}.g-info h2{font-size:clamp(23px,1.7vw,29px)}.g-info p{font-size:clamp(14px,1.12vw,16px)}}
+@media(max-width:805px){.g-overview{padding-inline:max(4vw,calc((100% - 610px)/2))}.g-bar strong{font-size:14px}}
+@media(max-width:370px){.g-bar strong{font-size:12px}}
+
+.g-intro #g-title{color:var(--ink)}
+.g-intro{margin-bottom:clamp(22px,2vw,36px)}
+.g-settings,.g-switch-set{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+.g-settings{flex:none}
+.g-topics b{text-align:left;margin:0 0 .84em .8em}
+.g-switch-set{font-size:clamp(14px,1.12vw,17px);letter-spacing:-.015em;gap:1.7em;border-bottom:1px solid var(--line);margin-bottom:clamp(19px,2vw,33px)}
+.g-switch-set a{padding:.8em .1em;font-weight:600;color:var(--ink-muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.g-switch-set a[aria-current=page]{color:var(--ink);border-color:var(--hot)}
+.g-switch-set a:hover,.g-switch-set [data-original]{color:var(--accent)}
+.g-switch-set [data-original]{margin-left:auto}
+.g-intro p{max-width:56ch}
+@media(max-width:1120px){.g-intro{align-items:start;flex-direction:column;gap:18px}.g-intro p{max-width:70ch}.g-topics b{display:none}}
+@media(max-width:655px){.g-switch-set [data-original]{display:none}.g-switch-set{gap:1.15em;font-size:clamp(12px,3.35vw,15px)}.g-settings{gap:8px}.g-settings .g-topics button{font-size:clamp(12px,3.15vw,14px);padding:.64em .82em}}
+@media(max-width:387px){.g-settings .g-topics button{padding:.66em .59em}.g-settings{gap:5px}.g-settings .g-topics>div{padding:3px;gap:0}}
+@media(max-width:347px){.g-settings .g-topics button{padding:.6em .45em;font-size:11px}}
