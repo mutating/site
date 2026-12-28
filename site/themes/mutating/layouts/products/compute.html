@@ -186,7 +186,7 @@
           <h3 class="card-heading">{{ printf $c.pricing.enterprise_name $org.max_people }}</h3>
           <strong class="compute-plan__custom">{{ $c.pricing.enterprise_price }}</strong>
           <p>{{ $c.pricing.enterprise_description }}</p>
-          <a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech">contact@mutating.tech<span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a>
+          <a class="button button--dark compute-plan__action" href="mailto:contact@mutating.tech"><span>contact@<wbr>mutating.tech</span><span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a>
         </article>
       </div>
       <div class="compute-pricing__footer"><p class="compute-fineprint" data-pricing-copy="extra">{{ $c.pricing.extra }}</p><a class="button button--primary" href="https://platform.mutating.tech/">{{ $c.pricing.action }}{{ partial "tmc-ui/enter-icon.html" . }}</a></div>
@@ -214,5 +214,5 @@
 
   <section class="compute-closing section-shell"><span class="compute-closing__spark" aria-hidden="true">✳</span><h2 class="section-heading">{{ $c.closing.line }}<br><em>{{ $c.closing.emphasis }}</em></h2></section>
 </div>
-{{ partial "compute/actions-details.html" $actions }}
+{{ partial "compute/actions-details.html" (merge $actions (dict "plans" $c.pricing.plans)) }}
 {{ end }}

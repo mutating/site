@@ -2084,7 +2084,7 @@ def test_compute_dock_leaves_contact_link_clear_and_returns_to_room(driver: Driv
     page = driver(initial_path="/products/compute/#pricing-organization", reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     dock = page.locator(".compute-dock")
-    for width in (1366, 1024, 820):
+    for width in (1366, 1024, 961, 820, 768, 761, 760, 561):
         page.set_viewport_size({"width": width, "height": 768})
         page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior:'instant'})")
         expect(dock).to_have_css("opacity", "1")

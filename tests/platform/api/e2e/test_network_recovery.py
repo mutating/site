@@ -115,6 +115,7 @@ async def test_receipt_requires_original_session_and_unknown_tasks_stay_private(
 async def test_bodyless_receipt_can_retire_an_expired_cancel_and_its_run(
     app, api, agent_api, running_command, clock
 ):
+    """Report both tasks as obsolete on a bodyless receipt after cancellation times out."""
     from throng_api.controller import run_once
     from throng_api.models import AgentTask
 
