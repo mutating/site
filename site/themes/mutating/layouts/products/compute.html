@@ -37,7 +37,7 @@
         {{ range $c.network.methods }}
         <div class="compute-network__detail" id="network-{{ .id }}" role="region" aria-label="{{ .title }}" inert>
           {{ if .sdk }}
-            {{ partial "compute/python.html" (dict "sdk" .sdk "close" $c.network.close) }}
+            {{ partial "compute/python.html" (dict "kind" .id "sdk" (merge $c.network.sdk .sdk) "close" $c.network.close) }}
           {{ else }}
             <div class="compute-network__top">
               <span>{{ .label }}</span>

@@ -57,8 +57,8 @@
   box-shadow: inset 0 1px 0 #ffffff21, 0 1.3cqw 2.45cqw #68182e1c;
   border-radius: var(--sdk-radius);
 }
-.compute-sdk__box--python { padding-inline: 0; padding-bottom: 0; border-top: 1px solid #fff2; overflow: hidden; }
-.compute-sdk__box--python .compute-sdk__bar { padding-inline: var(--sdk-inset); }
+:is(.compute-sdk__box--python, .compute-sdk__box--pytest) { padding-inline: 0; padding-bottom: 0; border-top: 1px solid #fff2; overflow: hidden; }
+:is(.compute-sdk__box--python, .compute-sdk__box--pytest) .compute-sdk__bar { padding-inline: var(--sdk-inset); }
 .compute-sdk__bar {
   display: flex;
   align-items: center;
@@ -125,10 +125,10 @@
 .compute-sdk__line { display: inline-block; vertical-align: top; min-height: 1lh; min-width: 100%; }
 .compute-sdk__line b { color: #ff8ec1; font-weight: 680; }
 .compute-sdk__line i { color: #d4bdff; font-style: normal; font-weight: 580; }
-.compute-sdk__box--shell .compute-sdk__line::before { content: "$"; opacity: .62; margin-right: .83em; user-select: none; }
+#network-python .compute-sdk__box--shell .compute-sdk__line::before { content: "$"; opacity: .62; margin-right: .83em; user-select: none; }
 .compute-sdk__box--python pre { container: sdk-code / inline-size; }
 .compute-sdk__box--python .compute-sdk__line { padding-inline: 3.62cqw; cursor: pointer; }
-.compute-sdk__line [data-mark]:not([data-mark="result"]) { color: #9eeace; }
+.compute-sdk__line span:where([data-mark]:not([data-mark="result"])) { color: #9eeace; }
 .compute-sdk__line [data-mark].is-current {
   font-weight: 640;
   color: #36112a;
@@ -136,6 +136,17 @@
   border-radius: .24em;
   box-shadow: 0 0 0 .13em #ff8ebd;
 }
+/* Keep both commands in the same space. Only wrap between pytest arguments. */
+#network-pytest .compute-sdk__box--shell pre code { white-space: pre-wrap; min-width: 0; }
+#network-pytest .compute-sdk__box--shell .compute-sdk__line { max-width: 100%; }
+.compute-sdk__commands { display: grid; padding-inline: var(--sdk-inset); }
+.compute-sdk__commands pre { grid-area: 1 / 1; min-width: 0; overflow: visible; }
+:is(.compute-sdk__commands, .compute-sdk__plugin) > [hidden] { display: block !important; visibility: hidden; }
+.compute-sdk__commands pre code { min-width: 0; white-space: normal; }
+.compute-sdk__commands .compute-sdk__line { display: block; }
+.compute-sdk__commands [data-mark] { cursor: pointer; white-space: nowrap; }
+.compute-sdk__commands .is-current i { color: inherit; font-weight: inherit; }
+.compute-sdk__help samp { font: 620 .95em var(--compute-mono); white-space: nowrap; color: #9eeace; }
 /* Only the display wraps. The copied command stays on one line. */
 @container sdk-code (max-width: 48ch) {
   .compute-sdk__argument { display: block; padding-left: 3.8ch; }
@@ -170,9 +181,26 @@
   text-underline-offset: 3px;
 }
 .compute-sdk__libraries a svg { width: .93em; height: .93em; }
+.compute-sdk .compute-sdk__plugin {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 2.7cqw;
+  font-size: clamp(13px, 2.72cqw, 17.5px);
+}
+.compute-sdk__plugin > a { gap: .42em; letter-spacing: -.035em; }
+.compute-sdk__plugin a .compute-sdk__github { width: 1.21em; height: 1.21em; fill: currentColor; stroke: none; }
+.compute-sdk__plugin > span {
+  grid-area: 1 / 2;
+  padding-left: 2.7cqw;
+  border-left: 1px solid #54273d38;
+  text-wrap: pretty;
+}
+.compute-sdk__box--pytest .compute-sdk__steps button[type] { flex: auto; white-space: nowrap; }
 @media (hover: hover) {
   .compute-sdk__copy:hover::before { opacity: 1; }
   .compute-sdk__box--python .compute-sdk__line:hover { background-color: #fff1; }
+  .compute-sdk__commands [data-mark]:not(.is-current):hover { background: #fff2; border-radius: .24em; }
   .compute-sdk__steps button:hover { color: #ffa2c1; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -189,6 +217,7 @@
   .compute-sdk__steps button::before { margin-right: .36em; }
 }
 @container (max-width: 365px) {
+  .compute-sdk__box--pytest .compute-sdk__steps button::before { display: none; }
   .compute-sdk { --sdk-size: clamp(13px, 4.32cqw, 14px); --sdk-inset: 3.12cqw; }
   .compute-sdk__bar { gap: .53em; }
   .compute-sdk__bar small { font-size: 11.6px; letter-spacing: -.02em; }

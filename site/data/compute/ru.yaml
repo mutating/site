@@ -134,6 +134,15 @@ network:
   tasks: Запускайте задачи
   emphasis: как привыкли.
   close: Вернуться к подключению устройств
+  sdk:
+    cluster: Кластер Compute
+    install: Установка
+    init: init запросит токен
+    offline: Без токена
+    copy_shell: Скопировать команды установки
+    copy: Копировать
+    copied: Скопировано
+    manual: Нажмите Ctrl/Cmd + C
   methods:
   - title: Сборки из GitHub Actions
     text: Подключите репозиторий. При отправке кода сборку подхватит свободный компьютер.
@@ -153,10 +162,6 @@ network:
       intro: Объедините свои устройства в кластер. Отправляйте команды из Python и читайте их вывод в .stdout.
       target: Где выполнить команду?
       local: Локальная отладка
-      cluster: Кластер Compute
-      install: Установка
-      init: init запросит токен
-      offline: Без токена
       local_hint: Для отладки достаточно throng.
       walkthrough: Пояснения к коду
       plugin: Плагин
@@ -168,21 +173,28 @@ network:
       cluster_command: run() запускает python3 script.py в одноразовом изоляте. Положите script.py в рабочую папку.
       output: Если script.py печатает 42, в .stdout вернётся строка с числом 42. print() покажет её у вас.
       libraries: '%s запускает команды из Python. Плагин %s подключает ваш кластер.'
-      copy_shell: Скопировать команды установки
       copy_python: Скопировать Python-код
-      copy: Копировать
-      copied: Скопировано
-      manual: Нажмите Ctrl/Cmd + C
   - title: Тесты из pytest
-    text: Подключите throngtest. Плагин распределит долгие тесты между свободными компьютерами.
+    text: Плагин throngtest распределит тесты между свободными устройствами и вернёт один отчёт pytest.
     image: compute-network-pytest.webp
     id: pytest
-    label: pytest
-    heading: Двенадцать тестов,
-    emphasis: один отчёт.
-    setup: Установите throngtest. По умолчанию тесты идут локально. Для пула Compute выберите mutacomp и запустите pytest.
-    result: Две машины могут параллельно выполнить по шесть независимых тестов. Плагин соберёт все 12 результатов в один отчёт pytest.
-    illustration: { image: compute-network-tests.webp, width: 1070, height: 1000 }
+    sdk:
+      intro: Плагин для pytest. Разделите долгие тесты между свободными устройствами и получите один отчёт.
+      target: Где запустить тесты?
+      local: На этом ПК
+      local_hint: pytest подключит плагин сам.
+      run: Запуск
+      copy_pytest: Скопировать команду запуска
+      walkthrough: Разбор команды
+      where: Где запускать
+      isolates: Изоляты
+      report: Отчёт
+      cluster_where: mutacomp отправляет группы тестов на свободные устройства. python3 запускает их внутри изолятов.
+      local_where: pytest сам подключает throngtest. Локально плагин запускает тесты в копиях рабочей папки.
+      concurrency: Одновременно работают до двух изолятов. Для 12 независимых тестов получится две группы по шесть.
+      output: Все проверки прошли. Если одна из них упадёт, pytest укажет имя теста и причину.
+      local_info: Локальный запуск без Compute.
+      cluster_info: подключает ваш кластер.
 control:
   index: ЛИМИТЫ НАГРУЗКИ
   heading: Лимиты нагрузки

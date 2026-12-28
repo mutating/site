@@ -1,9 +1,10 @@
 import { copyText } from "./clipboard.js";
 
 export function initComputePython(root, motion) {
-  const sdk = root.querySelector('.compute-sdk');
-  if (!sdk) return;
+  for (const sdk of root.querySelectorAll('.compute-sdk')) initExample(sdk, motion);
+}
 
+function initExample(sdk, motion) {
   const targets = sdk.querySelectorAll('[data-place]');
   const steps = sdk.querySelectorAll('[data-step]');
   const plugin = sdk.querySelector('[data-mark="plugin"]');
@@ -27,9 +28,9 @@ export function initComputePython(root, motion) {
   for (const button of steps) {
     button.addEventListener('click', () => explain(button.dataset.step));
   }
-  sdk.querySelector('.compute-sdk__box--python pre').addEventListener('click', event => {
-    const part = event.target.closest('[data-part]');
-    if (part && window.getSelection().isCollapsed) explain(part.dataset.part);
+  sdk.addEventListener('click', event => {
+    const part = event.target.closest('[data-part], [data-mark]');
+    if (part && window.getSelection().isCollapsed) explain(part.dataset.part || part.dataset.mark);
   });
 
   function resetCopy() {
@@ -48,10 +49,14 @@ export function initComputePython(root, motion) {
       sdk.dataset.mode = mode;
       for (const target of targets) target.setAttribute('aria-pressed', String(target === button));
       for (const item of sdk.querySelectorAll('[data-for]')) item.hidden = item.dataset.for !== mode;
-      plugin.textContent = mode === 'local' ? '"directories"' : '"mutacomp"';
+      if (plugin) plugin.textContent = mode === 'local' ? '"directories"' : '"mutacomp"';
       resetCopy();
-      explain('plugin');
-      if (!motion.matches) plugin.animate([{ opacity: .52 }, { opacity: 1 }], 280);
+      explain(steps[0].dataset.step);
+      if (!motion.matches) {
+        for (const mark of sdk.querySelectorAll('pre:not([hidden]) .is-current')) {
+          mark.animate([{ opacity: .52 }, { opacity: 1 }], 280);
+        }
+      }
     });
   }
 

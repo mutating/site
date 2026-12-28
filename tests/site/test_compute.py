@@ -800,17 +800,18 @@ def test_compute_network_switches_illustrations_only_on_activation(
     buttons.first.hover()
     buttons.nth(1).focus()
     expect_room()
-    for i, (method, art) in enumerate([("github", "build"), ("python", None), ("pytest", "tests")]):
+    for i, method in enumerate(("github", "python", "pytest")):
         buttons.nth(i).click()
         expect(selected).to_have_count(1)
         expect(selected).to_have_attribute("aria-controls", f"network-{method}")
         expect(network.locator(f"#network-{method}")).to_be_in_viewport()
-        if art:
-            expect(visible).to_have_attribute("src", f"/compute-network-{art}.webp")
+        if method == "github":
+            expect(visible).to_have_attribute("src", "/compute-network-build.webp")
             visible.evaluate("image => image.decode()")
         else:
             expect(visible).to_have_count(0)
-            expect(network.locator("#network-python h3")).to_have_text("Python SDK")
+            heading = "Python SDK" if method == "python" else "throngtest"
+            expect(network.locator(f"#network-{method} h3")).to_have_text(heading)
         expect(network.locator(f"#network-{method} p")).to_have_count(2)
 
     buttons.last.click()
@@ -826,11 +827,8 @@ def test_compute_network_switches_illustrations_only_on_activation(
     expect_room()
 
 
-@pytest.mark.parametrize("language,width", [("ru", 320), ("en", 1440)])
-def test_compute_python_sdk_walkthrough_and_copy(
-    driver: DriverFactory, language: str, width: int,
-) -> None:
-    page = driver(
+def _example_page(driver: DriverFactory, language: str, width: int) -> Page:
+    return driver(
         initial_path=f"{'/ru' if language == 'ru' else ''}/products/compute/#network",
         stored_language=language,
         viewport=(width, 900),
@@ -841,6 +839,13 @@ def test_compute_python_sdk_walkthrough_and_copy(
             });
         """,),
     )
+
+
+@pytest.mark.parametrize("language,width", [("ru", 320), ("en", 1440)])
+def test_compute_python_sdk_walkthrough_and_copy(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    page = _example_page(driver, language, width)
     toggle = page.locator('[aria-controls="network-python"]')
     sdk = page.locator("#network-python")
     toggle.press("Enter")
@@ -882,6 +887,56 @@ def test_compute_python_sdk_walkthrough_and_copy(
     page.keyboard.press("Escape")
     expect(toggle).to_be_focused()
     expect(sdk).to_be_hidden()
+
+
+@pytest.mark.parametrize("language,width", [("ru", 280), ("en", 390), ("ru", 1440)])
+def test_compute_pytest_walkthrough_and_copy(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    page = _example_page(driver, language, width)
+    toggle = page.locator('[aria-controls="network-pytest"]')
+    card = page.locator("#network-pytest")
+    toggle.press("Enter")
+    expect(card.locator(".compute-network__close")).to_be_focused()
+    expect(card.locator('a[href="https://github.com/mutating/throngtest"]')).to_be_visible()
+    plugin = card.locator('a[href="https://github.com/mutating/mutacomp"]')
+    expect(plugin).to_be_visible()
+
+    note = card.locator("[data-help]:visible")
+    for mode, setup, run in [
+        ("cluster", "pip install throngtest mutacomp\nmutacomp init",
+         "pytest --backend=mutacomp --python=python3 --isolates=2"),
+        ("local", "pip install throngtest", "pytest --isolates=2"),
+    ]:
+        if mode == "local":
+            card.locator('[data-place="local"]').click()
+            expect(plugin).to_be_hidden()
+        expect(note).to_have_attribute("data-target", mode)
+        expect(card.locator(".is-current:visible")).to_have_text(
+            ["--backend=mutacomp", "--python=python3"] if mode == "cluster" else ["pytest"]
+        )
+        assert card.locator("pre:visible").evaluate_all(
+            "blocks => blocks.every(block => block.scrollWidth <= block.clientWidth + 1)"
+        )
+        for block, text in [("shell", setup), ("pytest", run)]:
+            card.locator(f'[data-copy="{block}"]').click()
+            assert page.evaluate("window.copied") == text
+
+        card.locator('[data-mark="isolates"]:visible').click()
+        expect(note).to_contain_text("12")
+        expect(card.locator('[data-step="isolates"]')).to_have_attribute("aria-pressed", "true")
+        expect(card.locator(".is-current:visible")).to_have_text("--isolates=2")
+        card.locator('[data-step="report"]').press("Space")
+        expect(note).to_contain_text("12 passed")
+
+    page.locator('[aria-controls="network-python"]').click()
+    expect(page.locator("#network-python .is-current")).to_have_text('"mutacomp"')
+    toggle.click()
+    expect(card.locator('[data-place="local"]')).to_have_attribute("aria-pressed", "true")
+    card.locator('[data-place="cluster"]').click()
+    expect(note).to_contain_text("mutacomp")
+    page.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
 
 
 @pytest.mark.parametrize(
