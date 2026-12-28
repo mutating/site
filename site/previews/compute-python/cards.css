@@ -1,0 +1,363 @@
+.p-isolated main{padding:clamp(14px,2.1vw,36px) 0}
+.p-isolated #network{margin-top:0}
+.py-boot,.py-boot *{scroll-behavior:auto!important}
+.py-boot #network *{animation:none!important;transition:none!important}
+.py-demo{display:flex;container-type:inline-size}
+.py-layout{
+  --ink-code:#2c1021;--kw:#ab0757;--call:#6d24a6;--str:#03675b;
+  --mono:var(--compute-mono);--size:clamp(14px,3.1cqw,19px);--label:clamp(11px,2.2cqw,14px);
+  --radius:clamp(13px,3.6cqw,24px);--pad:clamp(14px,6cqw,44px);--side:4cqw;
+  --gap:clamp(12px,3cqw,22px);--rose:#950946;
+  position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:center;gap:var(--gap);
+  flex:1;min-width:0;padding:var(--pad);color:var(--ink-code);background:#ffd7e1;
+  font-size:clamp(14px,3cqw,19px);line-height:1.38;letter-spacing:-.02em;
+}
+.py-layout :where(button,a){-webkit-tap-highlight-color:transparent;touch-action:manipulation;cursor:pointer}
+.py-layout button:not(.compute-network__close){font:inherit;padding:0;border:none;background:transparent;color:inherit}
+.py-layout .compute-network__close{height:auto;width:clamp(34px,7.15cqw,46px);flex-shrink:0}
+.py-layout .compute-network__close:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+.py-layout :is(a,button,pre):focus-visible{outline:2px solid currentColor!important;outline-offset:3px}
+.py-layout h3{font-size:clamp(31px,9.1cqw,63px);line-height:.965;font-weight:760;letter-spacing:-.06em;margin:0;color:inherit}
+.py-layout h3 em{color:var(--rose)}
+.py-demo .py-layout p{margin:0;font:inherit;letter-spacing:-.023em;line-height:1.36;color:inherit;text-wrap:pretty}
+.py-layout .py-art{display:block;object-fit:contain;pointer-events:none;user-select:none}
+.py-layout svg{width:1.22em;height:1.22em;flex:none}
+.py-top,.py-bar,.py-links,.py-repo,.py-answer,.py-file{display:flex;align-items:center}
+.py-top,.py-answer{justify-content:space-between}
+.py-label{font:680 var(--label)/1.35 var(--mono);letter-spacing:.073em;text-transform:uppercase}
+.py-bar{font:620 clamp(11.5px,2.48cqw,16px)/1.23 var(--mono);gap:.7em;letter-spacing:-.025em}
+.py-bar>svg{color:var(--rose);stroke-width:2}
+.py-box{padding:2.4cqw var(--side) 3.1cqw;border-radius:var(--radius);min-width:0}
+.py-box .py-bar{margin-bottom:1.5cqw}
+.py-layout .py-copy:not(.compute-network__close){position:relative;display:grid;place-items:center;flex:none;aspect-ratio:1;width:clamp(31px,6cqw,39px);margin-left:auto;border-radius:10px;transition:background .2s;font-size:clamp(14px,2.7cqw,17px)}
+.py-copy svg{grid-area:1/1}
+.py-copy svg+svg,.py-copy[data-state=ok] svg:first-child{display:none}
+.py-copy[data-state=ok] svg+svg{display:block}
+.py-copy::before{content:attr(data-hint);position:absolute;right:108%;pointer-events:none;opacity:0;border-radius:.55em;padding:.5em .7em;background:#271321;color:white;white-space:nowrap;font:600 12px/1.1 var(--mono);z-index:3;box-shadow:0 3px 12px #21051a33;transition:opacity .16s}
+.py-copy[data-state]::before{content:attr(title);opacity:1}
+.py-layout .py-copy:is(:hover,[data-state]):not(.compute-network__close){background:color-mix(in srgb,currentColor 10%,transparent)}
+@media(hover:hover){.py-copy:hover::before{opacity:1}}
+.py-feedback{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.py-layout pre,.py-layout code,.py-layout samp{margin:0;padding:0;background:transparent;border:0;color:inherit;font:510 var(--size)/1.53 var(--mono);font-variant-ligatures:none;text-align:left;letter-spacing:-.03em}
+.py-layout pre{display:block;overflow-x:auto;white-space:pre;tab-size:4;scrollbar-width:thin}
+.py-layout code{display:block;min-width:max-content}
+.py-layout pre[data-lang=python]{container:snippet / inline-size}
+.py-layout pre[data-lang=python] code{font:inherit;letter-spacing:inherit}
+/* Align the continuation with runner while keeping the copied line intact. */
+@container snippet (max-width: 38ch){
+  .py-tail{display:block;padding-left:5.7ch}
+}
+@container snippet (max-width: 42ch){
+  :is(.py-3,.py-5) .py-tail{display:block;padding-left:5.7ch}
+}
+.py-folder{display:flex;align-items:flex-start;gap:.58em;margin-top:2.5cqw;color:color-mix(in srgb,currentColor 82%,transparent);font-size:clamp(12px,2.47cqw,15px);line-height:1.36;letter-spacing:-.01em;text-wrap:pretty}
+.py-folder svg{margin-top:.1em;width:1.12em;height:1.12em}
+.py-tour .py-folder{margin:0 4cqw 3.4cqw}
+.py-layout code ::selection{background:#ff6aa2;color:#290019}
+.py-layout .pl{display:inline-block;min-height:1lh;vertical-align:top;min-width:100%}
+.py-layout code b{font-weight:680;color:var(--kw)}
+.py-layout code i{font-style:normal;color:var(--call);font-weight:580}
+.py-layout code s{color:var(--str);text-decoration:none}
+.py-layout [data-lang=shell] code i{color:var(--kw)}
+.py-layout [data-lang=shell] .pl::before{content:"$";color:currentColor;opacity:.62;margin-right:.83em;user-select:none}
+.py-shell{background:#fff7f2db}
+.py-1 .py-script,.py-workbench,.py-mode-box,.py-tour,.py-7 .py-box,.py-8 .py-shell,.py-crt,.py-10 .py-shell,.py-probes{
+  --kw:#ff83b8;--call:#cab3ff;--str:#a2efd6;--rose:#ff8abc;
+  background:#23121f;color:#fff8fa;
+}
+.py-links{gap:2.2cqw;flex-wrap:wrap}
+.py-repo{font:620 clamp(12px,2.6cqw,16px)/1.3 var(--mono);gap:.55em;text-decoration:none;letter-spacing:-.025em;color:inherit}
+.py-repo svg:last-child{width:.88em;height:.88em;stroke-width:2.2;transition:transform .2s}
+.py-repo:hover svg:last-child{transform:translate(2px,-2px)}
+.py-links .py-repo{border:1px solid color-mix(in srgb,currentColor 22%,transparent);border-radius:5em;padding:.68em 1.02em;transition:background .24s}
+.py-links .py-repo:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+.py-answer{gap:.5em;font-size:var(--size)}
+.py-answer samp{font-weight:630}
+.py-segments{display:flex;align-items:center;gap:1cqw}
+.py-segments button:is([type]){border-radius:5em;font-size:clamp(12px,2.8cqw,17px);font-weight:590;padding:.58em 1.15em;letter-spacing:-.02em}
+.py-segments button[aria-pressed=false]:hover{background:color-mix(in srgb,currentColor 11%,transparent)}
+.py-segments button[aria-pressed=true]{background:#ff63a6;color:#260717}
+@container(max-width:350px){
+  .py-layout{--pad:4.8cqw;--side:3.5cqw;--size:clamp(12.8px,4.19cqw,14px);--gap:11px}
+  .py-layout .py-links .py-repo{padding:.72em .84em}
+  .py-segments button:is([type]){padding:.65em .85em}
+}
+
+/* 01 · Two windows on the coral device panel */
+.py-1{
+  --pad:5.5cqw;--gap:2.6cqw;
+  background:radial-gradient(ellipse at 76% 9%,#ffe5be 0%,#ffcaac88 21%,transparent 45%),
+    linear-gradient(150deg,#ffafbd,#ffab91 56%,#ff84b2);
+}
+.py-lead,.py-mode-head,.py-chooser-title{position:relative;display:flex;align-items:center;justify-content:space-between}
+.py-lead{min-height:21cqw}
+.py-lead h3{font-size:8.23cqw}
+.py-lead .py-art{position:absolute;right:0;width:34cqw;height:24.6cqw;filter:drop-shadow(0 1.7cqw 1.6cqw #71113738);transform:rotate(2deg)}
+.py-1 .py-note{max-width:45ch}
+.py-1 .py-box{box-shadow:0 1.6cqw 3.2cqw #741c3221,inset 0 1px 0 #ffffff80}
+.py-1 .py-script{background:linear-gradient(125deg,#2c1624,#1c0c19);border:1px solid #42122970}
+.py-1 .py-script .py-bar{color:#ffdae8;justify-content:space-between;position:relative;padding-bottom:1.75cqw;border-bottom:1px solid #ffffff26}
+.py-1 .py-script .py-bar>span:nth-child(2){position:absolute;left:50%;transform:translateX(-50%)}
+.py-dots{display:flex;gap:1.03cqw}
+.py-dots i{width:1.73cqw;aspect-ratio:1;background:#ff5e96;border-radius:50%}
+.py-dots i:nth-child(2){background:#ffb473}
+.py-dots i:nth-child(3){background:#96e2ca}
+.py-1 .py-links .py-repo{background:#ffecdf85;border-color:#fff3}
+.py-1 .py-links .py-repo:hover{background:#fff6ed}
+@container(max-width:410px){.py-1{--gap:11px}.py-lead .py-art{top:-1.8cqw}}
+
+/* 02 · Graph paper and notebook cells */
+.py-2{
+  padding:4.9cqw 4.6cqw 5.4cqw 6cqw;
+  background:linear-gradient(135deg,#ff6da7,#ffb0ae 48%,#fa82af);
+}
+.py-paper{background-color:#fffaf0;color:#252038;
+  background-image:linear-gradient(#734e8f0d 1px,transparent 1px),linear-gradient(90deg,#734e8f0d 1px,transparent 1px);
+  background-size:3.7cqw 3.7cqw;
+  border-radius:1cqw 4cqw 4cqw 1cqw;padding:4.1cqw 4.6cqw 4.8cqw 8cqw;position:relative;
+  box-shadow:.5cqw .65cqw 0 #f8dbcf,.84cqw 1.35cqw 0 #ffefe3,0 2cqw 5cqw #5f042739;
+  display:flex;flex-direction:column;justify-content:center;gap:2.5cqw;flex:auto;
+}
+.py-paper:before{content:"";position:absolute;left:-3.67cqw;top:4.3cqw;bottom:3cqw;width:8cqw;
+  background:linear-gradient(#fce7d5,#fff 32%,#ffd0bc 60%,#bd5572 90%) 0 .8cqw/7.4cqw 2cqw no-repeat;
+  background-image:repeating-linear-gradient(transparent 0 1cqw,#ffbdc4 1cqw,#fff8e6 1.53cqw,#ffacac 2.32cqw,#8c4b59 2.77cqw,transparent 2.9cqw 8cqw),radial-gradient(circle at 5.87cqw 1.9cqw,#ac5664 1.38cqw,#f18c92 1.5cqw,transparent 1.7cqw);
+  background-size:6.6cqw 8cqw,8cqw 8cqw;background-position:0 0;background-repeat:repeat-y;
+  filter:drop-shadow(.1cqw .35cqw .25cqw #51223533);
+}
+.py-2 h3{font-size:7.35cqw;line-height:1.04;text-wrap:balance;align-self:start;position:relative;isolation:isolate}
+.py-2 h3:after{position:absolute;content:"";inset:auto 0 -.1em -.04em;height:.33em;background:#ff8cbcaa;border-radius:60% 35% 47% 34%;transform:rotate(-2deg);z-index:-1}
+.py-2 .py-box{padding:0;background:none}
+.py-2 .py-bar{margin:0;color:#672f71}
+.py-2 .py-cell{color:#b11362;font-weight:640}
+.py-2 pre{padding:2.55cqw 3cqw;background:#fffeff;border:1px solid #b6a8b994;border-radius:1.9cqw;box-shadow:0 .34cqw 0 #39253e15}
+.py-2 .py-script pre{border-left:solid .7cqw #fe469b}
+.py-2 .py-shell pre{background:#f6f0ff}
+.py-2 .py-answer{justify-content:start;gap:5.3cqw;color:#b11362;margin:1cqw 0 2.1cqw}
+.py-2 samp{position:relative;color:#352342}
+.py-2 samp:after{content:"";position:absolute;inset:-.42em -.96em -.32em;border:2px solid #e92268;border-radius:50%;transform:rotate(-3deg)}
+.py-2 .py-links{border-top:1px dashed #44293c55;padding-top:2.9cqw;gap:5cqw}
+.py-2 .py-links .py-repo{padding:.4em 0;border:none;color:#4c266b}
+.py-2 .py-links .py-repo:hover{color:#b11362;background:none}
+
+/* 03 · A single editor with a terminal dock */
+.py-3{--pad:5.3cqw;--size:clamp(14px,3.16cqw,20px);
+  background:radial-gradient(circle at 90% 21%,#ff939a 0%,transparent 44%),linear-gradient(153deg,#d1b2ff,#fa69ad 57%,#ff3c7d)}
+.py-workbench{display:flex;flex:auto;flex-direction:column;justify-content:space-between;min-width:0;background:#1b1623;color:#f6f2ff;box-shadow:0 2cqw 5cqw #37042652,0 0 0 1px #fff4;
+  border-radius:var(--radius);overflow:hidden;--call:#a5d6ff;--str:#bcf198}
+.py-workbench .py-top{background:#0e0c13;padding:1.45cqw 2.5cqw 0 0;gap:3cqw}
+.py-file{font:610 .92em var(--mono);color:#fff;gap:.65em;padding:3.1cqw 4.4cqw;border-top:3px solid #ff5aa5;background:#1b1623;border-radius:0 2cqw 0 0}
+.py-file svg{color:#ff78b1}
+.py-workbench .py-label{color:#c1b5ce}
+.py-workbench .py-top .py-label{margin-right:auto}
+.py-workbench .compute-network__close{margin-bottom:1.3cqw}
+.py-editor-body,.py-terminal{padding:3cqw 4.3cqw 4cqw}
+.py-workbench .py-bar{color:#c1b5ce;margin-bottom:1.85cqw}
+.py-editor-body .py-bar>span:before{content:"";display:inline-block;vertical-align:.04em;width:.7em;height:.7em;margin-right:.7em;border-radius:50%;background:#ff62a5;box-shadow:0 0 .9em #ff3395}
+.py-3 [data-lang=python] .pl{position:relative;padding-left:2.4em}
+.py-3 [data-lang=python] .pl:before{content:attr(data-ln);position:absolute;left:0;user-select:none;color:#96859f;font-weight:400}
+.py-3 [data-lang=python] code{line-height:1.62}
+.py-editor-body .py-answer{margin-top:4.3cqw;padding:2.72cqw 3cqw;border:1px solid #9adaaf26;border-radius:2cqw;background:#99dbbe0c;color:#baf7c6}
+.py-editor-body .py-answer .py-label{color:inherit}
+.py-terminal{border-block:1px solid #ffffff20;background:#120f18}
+.py-terminal .py-bar{color:#f6f1ff}
+.py-demo .py-terminal .py-note{color:#d9cde0;font-size:.91em;margin-top:2.7cqw}
+.py-workbench .py-links{padding:3cqw 4.3cqw 3.6cqw;gap:3cqw}
+.py-workbench .py-links .py-repo{border-color:transparent;background:#c39dff1c;color:#e5d8fe;border-radius:1.3cqw}
+.py-workbench .py-links .py-repo:hover{background:#c39dff3b}
+@container(max-width:360px){.py-3{--size:min(4.12cqw,14px)}.py-3 .py-links .py-repo{font-size:11.5px;padding-inline:.6em}.py-3 .py-top .py-label{font-size:9px}}
+
+/* 04 · One highlighted line switches the execution backend */
+.py-4{--pad:5.5cqw;--gap:2.75cqw;--rose:#8b1e56;background:radial-gradient(ellipse at 85% 16%,#fff6da 0,transparent 41%),linear-gradient(165deg,#ffb8c9,#ff9ebb 50%,#fdb593)}
+.py-mode-head{min-height:21cqw}
+.py-mode-head h3{font-size:8.65cqw}
+.py-target{width:34%;position:absolute;right:-1cqw;top:-2cqw;height:25cqw}
+.py-target img{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(0 1.65cqw 1.1cqw #a9325040);transition:opacity .24s,transform .42s cubic-bezier(.23,1,.32,1)}
+[data-runner="1"] .local-machine,[data-runner="0"] .remote-machine{opacity:0;transform:scale(.83) rotate(-8deg)}
+.py-4 .py-shell{background:#fff5f1be;border:1px solid #fff5ed94}
+.py-mode-box,.py-probes{position:relative;border-radius:var(--radius);padding:3cqw var(--side) 3.65cqw;box-shadow:0 1.6cqw 3.5cqw #61053824}
+.py-4 .py-mode-box>.py-copy,.py-10 .py-probes>.py-copy{position:absolute;right:var(--side);top:3cqw}
+.py-mode-box{background:radial-gradient(circle at 0% 0%,#3f2338,transparent 65%),#1a101d}
+.py-mode-box .py-segments{padding:.6cqw;background:#120917c9;width:max-content;border:1px solid #ffffff1c;border-radius:8cqw;margin-bottom:2.7cqw}
+.py-mode-box .py-segments button::before{content:"";display:inline-block;background:currentColor;width:.55em;height:.55em;border-radius:50%;opacity:.5;margin-right:.55em;vertical-align:.08em}
+.py-mode-box [aria-pressed=true]:before{opacity:1!important}
+.py-mode-box [data-runner="0"][aria-pressed=true]{background:#ffcc8d}
+.py-4[data-runner="0"]{--flag:#ffcc8d}
+.py-4[data-runner="1"]{--flag:#ff81ba}
+.py-mode-box [data-backend],.py-probes [data-command]{color:var(--flag);font-weight:660;border-radius:.34em;background:color-mix(in srgb,var(--flag) 15%,transparent);box-shadow:0 0 0 .13em color-mix(in srgb,var(--flag) 15%,transparent);transition:color .22s,background .22s}
+.py-4 .py-hint{min-height:2.72em;max-width:46ch;font-weight:510}
+.py-4 .py-links{gap:2.4cqw}
+.py-4 .py-links a{background:#481124;border-color:transparent;color:#fff6ee;flex:1;justify-content:center;padding:.85em}
+.py-4 .py-links a:hover{background:#6c1741}
+
+/* 05 · Step through the command without replacing the snippet */
+.py-5{--gap:3.5cqw;--pad:5.5cqw;background:linear-gradient(158deg,#ffe6cd 1%,#ffd2e7 44%,#dcbbff)}
+.py-5 h3{font-size:8.22cqw;margin:-.04em 0 .1em;max-width:100%}
+.py-5 .py-shell{background:transparent;padding:0 0 0 3.2cqw;border-left:3px solid #8c3d77;border-radius:0}
+.py-5 .py-shell .py-bar{margin-bottom:.4cqw;color:#702361}
+.py-5 .py-tour{border-radius:var(--radius);background:#25182a;overflow:hidden;box-shadow:0 1.3cqw 3.4cqw #5418591f}
+.py-tour .py-bar{padding:2.55cqw 4cqw 1.8cqw}
+.py-tour pre{padding:1.2cqw 0 3.5cqw}
+.py-tour .pl{padding:0 4cqw;cursor:pointer;transition:background .2s}
+.py-tour [data-lang=python] code{line-height:1.56}
+.py-tour .pl:hover{background:#ffffff09}
+.py-tour .is-read{background:#8c2852;color:#fff7fb;border-radius:.28em;box-shadow:0 0 0 .13em #8c2852}
+.py-tour .py-segments{border-top:1px solid #fff2;padding:0 3cqw;background:#37243c;gap:1.2cqw}
+.py-tour .py-segments button{flex:1;border-radius:0;padding:1em .15em;font-weight:650;color:#f8e3ff;background:none;box-shadow:inset 0 -.51cqw 0 transparent}
+.py-tour .py-segments button:before{content:"";display:inline-block;width:.46em;height:.46em;margin-right:.6em;vertical-align:.15em;border-radius:5em;background:currentColor;opacity:.38}
+.py-tour .py-segments button[aria-pressed=true]{box-shadow:inset 0 -.51cqw 0 #ff74b7;color:#ff94c4}
+.py-tour .py-segments button[aria-pressed=true]:before{opacity:1;box-shadow:0 0 .6em #ff52a8}
+.py-notes{padding:3cqw 4cqw 3.65cqw;color:#fff5fc;background:#3c2841;font-size:.96em;min-height:calc(4.08em + 6.65cqw)}
+.py-5 .py-links{justify-content:center;gap:6cqw}
+.py-5 .py-links .py-repo{border:0;padding:.37em .25em;color:#451338}
+.py-5 .py-links .py-repo:hover{background:transparent;text-decoration:underline;text-underline-offset:4px}
+@container(max-width:400px){.py-tour .py-segments button{padding:1em .2em}.py-5 .py-bar{gap:.42em}}
+
+/* 06 · Printed receipt, including its own setup and copy controls */
+.py-6{background:radial-gradient(ellipse at 50% 23%,#873148,transparent 56%),linear-gradient(172deg,#391227,#24122b 74%,#1e1122);color:#fff0eb;--gap:2.8cqw;--pad:4.45cqw}
+.py-printer{display:flex;flex-direction:column;align-items:center;margin-top:-.4cqw}
+.py-printer .py-art{width:100%;height:auto;filter:drop-shadow(0 1.5cqw 2.6cqw #11020880)}
+.py-slip{--size:clamp(14px,2.94cqw,19px);--kw:#aa124e;--call:#623052;--str:#902a34;
+  position:relative;width:70%;margin-top:-12.08%;padding:2.45cqw 3cqw 3.55cqw;color:#351e26;background:linear-gradient(#3d111c94,#e3c8bb75 1.9cqw,#ffead275 5cqw,transparent 9cqw),#fff8ec;
+  box-shadow:0 2cqw 4.8cqw #10061077;
+}
+.py-slip:before{position:absolute;inset:99.8% 0 auto;content:"";height:1.3cqw;background:#fff8ec;mask:conic-gradient(from -45deg at 50% 100%,#000 90deg,transparent 0) 0 0/2.6cqw 100%}
+.py-slip .py-bar{font-size:clamp(12px,2.56cqw,16px);letter-spacing:.028em;font-weight:700;margin-bottom:.5cqw}
+.py-slip .py-bar:first-child{text-transform:uppercase}
+.py-slip .py-note{font-size:clamp(11.5px,2.38cqw,15px)!important;font-family:var(--mono)!important;font-weight:520!important;color:#6d414b!important;margin-top:1.32cqw!important}
+.py-tear{margin:2.28cqw 0 1.12cqw;border-top:1.5px dashed #a96a796e}
+.py-slip .py-answer{border-top:1.5px dashed #a96a796e;margin-top:2.22cqw;padding-top:1.84cqw}
+.py-barcode{height:4.42cqw;width:100%;margin-top:2.14cqw;background:repeating-linear-gradient(90deg,#351d24 0 .4cqw,transparent .4cqw .7cqw,#351d24 .7cqw 1.25cqw,transparent 1.25cqw 1.52cqw,#351d24 1.52cqw 1.7cqw,transparent 1.7cqw 2.2cqw,#351d24 2.2cqw 2.45cqw,transparent 2.45cqw 2.7cqw,#351d24 2.7cqw 3.4cqw,transparent 3.4cqw 3.67cqw,#351d24 3.67cqw 3.95cqw,transparent 3.95cqw 4.7cqw)}
+.py-6 .py-links{justify-content:center;margin-top:1.5cqw}
+@container(max-width:435px){
+  .py-6 .py-printer{width:110cqw;align-self:center}
+  .py-6 .py-printer .py-art{max-width:100%}
+  .py-slip{--size:min(4.05cqw,14.75px)}
+  .py-6 .py-links{margin-top:3cqw}
+}
+
+/* 07 · Replay a round trip between the laptop and the pool */
+.py-7{--pad:5.3cqw;--gap:2.7cqw;color:#fff0f4;background:radial-gradient(ellipse at 50% 25%,#83274f 0%,transparent 43%),linear-gradient(142deg,#321725,#1d121d 50%,#340e27)}
+.py-route{display:flex;align-items:center;justify-content:space-between;padding:0 2cqw;position:relative}
+.py-route>div{width:25%;position:relative}
+.py-route .py-art{width:100%;height:19cqw;filter:drop-shadow(0 1cqw 1.2cqw #fa256c44);transition:transform .36s,filter .4s}
+.py-route span{position:absolute;width:53%;height:max(2px,.34cqw);background:#ff5c9c;left:99%;top:56%;box-shadow:0 0 1.8cqw #fe3084,0 0 3px #ff93a8;border-radius:4cqw}
+.py-route span:after{content:"";position:absolute;width:1.45cqw;aspect-ratio:1;left:0;top:50%;transform:translate(-50%,-50%);border-radius:50%;background:#fff;box-shadow:0 0 1.48cqw .46cqw #ff70a5;opacity:0}
+.py-7[data-phase="0"] .py-route div:nth-child(1) span:after,.py-7[data-phase="1"] .py-route div:nth-child(2) span:after{animation:py-travel 1.45s ease-in-out}
+.py-7[data-phase="0"] .py-route div:nth-child(1) img,.py-7[data-phase="1"] .py-route div:nth-child(2) img,.py-7[data-phase="2"] .py-route div:nth-child(3) img{filter:drop-shadow(0 .6cqw 2.7cqw #ff4585db);transform:translateY(-1.45cqw) scale(1.09)}
+@keyframes py-travel{0%{opacity:0;left:0}25%,76%{opacity:1}100%{opacity:0;left:100%}}
+.py-route-text{display:flex;gap:2cqw;align-items:center;justify-content:space-between}
+.py-route-text h3{font-size:6.18cqw;line-height:1.1;margin-bottom:.27em}
+.py-demo .py-route-text [data-status]{font-size:.93em;color:#ffdbef;min-height:2.72em}
+.py-7 .py-demo-play[type]{border-radius:9cqw;display:flex;align-items:center;gap:1.2cqw;color:#3e1026;background:#ff7fb5;font-weight:640;font-size:.92em;padding:.85em 1.15em;transition:background-color .23s}
+.py-7 .py-demo-play[type]:hover{background:#ffb8d3}
+.py-demo-play svg{width:1em;height:1em;fill:currentColor}
+.py-7 .py-box{padding:2cqw 3.8cqw 2.75cqw;background:#180d19b8;border:1px solid #ffd0ec38}
+.py-7 .py-box .py-bar{color:#ffc6e3;margin-bottom:1.2cqw}
+.py-7 .py-shell{background:#fff0fa12}
+.py-7 .py-links{justify-content:space-between;gap:3cqw}
+.py-7 .py-links .py-repo{flex:auto;justify-content:center;border:0;background:#ff83be16;color:#fff6fa;border-radius:2cqw;padding:.86em .45em}
+.py-7 .py-links .py-repo:hover{background:#ff83be2b}
+
+/* 08 · Two numbered instructions with the links in the sentence */
+.py-8{background:linear-gradient(125deg,#ffc9a9,#ffa597 30%,#ff83ac 72%,#fe6194);--pad:5.4cqw;--gap:3.25cqw;color:#290a1b}
+.py-step{display:flex;align-items:center;position:relative;gap:2.62cqw}
+.py-step b{font:720 3.2cqw/1 var(--mono);letter-spacing:-.04em;display:grid;place-items:center;width:7.5cqw;aspect-ratio:1;border:1.6px solid currentColor;border-radius:50%}
+.py-step h3{font-size:10cqw}
+.py-step .py-art{width:12cqw;height:12cqw;position:absolute;right:2.8cqw;top:-1.4cqw;transform:rotate(14deg);filter:drop-shadow(1cqw 1.1cqw 1.2cqw #8a042a4a)}
+.py-8 .py-shell{display:flex;align-items:center;gap:1.1cqw;padding:3.6cqw 4cqw;box-shadow:0 .68cqw 0 #63093447;border-radius:2.6cqw}
+.py-8 .py-shell .py-copy{order:2}
+.py-8 .py-note .py-repo{display:inline-flex;gap:.3em;align-items:baseline;vertical-align:baseline;font-size:.96em;text-decoration:underline;text-underline-offset:.17em;text-decoration-thickness:1px}
+.py-8 .py-note .py-repo:hover{color:#700333}
+.py-8 .py-note .py-repo svg{height:.84em;align-self:center}
+.py-8 .py-note+.py-step{margin-top:.8cqw;border-top:1px solid #38102836;padding-top:4.2cqw}
+.py-8 .py-script{background:#fff7eb;border-radius:2.6cqw 2.6cqw 0 0}
+.py-8 .py-script .py-bar{border-bottom:1px solid #3a11242b;padding-bottom:1.8cqw}
+.py-8 .py-answer{padding:3cqw 4cqw;margin-top:calc(-1 * var(--gap));background:#ffe9e2;border-radius:0 0 2.6cqw 2.6cqw;box-shadow:0 .68cqw 0 #76033124}
+.py-8 .py-answer samp{color:#900543}
+
+/* 09 · A clay desktop computer, closely matching the room illustration */
+.py-9{padding:5cqw;background:radial-gradient(ellipse at 12% 6%,#fff2cd,transparent 40%),linear-gradient(145deg,#ffae91,#d34367)}
+.py-device{
+  position:relative;display:flex;flex-direction:column;justify-content:center;gap:2.5cqw;padding:4cqw 4.8cqw 5.3cqw;
+  background:linear-gradient(135deg,#fff6d9 0%,#ffe5cd 25%,#ffcebb 80%,#e2a394);color:#532337;
+  box-shadow:inset .3cqw .6cqw 1cqw #fff9ec,inset -.36cqw -.9cqw 1.45cqw #a3414754,
+     0 .9cqw 0 #d28379,0 1.34cqw 0 #9f4c5b,0 2.7cqw 3.6cqw #63112f68;
+  border:1px solid #fff3d9;border-radius:6cqw;
+}
+.py-device .py-label{font-size:clamp(10px,2.38cqw,15px);letter-spacing:.1em}
+.py-device .compute-network__close,.py-9 .py-links .py-repo{color:#581735;border-color:#eda59c;background:linear-gradient(#ffe9dc,#ffcbbd);box-shadow:inset 0 2px 2px #fff8,0 .52cqw 0 #ce827c,0 .99cqw .87cqw #9b295442}
+.py-device .compute-network__close:hover,.py-9 .py-links .py-repo:hover{background:#ffb8bb}
+.py-crt{background:radial-gradient(ellipse at center,#382034,#231525 70%,#170e17);position:relative;isolation:isolate;padding:3cqw 4.65cqw 4.5cqw;border-radius:5cqw;box-shadow:0 0 0 .44cqw #431b2b,0 -.67cqw .35cqw .68cqw #ae675c,0 .68cqw .6cqw .64cqw #fff2e3,inset 0 0 3cqw #010104d9;--call:#ffcf9d;--str:#c1ffd5;text-shadow:0 0 1.2cqw #efc6ff23;margin-top:1.3cqw}
+.py-crt:before{position:absolute;inset:0;border-radius:inherit;content:"";z-index:-1;background:linear-gradient(158deg,#ffffff10,transparent 35%),repeating-linear-gradient(#fff0,#fff0 2px,#ffedf506 2px,#ffedf506 3px)}
+.py-crt .py-bar{margin:0 0 2.35cqw;color:#ffa6cc}
+.py-crt .py-answer{padding-top:2.8cqw;margin-top:3cqw;border-top:1px solid #ffe3df30;color:#caffcf}
+.py-crt samp:after{content:"";display:inline-block;width:.45em;height:.94em;vertical-align:-.04em;margin-left:.48em;background:#ff77b9;box-shadow:0 0 .7em #ff2386}
+.py-bezel{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:1cqw .8cqw 0}
+.py-bezel span{height:4cqw;width:19cqw;background:repeating-linear-gradient(90deg,#814349 0 .22cqw,#a15956 .42cqw .7cqw,#ffefdc .84cqw 1.2cqw,transparent 1.2cqw 2.04cqw);border-radius:.5cqw}
+.py-bezel svg{color:#e91963;filter:drop-shadow(0 .37cqw .24cqw #9e0a3e9c);width:5.6cqw;height:5.6cqw}
+.py-bezel i{width:2.8cqw;aspect-ratio:1;justify-self:end;background:radial-gradient(ellipse at 35% 35%,white,#ff4183 45%,#c3024b);border-radius:50%;box-shadow:0 0 0 .54cqw #ac5d58,0 .2cqw .5cqw .76cqw #fff9,0 0 2.7cqw 1cqw #fd0b6480}
+.py-9 .py-shell{box-shadow:inset 0 .44cqw .7cqw #84343154,0 .35cqw .36cqw #fff6e7a8;background:#ffecd4;border-radius:2.5cqw;padding:2cqw 3.42cqw 2.85cqw}
+.py-9 .py-bar{margin-bottom:.83cqw}
+.py-demo .py-device .py-note{font-size:.92em}
+.py-9 .py-links .py-repo{flex:auto;justify-content:center;border-radius:1.7cqw;padding:.89em .4em}
+@container(max-width:370px){.py-crt{--size:min(3.95cqw,14px)}.py-9 .py-links .py-repo{font-size:11px}}
+
+/* 10 · Choose a diagnostic command and see its sample response */
+.py-10{
+  --pad:5.5cqw;--gap:3.2cqw;--rose:#ff87b0;--flag:#ffafcb;color:#fff4f7;
+  background:
+    radial-gradient(ellipse at 87% 6%,#f5738373 0%,transparent 35%),
+    radial-gradient(ellipse at 60% 61%,#613682 0%,transparent 70%),
+    linear-gradient(170deg,#33142f,#191028 76%);
+}
+.py-10:before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;opacity:.55;
+  background:radial-gradient(#ffdfb9 1px,transparent 1.5px) 2cqw 2cqw/17cqw 14cqw,radial-gradient(#fff 1px,transparent 1.4px) 6cqw 0/23cqw 17cqw;mask-image:linear-gradient(105deg,transparent 20%,#000 65%,transparent)}
+.py-chooser-title{min-height:23cqw}
+.py-chooser-title h3{font-size:9.32cqw}
+.py-chooser-title .py-art{position:absolute;right:-.5cqw;width:35cqw;height:28cqw;filter:drop-shadow(0 1cqw 2cqw #ff548366)}
+.py-10 .py-shell{background:#180e208f;border:1px solid #ffcfe338;padding-top:1.9cqw;padding-bottom:2.72cqw}
+.py-10 .py-shell .py-bar{color:#fdd7ff;margin-bottom:.57cqw}
+.py-probes{background:#19101f;border:1px solid #ffb6ea5e;padding-top:2.5cqw;padding-bottom:0;overflow:hidden}
+.py-probes .py-segments{margin:0 0 3.6cqw;gap:1.65cqw;min-height:7cqw;max-width:89%}
+.py-probes .py-segments button{font-size:clamp(12px,2.62cqw,17px);padding:.65em .86em;font-weight:640}
+.py-probes .py-segments button[aria-pressed=false]{background:#ffffff10}
+.py-probes .py-segments button[aria-pressed=false]:hover{background:#ffffff22}
+.py-probes .py-segments button[aria-pressed=true]{background:#ffb6d2}
+.py-probes .py-answer{margin:3.4cqw calc(-1 * var(--side)) 0;padding:3.7cqw var(--side);background:linear-gradient(128deg,#ffe2c1,#ffb7d9);color:#290b24}
+.py-probes .py-answer samp{font-weight:690;font-size:1.12em}
+.py-10 .py-links{justify-content:center}
+@container(max-width:385px){.py-probes .py-segments button{padding:.7em .72em}.py-probes .py-segments{gap:.85cqw;min-height:32px}}
+@media(prefers-reduced-motion:reduce){.py-layout *,.py-layout *:after{animation:none!important;transition:none!important}}
+
+/* Preserve the text size and reclaim space from the frame on narrow devices. */
+@container(max-width:480px){
+  .py-layout .py-bar{font-size:clamp(12px,3.1cqw,14px)}
+  .py-layout .py-label{letter-spacing:.045em}
+  .py-layout .py-copy:not(.compute-network__close){width:34px}
+  .py-2 .py-paper{padding-inline:7cqw 3cqw}
+  .py-2 pre{padding-inline:2.5cqw}
+  .py-3 .py-top .py-label{font-size:10px}
+  .py-notes{font-size:1em}
+  .py-7 .py-route-text [data-status],.py-demo .py-device .py-note,.py-demo .py-terminal .py-note{font-size:14px}
+  .py-6 .py-slip{padding-inline:2.75cqw}
+  .py-9 .py-device{padding-inline:3.8cqw}
+  .py-9 .py-crt{padding-inline:3.5cqw}
+  .py-10 .py-probes .py-segments button{padding:.8em .75em}
+}
+@container(max-width:350px){
+  .py-2{padding-left:4.8cqw;padding-right:3cqw;--size:min(4.37cqw,14px)}
+  .py-2 .py-paper{padding-inline:6.5cqw 2.65cqw}
+  .py-2 .py-paper:before{left:-4cqw}
+  .py-3 .py-editor-body,.py-3 .py-terminal{padding-inline:3.4cqw}
+  .py-3 [data-lang=python] .pl{padding-left:1.85em}
+  .py-4 .py-repo{font-size:12px}
+  .py-6 .py-printer{width:115cqw}
+  .py-6 .py-slip{--size:4.28cqw}
+  .py-7 .py-demo-play[type]{padding:.82em 1em}
+  .py-8 .py-shell{padding:3cqw 2.2cqw 3cqw 3cqw}
+  .py-8 .py-shell .pl:before{margin-right:.48em}
+  .py-9{padding-inline:3.9cqw}
+  .py-9 .py-crt{--size:4.23cqw;padding-inline:3cqw}
+  .py-10 .py-probes .py-segments{gap:.65cqw}
+  .py-10 .py-probes .py-segments button{padding:.8em .54em;font-size:clamp(11px,3.7cqw,12px)}
+}

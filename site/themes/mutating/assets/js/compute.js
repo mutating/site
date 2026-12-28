@@ -1,3 +1,4 @@
+import { initComputeActions } from "./compute-actions.js";
 import { initComputeChoice } from "./compute-choice.js";
 import { initComputeExamples } from "./compute-examples.js";
 import { initComputeGlobe } from "./compute-globe.js";
@@ -122,6 +123,7 @@ import { initComputePython } from "./compute-python.js";
 
   initComputeGlobe(root, motion);
   initComputeNetwork(root, motion);
+  initComputeActions(root, motion, locale, updateRangeProgress);
   initComputePython(root, motion);
   initComputeExamples(root, locale, updateRangeProgress);
 

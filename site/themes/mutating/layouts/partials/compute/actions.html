@@ -1,0 +1,53 @@
+{{- $c := .copy -}}
+{{- $runner := index (where hugo.Data.compute.runners.items "id" "linux-x64") 0 -}}
+{{- $defaults := hugo.Data.compute.actions.reference -}}
+{{- $bundles := slice -}}
+{{- $unit := index (where .plans "devices" "eq" nil) 0 -}}
+{{- range where .plans "devices" "ne" nil -}}
+  {{- $bundles = $bundles | append (dict "size" .devices "price" (float .monthly)) -}}
+{{- end -}}
+{{- $rates := dict "bundles" $bundles "extra" (float $unit.monthly) "organization" (float hugo.Data.compute.organization.monthly)
+    "runnerMinutes" $defaults.runner_minutes "hosted" $runner.rate "allowance" $defaults.allowance "kwh" $defaults.kwh "rent" $defaults.rent -}}
+{{- $arrow := partial "compute/actions-icon.html" "next" -}}
+<div class="compute-actions" data-rates="{{ $rates | jsonify }}" data-messages="{{ $c.messages | jsonify }}" aria-live="off">
+  <div class="compute-actions__bar">
+    <span>{{ partial "github-mark.html" "" }}GitHub Actions</span>
+    {{ partial "compute/network-close.html" .close }}
+  </div>
+  <h3>{{ $c.title }}</h3>
+  <div class="compute-actions__controls">
+    <div class="compute-actions__range">
+      <button type="button" class="compute-actions__help" data-open="load" aria-haspopup="dialog">{{ $c.minutes }}<span aria-hidden="true">?</span></button>
+      <input type="range" min="0" max="{{ mul 12 $defaults.runner_minutes }}" value="{{ mul 2 $defaults.runner_minutes }}" data-input="minutes" aria-label="{{ $c.minutes }}">
+      <label class="compute-actions__amount">
+        <b data-result="minutes" aria-hidden="true"></b>
+        <input type="number" step="1" inputmode="numeric" min="0" max="{{ mul 12 $defaults.runner_minutes }}" value="{{ mul 2 $defaults.runner_minutes }}" data-input="minutes" aria-label="{{ $c.exact }}">
+      </label>
+    </div>
+    {{ partial "compute/actions-idle.html" $c }}
+    <button type="button" class="compute-actions__capacity" data-open="capacity" aria-haspopup="dialog">
+      <span data-result="runners"></span><span class="compute-actions__or">{{ $c.or }}</span>
+      <strong><span data-result="pool"></span>{{ $arrow }}</strong>
+    </button>
+  </div>
+  <div class="compute-actions__table">
+    <div class="compute-actions__columns"><span>{{ $c.option }}</span><span>{{ $c.resources }}</span><span>{{ $c.monthly }}</span></div>
+    {{ range $key := slice "git" "rent" "buy" "compute" }}
+      {{- $label := index (dict "git" "GitHub" "rent" $c.rent_label "buy" $c.buy_label "compute" "Compute") $key -}}
+      <button type="button" data-open="{{ $key }}" aria-haspopup="dialog">
+        <b>{{ $label }}</b>
+        <span data-result="{{ $key }}Resources"></span>
+        <strong data-result="{{ $key }}"></strong>
+        {{ $arrow }}
+      </button>
+    {{ end }}
+  </div>
+  <div>
+    <div class="compute-actions__note">{{ $c.note }}</div>
+    <div class="compute-actions__footer">
+      {{ partial "compute/actions-pool.html" $c }}
+      <button type="button" class="compute-actions__method" data-open="all" aria-haspopup="dialog">{{ $c.math }}{{ $arrow }}</button>
+    </div>
+  </div>
+  <span class="compute-actions__status" role="status" aria-atomic="true" data-result="status"></span>
+</div>

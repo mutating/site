@@ -1,0 +1,35 @@
+<h4>{{ .title }}</h4>
+<p>{{ .intro }}</p>
+<p>{{ .daily }}</p>
+<figure class="compute-idle">
+  <figcaption><b>{{ .example }}</b><span>{{ .select }}</span></figcaption>
+  <div class="compute-idle__reading">
+    <strong data-hour></strong>
+    <span><b data-share></b> {{ .available }}</span>
+  </div>
+  <div class="compute-idle__plot">
+    <svg viewBox="0 0 240 70" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="compute-idle-fill" x1="0" x2="0" y1="0" y2="1">
+          <stop stop-color="#ff398d" stop-opacity=".45"/>
+          <stop offset="1" stop-color="#ff398d" stop-opacity=".04"/>
+        </linearGradient>
+      </defs>
+      <path class="compute-idle__grid" d="M0 4V70M60 4V70M120 4V70M180 4V70M240 4V70"/>
+      <path data-area fill="url(#compute-idle-fill)"/>
+      <path data-curve fill="none" stroke="#ef267b" stroke-width="3" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <span class="compute-idle__mean"><span data-average></span> {{ .average }}</span>
+    <span class="compute-idle__marker" aria-hidden="true"></span>
+    <input type="range" min="0" max="24" step="1" value="6" aria-label="{{ .hour }}">
+  </div>
+  <div class="compute-idle__axis" aria-hidden="true">
+    <span>12:00</span><span>18:00</span><span>00:00</span><span>06:00</span><span>12:00</span>
+  </div>
+  <div class="compute-idle__example">
+    <span>{{ .jobs }}</span>
+    <div>2 ÷ <span data-share></span> <span aria-hidden="true">→</span> <strong data-machines></strong></div>
+  </div>
+</figure>
+<h5>{{ .heading }}</h5>
+<p>{{ .tip }}</p>

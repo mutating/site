@@ -17,11 +17,10 @@ export function initComputeNetwork(root, motion) {
     const trigger = selected || previous;
     if (!selected) trigger.focus({ preventScroll: true });
     // The interactive example precedes its trigger in tab order.
-    const example = face.querySelector('.compute-sdk');
-    if (example && keyboard) example.querySelector('.compute-network__close').focus({ preventScroll: true });
+    if (selected && keyboard) face.querySelector('.compute-network__close').focus({ preventScroll: true });
     if (faces.getBoundingClientRect().bottom <= trigger.getBoundingClientRect().top) {
       const target = selected ? faces : trigger.closest('article');
-      target.scrollIntoView({ block: example ? 'start' : 'nearest', behavior: motion.matches ? 'instant' : 'smooth' });
+      target.scrollIntoView({ block: selected ? 'start' : 'nearest', behavior: motion.matches ? 'instant' : 'smooth' });
     }
   }
 
@@ -32,6 +31,15 @@ export function initComputeNetwork(root, motion) {
   for (const close of faces.querySelectorAll('.compute-network__close')) {
     close.addEventListener('click', () => select(null));
   }
+  // A direct link to an example should reveal the face the browser scrolls to.
+  function followExample() {
+    for (const button of buttons) {
+      if (location.hash === '#' + button.getAttribute('aria-controls') && button !== selected) select(button);
+    }
+  }
+  window.addEventListener('hashchange', followExample);
+  followExample();
+
   network.addEventListener('keydown', event => {
     if (event.key === 'Escape' && selected) select(null);
   });

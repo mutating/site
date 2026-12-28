@@ -1,0 +1,11 @@
+.g-gallery .g-resources{display:flex;align-items:center;gap:1.7em;border-block:1px solid var(--line);padding:1.14em 0;margin-bottom:clamp(17px,2.35vw,32px);font-size:clamp(14px,1.2vw,17px);font-weight:620;letter-spacing:-.02em}
+.g-resources a{color:var(--ink)}
+.g-resources a:first-child,.g-resources a:hover{color:var(--accent)}
+.g-resources span{margin-left:auto;font:570 13px/1.2 var(--mono);color:var(--ink-muted)}
+.g-card .g-info h2{line-height:1.03;text-wrap:balance}
+.g-card .g-picture img{aspect-ratio:auto 0.7}
+.g-gallery .g-info p{line-height:1.36}
+.g-gallery .g-card:is(:hover,:focus-visible) h2{color:var(--accent)}
+.g-intro h1{font-size:clamp(38px,5vw,78px)}
+@media (max-width:750px){.g-resources span{display:none}.g-gallery .g-resources{font-size:clamp(11.5px,3.23vw,14px);gap:.5em;justify-content:space-between;flex-wrap:wrap}}
+@media (max-width:390px){.g-gallery .g-resources{font-size:12px;row-gap:.7em}}

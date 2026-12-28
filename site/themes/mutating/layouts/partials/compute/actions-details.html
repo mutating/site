@@ -1,0 +1,155 @@
+{{- $rates := hugo.Data.compute.actions.reference -}}
+{{- $org := hugo.Data.compute.organization -}}
+{{- $plans := (index hugo.Data.compute site.Language.Lang).pricing.plans -}}
+{{- $unit := index (where $plans "devices" "eq" nil) 0 -}}
+{{- $packages := slice -}}
+{{- range where $plans "devices" "gt" 2 -}}
+  {{- $price := replace .monthly "." (cond (eq site.Language.Lang "ru") "," ".") -}}
+  {{- $packages = $packages | append (printf $.compute.package .name $price) -}}
+{{- end -}}
+{{- $links := $rates.sources -}}
+{{- $arrow := partial "compute/actions-icon.html" "next" -}}
+{{- $external := partial "compute/actions-icon.html" "external" -}}
+{{- $specs := .capacity.reference -}}
+<dialog class="compute-actions-dialog" aria-label="GitHub Actions">
+  <div class="compute-actions__header">
+    <button type="button" data-back>{{ $arrow }} {{ .back }}</button>
+    <span>GitHub Actions</span>
+    <button type="button" data-close aria-label="{{ .close }}">{{ partial "compute/actions-icon.html" "close" }}</button>
+  </div>
+  <div class="compute-actions__scroll" tabindex="-1">
+    <div data-view="all" hidden>
+      <h4>{{ .guide.title }}</h4>
+      <p>{{ .guide.description }}</p>
+      {{ range slice "capacity" "load" "availability" "git" "rent" "buy" "compute" "energy" }}
+        <button type="button" data-open="{{ . }}">{{ index $.guide . }}{{ $arrow }}</button>
+      {{ end }}
+      <h5>{{ .period }}</h5>
+      {{ partial "compute/actions-period.html" . }}
+      <p>{{ .guide.terms }}</p>
+    </div>
+
+    <div data-view="capacity" hidden>
+      <h4>{{ .capacity.title }}</h4>
+      <button type="button" data-open="load"><span><span data-result="minutes"></span> {{ .capacity.minutes }}</span>{{ $arrow }}</button>
+      <div class="compute-actions__line"><span>{{ .capacity.month }}</span><b><span data-result="runnerMinutes"></span> {{ .min }}</b></div>
+      <div class="compute-actions__line is-total">
+        <span><span data-result="minutes"></span> ÷ <span data-result="runnerMinutes"></span></span><b data-result="runners"></b>
+      </div>
+      {{ partial "compute/actions-idle.html" . }}
+      <div class="compute-actions__line">
+        <span><span data-result="runnerMinutes"></span> × <span data-result="percent"></span></span><b><span data-result="perDevice"></span> {{ .min }}</b>
+      </div>
+      <div class="compute-actions__line is-total"><span data-result="poolFormula"></span><b data-result="computeResources"></b></div>
+      <p data-result="loadResult"></p>
+      <p>{{ .capacity.rounding }}</p>
+      <p>{{ .capacity.specs }} {{ .capacity.speed }}</p>
+      <div class="compute-actions__sources"><a href="{{ $links.specs }}" target="_blank" rel="noopener noreferrer">{{ $specs }} {{ $external }}</a></div>
+    </div>
+
+    <div data-view="availability" hidden>
+      {{ partial "compute/actions-availability.html" .availability }}
+    </div>
+
+    <div data-view="load" hidden>
+      <h4>{{ .load.title }}</h4>
+      <label class="compute-actions__input">{{ .minutes }}<input type="number" inputmode="numeric" min="0" max="{{ mul 12 $rates.runner_minutes }}" value="{{ mul 2 $rates.runner_minutes }}" step="1" data-input="minutes"></label>
+      <p>{{ .load.explanation }}</p>
+      <div class="compute-actions__line"><span><span data-result="minutes"></span> {{ .min }} ÷ 60</span><b><span data-result="hours"></span> {{ .hour }}</b></div>
+      <button type="button" data-open="capacity"><span><span data-result="runners"></span> {{ .or }} <span data-result="pool"></span></span>{{ $arrow }}</button>
+      <h5>{{ .load.example }}</h5>
+      <p>{{ .load.workload }}</p>
+      <div class="compute-actions__tabs" role="group" aria-label="{{ .load.choices }}">
+        {{ range slice 1 2 4 }}
+          <button type="button" data-mode="minutes" data-value="{{ mul . $rates.runner_minutes }}">{{ . }} × 24/7</button>
+        {{ end }}
+      </div>
+      <p>{{ .load.excluded }}</p>
+      <button type="button" data-open="git">{{ .git.plan }}{{ $arrow }}</button>
+    </div>
+
+    <div data-view="git" hidden>
+      <h4>GitHub-hosted</h4>
+      <p>{{ .git.description }}</p>
+      <div class="compute-actions__tabs" role="group" aria-label="{{ .git.plan }}">
+        <button type="button" data-mode="plan" data-value="free">Free</button>
+        <button type="button" data-mode="plan" data-value="team">Pro / Team</button>
+        <button type="button" data-mode="plan" data-value="used">{{ .git.spent }}</button>
+      </div>
+      <div class="compute-actions__line">
+        <span><span data-result="minutes"></span> {{ .min }} × <span data-result="hostedRate"></span></span><b data-result="gross"></b>
+      </div>
+      <div class="compute-actions__line"><span>{{ .git.covered }}</span><b>−<span data-result="credit"></span></b></div>
+      {{ partial "compute/actions-total.html" (dict "key" "git" "monthly" .monthly) }}
+      <p>{{ printf .git.credit $rates.allowance.free $rates.allowance.team }}</p>
+      <p>{{ .git.free }}</p>
+      <div class="compute-actions__sources">
+        <a href="{{ hugo.Data.compute.runners.source }}" target="_blank" rel="noopener noreferrer">{{ .git.rates }} {{ $external }}</a>
+        <a href="{{ $links.credit }}" target="_blank" rel="noopener noreferrer">{{ .git.allowance }} {{ $external }}</a>
+        <a href="{{ $links.rules }}" target="_blank" rel="noopener noreferrer">{{ .git.rules }} {{ $external }}</a>
+        <a href="{{ $links.specs }}" target="_blank" rel="noopener noreferrer">{{ $specs }} {{ $external }}</a>
+      </div>
+      <button type="button" data-open="load"><span><span data-result="minutes"></span> {{ .capacity.minutes }}</span>{{ $arrow }}</button>
+    </div>
+
+    <div data-view="rent" hidden>
+      <h4>{{ .rent.title }}</h4>
+      <p>{{ printf .rent.description $rates.rent }}</p>
+      <label class="compute-actions__input">{{ .rent.price }}<input type="number" inputmode="decimal" data-input="rent" value="{{ $rates.rent }}" min="0" step="0.01" max="9999"></label>
+      <div class="compute-actions__line is-total"><span><span data-result="vm"></span> × <span data-result="rentUnit"></span></span><b data-result="rent"></b></div>
+      {{ partial "compute/actions-total.html" (dict "key" "rent") }}
+      <p>{{ .rent.billing }}</p>
+      <div class="compute-actions__sources">
+        <a href="{{ $links.aws }}" target="_blank" rel="noopener noreferrer">AWS Lightsail {{ $external }}</a>
+        <a href="{{ $links.specs }}" target="_blank" rel="noopener noreferrer">{{ $specs }} {{ $external }}</a>
+      </div>
+      <button type="button" data-open="capacity">{{ .rent.count }}{{ $arrow }}</button>
+    </div>
+
+    <div data-view="buy" hidden>
+      <h4>{{ .buy.title }}</h4>
+      <div class="compute-actions__line is-total"><span><span data-result="pc"></span> × <span data-result="buyUnit"></span></span><b data-result="hardware"></b></div>
+      {{ partial "compute/actions-period.html" . }}
+      <div class="compute-actions__line">
+        <span><span data-result="hardware"></span> ÷ <span data-result="months"></span> {{ .month }}</span><b data-result="amortized"></b>
+      </div>
+      <div class="compute-actions__line"><span>{{ .guide.energy }}</span><b data-result="pcPower"></b></div>
+      {{ partial "compute/actions-total.html" (dict "key" "buy" "monthly" .monthly) }}
+      <p>{{ .buy.payment }}</p>
+      <h5>{{ .buy.model }}</h5>
+      <p>{{ .capacity.specs }}</p>
+      <p>{{ printf .buy.reason $rates.buy }}</p>
+      <p>{{ .buy.estimate }}</p>
+      <div class="compute-actions__sources">
+        <a href="{{ $links.specs }}" target="_blank" rel="noopener noreferrer">{{ $specs }} {{ $external }}</a>
+        <a href="{{ $links.review }}" target="_blank" rel="noopener noreferrer">CNX Software · A5 {{ $external }}</a>
+      </div>
+      <label class="compute-actions__input">{{ .buy.price }}<input type="number" inputmode="decimal" data-input="buy" value="{{ $rates.buy }}" min="0" max="9999" step="0.01"></label>
+      <button type="button" data-open="energy">{{ .compute.details }}{{ $arrow }}</button>
+      <button type="button" data-open="capacity">{{ .buy.count }}{{ $arrow }}</button>
+    </div>
+
+    <div data-view="compute" hidden>
+      <h4>Mutating Compute</h4>
+      {{ partial "compute/actions-pool.html" . }}
+      <button type="button" data-open="capacity"><span data-result="pool"></span>{{ $arrow }}</button>
+      <div class="compute-actions__line"><span data-result="bundle"></span><b data-result="monthly"></b></div>
+      <div class="compute-actions__line"><span>{{ .compute.power }}</span><b data-result="power"></b></div>
+      {{ partial "compute/actions-total.html" (dict "key" "compute" "monthly" .monthly) }}
+      <button type="button" data-open="energy">{{ .compute.details }}{{ $arrow }}</button>
+      <p data-offer="personal">{{ printf .compute.personal (delimit $packages ", " (printf " %s " .or)) $unit.monthly }}</p>
+      <p data-offer="org" hidden>{{ printf .compute.org $org.max_people $org.monthly }}</p>
+      <p>{{ .compute.explanation }}</p>
+      <p data-result="loadResult"></p>
+      <button type="button" data-open="load"><span><span data-result="minutes"></span> {{ .capacity.minutes }}</span>{{ $arrow }}</button>
+    </div>
+
+    <div data-view="energy" hidden>
+      {{ partial "compute/actions-energy.html" . }}
+    </div>
+    <div class="compute-actions__end">
+      <button type="button" data-open="all">{{ .all }}</button>
+      <button type="button" data-reset>{{ .reset }}</button>
+    </div>
+  </div>
+</dialog>

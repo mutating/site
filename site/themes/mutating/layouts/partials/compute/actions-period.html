@@ -1,0 +1,5 @@
+<div class="compute-actions__tabs" role="group" aria-label="{{ .period }}">
+  {{ range slice 12 24 36 }}
+    <button type="button" data-mode="months" data-value="{{ . }}">{{ . }} {{ $.month }}</button>
+  {{ end }}
+</div>

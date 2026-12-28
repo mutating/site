@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -31,6 +31,8 @@ from throng_api.ci import (
 )
 from throng_api.execution import (
     TASK_TERMINAL,
+    TERMINAL,
+    TaskNotAssigned,
     check_new_work,
     clean_start,
     complete_task,
@@ -457,20 +459,99 @@ async def complete(task_id: UUID, data: TaskComplete, request: Request):
         return public(task)
 
 
+async def missing_assignment_receipt(session, computer, original_session, command_id):
+    # A missing run can still supply a later cancellation. Check only work
+    # in the caller's current session, irrespective of who owns the task ID.
+    code = "task_not_found"
+    if command_id is not None and computer.session_id == str(original_session):
+        open_command = (
+            select(Command.id)
+            .join(Isolate, Isolate.id == Command.isolate_id)
+            .where(
+                Command.id == str(command_id),
+                Command.status.not_in(TERMINAL),
+                Isolate.computer_id == computer.id,
+                Isolate.session_id == computer.session_id,
+            )
+            .exists()
+        )
+        pending_cancel = (
+            select(AgentTask.id)
+            .where(
+                AgentTask.command_id == str(command_id),
+                AgentTask.computer_id == computer.id,
+                AgentTask.session_id == computer.session_id,
+                AgentTask.kind == "cancel",
+                AgentTask.status.not_in(TASK_TERMINAL),
+            )
+            .exists()
+        )
+        if await session.scalar(select(or_(open_command, pending_cancel))) is False:
+            code = "assignment_obsolete"
+    # Only this authenticated endpoint can attest to the missing assignment.
+    # All lookup and ownership failures have the same response for this scope.
+    return JSONResponse(
+        status_code=404,
+        content={"detail": "Resource not found", "code": code},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+OriginalSession = Annotated[
+    UUID,
+    Header(
+        alias="X-Agent-Session", description="UUID of the original session that received the task."
+    ),
+]
+OriginalCommand = Annotated[
+    UUID | None, Header(alias="X-Agent-Command", description="Original command UUID.")
+]
+
+
+@router.get(
+    "/tasks/{task_id}/receipt",
+    response_model=out.TaskReceipt,
+    responses={204: {"description": "No proof of obsolescence. Use the exact POST receipt."}},
+)
+async def obsolete_task_receipt(
+    task_id: UUID,
+    request: Request,
+    response: Response,
+    original_session: OriginalSession,
+    command_id: OriginalCommand,
+):
+    """Check a run or its cancellation when a large upload cannot reach the server."""
+    response.headers["Cache-Control"] = "no-store"
+    return await read_receipt(request, task_id, original_session, command_id)
+
+
 @router.post("/tasks/{task_id}/receipt", response_model=out.TaskReceipt)
 async def receipt(
     task_id: UUID,
     data: TaskComplete,
     request: Request,
-    original_session: UUID = Header(
-        alias="X-Agent-Session", description="UUID of the original session that received the task."
-    ),
+    original_session: OriginalSession,
+    command_id: OriginalCommand = None,
 ):
     """Reconcile an exact result without renewing or reviving its original session."""
+    return await read_receipt(request, task_id, original_session, command_id, data)
+
+
+async def read_receipt(request, task_id, original_session, command_id, data=None):
     async with request.app.state.db.read() as session:
         computer, credential, _ = await authenticated_agent(session, request, require_session=False)
-        task = await task_for_evidence(session, task_id, computer, credential, original_session)
+        try:
+            task = await task_for_evidence(session, task_id, computer, credential, original_session)
+        except TaskNotAssigned:
+            return await missing_assignment_receipt(session, computer, original_session, command_id)
         accepted = task.completion_hash is not None
+        if data is None and (
+            accepted
+            or task.kind not in {"run", "cancel"}
+            or task.command_id != str(command_id)
+            or task.status != "obsolete"
+        ):
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
         if accepted and task.completion_hash != fingerprint(data.model_dump()):
             raise ProtocolError("completion_conflict", "Task already has a different completion")
         now = request.app.state.clock()

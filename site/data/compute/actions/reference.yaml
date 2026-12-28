@@ -1,0 +1,22 @@
+# Examples for one conventional Linux runner. All amounts are in USD.
+# 30 days × 24 hours × 60 minutes, one continuously available runner.
+runner_minutes: 43200
+rent: 44
+buy: 520
+watts: 25.3
+idle: 4.4
+allowance:
+  free: 12
+  team: 18
+  used: 0
+# WEB Bonaire metered consumption, January through June 2027.
+kwh: 0.5417
+sources:
+  credit: https://docs.github.com/en/billing/reference/product-usage-included
+  rules: https://docs.github.com/en/billing/concepts/product-billing/github-actions
+  specs: https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-private-repositories
+  aws: https://aws.amazon.com/lightsail/pricing/
+  review: https://www.cnx-software.com/2026/12/01/geekom-a5-2027-edition-review-part-3-ubuntu-26-04-on-an-amd-ryzen-7-7730u-mini-pc/
+  bonaire: https://www.webbonaire.com/2026/12/22/announcement-of-electricity-and-drinking-water-rates-effective-1-january-2027/?lang=en
+  caribbean: https://marladukharan.com/special-reports/energy-sovereignty-the-ultimate-panacea-against-petro-political-shocks/
+  world: https://www.globalpetrolprices.com/electricity_prices/

@@ -128,11 +128,11 @@ workflow:
 network:
   index: КАК ЭТО РАБОТАЕТ
   label: Как это работает
-  heading: [Один раз, подключите, устройства.]
+  heading: [Подключите, все свои, устройства]
   install: Установите
-  description: на каждый компьютер и войдите в один аккаунт. Агент объединит их в вашу вычислительную сеть.
-  tasks: Запускайте задачи
-  emphasis: как привыкли.
+  description: на каждое устройство и войдите в один аккаунт. Агент объединит их в вашу вычислительную сеть.
+  tasks: Используйте их
+  emphasis: как единый кластер
   close: Вернуться к подключению устройств
   sdk:
     cluster: Кластер Compute
@@ -144,16 +144,10 @@ network:
     copied: Скопировано
     manual: Нажмите Ctrl/Cmd + C
   methods:
-  - title: Сборки из GitHub Actions
-    text: Подключите репозиторий. При отправке кода сборку подхватит свободный компьютер.
+  - title: CI с GitHub Actions
+    text: Подключите репозиторий. Свободные устройства подхватят тесты, сборки и релизы.
     image: compute-network-github.webp
     id: github
-    label: GitHub Actions
-    heading: От пуша до
-    emphasis: зелёной галочки.
-    setup: В Compute подключите репозиторий, выберите ветку main и задание build. Вставьте конфигурацию в workflow.
-    result: После пуша свободный Mac с Apple Silicon выполнит сборку в Linux VM. Статус и журнал появятся в GitHub Actions.
-    illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Команды из Python
     text: С Python SDK можно отладить команду локально, отправить её в свой кластер и получить ответ.
     image: compute-network-python.webp

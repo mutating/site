@@ -719,15 +719,15 @@ def test_compute_ci_example_respects_reduced_motion_without_a_pause_control(
             "en",
             "",
             "01 / HOW IT WORKS",
-            ["Connect your devices once.", "Run your tasks as usual."],
-            ["GitHub Actions builds", "Python commands", "Tests with pytest"],
+            ["Connect all your devices", "Use them as a single cluster"],
+            ["CI with GitHub Actions", "Python commands", "Tests with pytest"],
         ),
         (
             "ru",
             "/ru",
             "01 / КАК ЭТО РАБОТАЕТ",
-            ["Один раз подключите устройства.", "Запускайте задачи как привыкли."],
-            ["Сборки из GitHub Actions", "Команды из Python", "Тесты из pytest"],
+            ["Подключите все свои устройства", "Используйте их как единый кластер"],
+            ["CI с GitHub Actions", "Команды из Python", "Тесты из pytest"],
         ),
     ],
 )
@@ -791,40 +791,172 @@ def test_compute_network_switches_illustrations_only_on_activation(
     selected = network.locator('[aria-expanded="true"]')
     visible = network.locator(".compute-network__faces img:visible")
 
-    def expect_room() -> None:
+    def expect_setup() -> None:
         expect(selected).to_have_count(0)
-        expect(visible).to_have_attribute("src", "/compute-network-room.webp")
+        expect(visible).to_have_attribute("src", "/compute-network-tree.webp")
         expect(network.get_by_role("link", name="Mutating Compute Agent")).to_be_visible()
 
-    expect_room()
+    expect_setup()
     buttons.first.hover()
     buttons.nth(1).focus()
-    expect_room()
+    expect_setup()
     for i, method in enumerate(("github", "python", "pytest")):
         buttons.nth(i).click()
         expect(selected).to_have_count(1)
         expect(selected).to_have_attribute("aria-controls", f"network-{method}")
         expect(network.locator(f"#network-{method}")).to_be_in_viewport()
+        expect(visible).to_have_count(0)
         if method == "github":
-            expect(visible).to_have_attribute("src", "/compute-network-build.webp")
-            visible.evaluate("image => image.decode()")
+            heading = "Где запускать CI?" if language == "ru" else "Where to run CI?"
+            expect(network.locator(".compute-actions__table button")).to_have_count(4)
         else:
-            expect(visible).to_have_count(0)
             heading = "Python SDK" if method == "python" else "throngtest"
-            expect(network.locator(f"#network-{method} h3")).to_have_text(heading)
-        expect(network.locator(f"#network-{method} p")).to_have_count(2)
+            expect(network.locator(f"#network-{method} p")).to_have_count(2)
+        expect(network.locator(f"#network-{method} h3")).to_have_text(heading)
 
     buttons.last.click()
-    expect_room()
+    expect_setup()
     buttons.first.press("Enter")
     expect(selected).to_have_attribute("aria-controls", "network-github")
+    expect(network.locator("#network-github .compute-network__close")).to_be_focused()
     network.locator(".compute-network__close:visible").click()
-    expect_room()
+    expect_setup()
     expect(buttons.first).to_be_focused()
     buttons.last.press("Space")
     expect(selected).to_have_attribute("aria-controls", "network-pytest")
     buttons.last.press("Escape")
-    expect_room()
+    expect_setup()
+
+
+def test_compute_actions_prices_follow_minutes_and_capacity(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#network-github", reduced_motion="reduce")
+    card = page.locator(".compute-actions")
+    dialog = page.locator(".compute-actions-dialog")
+    expect(card).to_be_in_viewport()
+    expect(card.locator('[data-value="personal"]')).to_have_attribute("aria-pressed", "true")
+    expect(card.locator('[data-result="runners"]')).to_have_text("2 runners 24/7")
+    expect(card.locator('[data-result="pool"]')).to_have_text("7 devices Compute")
+    prices = card.locator(".compute-actions__table strong")
+    expect(prices).to_have_text(["$506.40", "$88", "$63.07", "$20.30"])
+
+    card.locator('[data-open="buy"]').click()
+    dialog.locator('[data-view="buy"] [data-value="12"]').click()
+    expect(dialog.locator('[data-result="buyTotal"]')).to_have_text("$1,276.88")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(card.locator('[data-result="buyResources"]')).to_have_text("2 PCs · 12 mo")
+    expect(prices.nth(2)).to_have_text("$106.41")
+
+    minutes = card.locator('input[type=number]')
+    minutes.fill("12000")
+    minutes.press("Enter")
+    expect(card.locator('input[type=range][data-input="minutes"]')).to_have_value("12000")
+    expect(card.locator('[data-result="pool"]')).to_have_text("1 device Compute")
+    expect(prices).to_have_text(["$60", "$44", "$47.31", "$2.26"])
+    card.locator('[data-value="org"]').click()
+    expect(prices.last).to_have_text("$5.26")
+    minutes.fill("43200")
+    slider = card.locator('input[type=range][data-input="minutes"]')
+    slider.press("ArrowRight")
+    expect(card.locator('[data-result="runners"]')).to_have_text("2 runners 24/7")
+    expect(card.locator('[data-result="pool"]')).to_have_text("4 devices Compute")
+    card.locator('[data-input="availability"]').press("Home")
+    expect(prices.last).to_have_text("—")
+    expect(prices.nth(1)).to_have_text("$88")
+    slider.press("Home")
+    expect(prices).to_have_text(["$0"] * 4)
+
+
+@pytest.mark.parametrize("language,width", [("ru", 320), ("en", 1440)])
+def test_compute_actions_idle_profile_is_a_separate_example(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    page = driver(
+        initial_path=f"{'/ru' if language == 'ru' else ''}/products/compute/#network-github",
+        stored_language=language, viewport=(width, 850), reduced_motion="reduce",
+    )
+    card = page.locator(".compute-actions")
+    dialog = page.locator(".compute-actions-dialog")
+    help_button = card.locator('[data-open="availability"]')
+    expect(help_button).to_have_text("Время простоя?" if language == "ru" else "Idle time?")
+    card.locator('[data-input="availability"]').fill("50")
+    prices = card.locator(".compute-actions__table strong")
+    before = prices.all_text_contents()
+    help_button.press("Enter")
+    example = dialog.locator('[data-view="availability"]')
+    expect(example).to_be_visible()
+    expect(example.locator("[data-average]")).to_have_text("30%")
+    slider = example.get_by_role("slider")
+    slider.press("Home")
+    slider.click(position={"x": round(slider.bounding_box()["width"] * 0.625), "y": 30})
+    expect(example.locator("[data-hour]")).to_have_text("03:00")
+    expect(example.locator("[data-share]").first).to_have_text("60%")
+    expect(example.locator("[data-machines]")).to_have_text(
+        "4 устройства" if language == "ru" else "4 devices"
+    )
+    expect(card.locator('[data-input="availability"]')).to_have_value("50")
+    expect(prices).to_have_text(before)
+    dialog.locator("[data-reset]").click()
+    expect(example.locator("[data-hour]")).to_have_text("18:00")
+    expect(example.locator("[data-machines]")).to_have_text(
+        "10 устройств" if language == "ru" else "10 devices"
+    )
+    page.keyboard.press("Escape")
+    expect(help_button).to_be_focused()
+    card.locator('[data-open="capacity"]').click()
+    capacity = dialog.locator('[data-view="capacity"]')
+    capacity.locator('[data-input="availability"]').fill("50")
+    capacity.locator('[data-open="availability"]').click()
+    expect(example).to_be_visible()
+    slider.press("End")
+    dialog.locator("[data-back]").click()
+    expect(capacity).to_be_visible()
+    expect(capacity.locator('[data-input="availability"]')).to_have_value("50")
+    dialog.locator("[data-close]").click()
+    expect(prices).to_have_text(before)
+
+
+def test_compute_actions_cost_breakdown_and_shared_power_price(driver: DriverFactory) -> None:
+    page = driver(
+        initial_path="/ru/products/compute/#network", viewport=(390, 844),
+        stored_language="ru", reduced_motion="reduce",
+    )
+    page.locator('[aria-controls="network-github"]').click()
+    card = page.locator(".compute-actions")
+    dialog = page.locator(".compute-actions-dialog")
+    card.locator('[data-open="all"]').click()
+    dialog.locator('[data-view="all"] [data-open="energy"]').click()
+    energy = dialog.locator('[data-view="energy"]')
+    expect(energy.locator('[data-result="power"]')).to_have_text("$16,30")
+    expect(energy.locator('[data-result="comparison"]')).to_contain_text("$486,10")
+    expect(energy.locator('a[href*="webbonaire.com"]')).to_be_visible()
+    expect(energy).to_contain_text("с 1 января по 30 июня 2027")
+    rate = energy.locator('[data-input="kwh"]')
+    expect(rate).to_have_value("0.5417")
+    rate.fill("0.1")
+    expect(energy.locator('[data-result="power"]')).to_have_text("$3,01")
+    energy.locator('[data-restore-rate]').click()
+    expect(rate).to_have_value("0.5417")
+    dialog.locator('[data-back]').click()
+    dialog.locator('[data-view="all"] [data-open="compute"]').click()
+    compute = dialog.locator('[data-view="compute"]')
+    expect(compute.locator('[data-offer="personal"]')).to_contain_text(
+        "7 устройств за $4 или 12 устройств за $7,50"
+    )
+    compute.locator('[data-value="org"]').click()
+    expect(compute.locator('[data-result="monthly"]')).to_have_text("$21")
+    expect(compute.locator('[data-result="power"]')).to_have_text("$16,30")
+    compute.locator('[data-open="energy"]').click()
+    expect(energy.locator('[data-result="comparison"]')).to_contain_text("$469,10")
+    dialog.locator('[data-close]').click()
+    expect(card.locator('[data-result="compute"]')).to_have_text("$37,30")
+    card.locator('input[type=number]').fill("1000")
+    card.locator('[data-open="compute"]').click()
+    compute.locator('[data-open="energy"]').click()
+    expect(energy.locator('[data-result="comparison"]')).to_contain_text("раннеры GitHub дешевле")
+    dialog.locator('[data-reset]').click()
+    page.keyboard.press("Escape")
+    expect(card.locator('[data-result="compute"]')).to_have_text("$20,30")
 
 
 def _example_page(driver: DriverFactory, language: str, width: int) -> Page:

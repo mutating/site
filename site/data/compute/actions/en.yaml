@@ -1,0 +1,140 @@
+title: Where to run CI?
+minutes: CI minutes per month
+exact: Enter exact CI minutes
+idle: Idle time
+share: Share of time idle
+or: or
+option: Option
+resources: Resources
+monthly: Per month
+rent_label: Rent
+buy_label: Buy
+note: Compute runs jobs on your idle devices. The price includes your subscription and electricity.
+pool: Pool type
+personal: Personal
+organization: Organization
+math: The math
+back: Back
+close: Close
+reset: Reset
+all: All calculations
+period: Comparison period
+month: mo
+min: min
+hour: h
+watt: W
+kwh: kWh
+guide:
+  title: How it works
+  description: One private repository, one workload. Open a row for the math, inputs and sources.
+  capacity: Machine counts
+  load: Jobs and minutes
+  availability: Idle time
+  git: GitHub-hosted
+  rent: VM rental
+  buy: Buying PCs
+  compute: Mutating Compute
+  energy: Electricity
+  terms: All prices in USD at monthly rates.
+capacity:
+  title: How many machines?
+  minutes: CI minutes a month
+  month: 30 days × 24 h × 60
+  rounding: Round each result up separately. This is the minimum for an evenly spread workload. Jobs that must start together may require more machines.
+  specs: Our reference is a standard GitHub Linux runner for private repos. Each job gets 2 vCPUs and 8 GB of RAM.
+  speed: Actual job speeds can vary by device.
+  reference: GitHub runner specs
+availability:
+  title: Why extra devices?
+  intro: Compute only uses devices that are online and idle. If half your pool is free, you need four devices to run two jobs at once.
+  daily: Idle time usually peaks at night while people sleep. The calculator uses a monthly average that ignores the time of day.
+  example: Example day
+  select: Pick an hour on the chart
+  hour: Time of day
+  available: idle
+  average: average
+  jobs: For two simultaneous jobs
+  heading: How to refine your estimate
+  tip: Check a week of CI runs for peak hours. Divide the number of concurrent jobs by the share of devices idle at those hours and round up. Use the larger of this result and the monthly estimate.
+load:
+  title: Monthly workload
+  explanation: Add up every GitHub Actions job before applying any included usage. Two parallel five-minute tests count as ten CI minutes.
+  example: Why this example?
+  workload: Two dedicated runners working around the clock for 30 days supply 2 × 43,200 = 86,400 CI minutes. Enter your workload or pick an example.
+  choices: Workload examples
+  excluded: We compare the same workload across options. Storage, traffic, tax and maintenance are excluded.
+git:
+  plan: GitHub plan
+  description: Private repository. Standard Linux x64, 2 vCPUs, 8 GB. GitHub adds up minutes across jobs.
+  spent: Credit used
+  covered: Plan credit used
+  credit: Each month Free includes $%d per account, Pro and Team include $%d. Select the last option if you have spent the allowance.
+  free: Standard runners are free in public repositories. GitHub also charges no per-minute fee for self-hosted runners.
+  rates: Rates
+  allowance: Allowances
+  rules: Billing
+rent:
+  title: Renting for self-hosted CI
+  description: One Linux VM per runner. AWS Lightsail lists $%d for a full month with 2 vCPUs, 8 GB RAM and a public IPv4 address.
+  price: Price per VM, $/mo
+  billing: These VMs stay online all month. Starting them on demand can cost less.
+  count: How we count VMs
+buy:
+  title: Buying dedicated PCs
+  payment: The purchase is paid up front. We spread the cost over the selected period and add power. No resale value is assumed.
+  model: Why the GEEKOM A5?
+  reason: We picked a mini PC with extra memory and measured Linux power draw. CNX priced the Ryzen 7 7730U A5 with 16 GB at $%d in its review.
+  estimate: We assume one runner per PC. The A5 exceeds the target specs and may handle multiple jobs. Enter the price of a suitable machine for your setup.
+  price: Price per PC, $
+  count: Number of PCs
+compute:
+  power: CI electricity
+  details: Electricity breakdown
+  explanation: Connect a repository. An idle device picks up a GitHub Actions job. There is no per-minute charge on your devices. Cloud capacity is off.
+  package: "%s for $%s"
+  personal: The first two devices are free. Get %s per month. Each extra device costs $%s. We use the cheapest combination.
+  org: Up to %d employees, $%s per device per month. Contact us about pricing for larger organizations.
+energy:
+  title: What about power?
+  why: Why Bonaire?
+  explanation: Electricity prices on the island are among the highest in the world.
+  unit: per kWh
+  provider: WEB Bonaire rate
+  period: Homes and offices · January 1 to June 30, 2027
+  caribbean: Caribbean prices
+  world: World prices
+  price: Your rate per kWh, $
+  restore: Restore Bonaire rate
+  fixed: The fixed connection fee stays the same regardless of usage.
+  off: My devices would be off without CI
+  watts: Under load, W
+  standby: At idle, W
+  measurements: Ubuntu measurements for the A5 range from 4.4–5.3 W at idle to 25.2–25.3 W under load. We use the largest difference.
+  pcs: For dedicated PCs
+  dedicated: They stay online all month. We add the idle hours of all PCs to their active hours.
+messages:
+  device: ["device","devices"]
+  runner: ["runner","runners"]
+  vm: ["VM","VMs"]
+  pc: ["PC","PCs"]
+  month: mo
+  min: min
+  period: Over %s
+  none: No jobs
+  unavailable: No idle time
+  empty: No CI jobs require a device.
+  busy: No device time is available at 0%. Increase idle time to run CI.
+  capacity: "%s min/month."
+  free: "%s free"
+  bundle: Bundle of %s
+  extra: Devices are already on. Only the extra power above idle counts.
+  full: Count full power draw during jobs.
+  watt: W
+  savings: Monthly savings with Compute
+  more: Extra cost with Compute per month
+  equal: Same price
+  shortage: Not enough pool time
+  cheaper: Even here, Compute saves %s a month compared with GitHub-hosted runners for this workload.
+  dearer: At the Bonaire rate, GitHub-hosted runners cost %s less per month for this workload.
+  same: At this rate, Compute and GitHub-hosted runners cost the same for this workload.
+  example: This lets you check how Compute compares even with expensive power.
