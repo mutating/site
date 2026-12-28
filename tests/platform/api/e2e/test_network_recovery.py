@@ -75,6 +75,10 @@ async def test_completion_receipt_survives_expiry_and_rejects_changed_or_foreign
     receipt = await agent_api.post(path + "/receipt", json=report)
     assert receipt.status_code == 200
     assert receipt.json() == {"accepted": True, "active": False, "task_status": "completed"}
+    check = await agent_api.get(
+        path + "/receipt", headers={"X-Agent-Command": run_task["command_id"]}
+    )
+    assert check.status_code == 204
     conflict = await agent_api.post(path + "/receipt", json={"returncode": 7})
     assert conflict.status_code == 409
     assert conflict.json()["code"] == "completion_conflict"
@@ -108,6 +112,41 @@ async def test_receipt_requires_original_session_and_unknown_tasks_stay_private(
         assert ordinary.json() == {"detail": "Resource not found"}
 
 
+async def test_bodyless_receipt_can_retire_an_expired_cancel_and_its_run(
+    app, api, agent_api, running_command, clock
+):
+    from throng_api.controller import run_once
+    from throng_api.models import AgentTask
+
+    run = running_command["task"]
+    headers = {"X-Agent-Command": run["command_id"]}
+    assert (await api.post(f"/v1/commands/{run['command_id']}/cancel")).status_code == 202
+    claim = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 2})
+    (cancel,) = claim.json()["tasks"]
+    assert cancel["kind"] == "cancel"
+    assert (await agent_api.post(f"/agent/v1/tasks/{cancel['id']}/ack")).status_code == 200
+    paths = [f"/agent/v1/tasks/{task['id']}/receipt" for task in (run, cancel)]
+    for path in paths:
+        assert (await agent_api.get(path, headers=headers)).status_code == 204
+    clock.now += timedelta(seconds=app.state.settings.cancellation_timeout_seconds + 1)
+    await run_once(app)
+    for path in paths:
+        result = await agent_api.get(path, headers=headers)
+        assert result.status_code == 200
+        assert result.json() == {"accepted": False, "active": False, "task_status": "obsolete"}
+        assert result.headers["cache-control"] == "no-store"
+    path = paths[0]
+    assert (await agent_api.get(path, headers={"X-Agent-Command": str(uuid4())})).status_code == 204
+    other = await agent_api.get(path, headers={**headers, "X-Agent-Session": str(uuid4())})
+    assert other.status_code == 404 and other.json()["code"] == "task_not_found"
+    async with app.state.db.write() as session:
+        await session.delete(await session.get(AgentTask, cancel["id"]))
+    missing = await agent_api.get(paths[1], headers=headers)
+    assert missing.status_code == 404 and missing.json()["code"] == "assignment_obsolete"
+    assert (await agent_api.post(paths[1], headers=headers, json={})).json() == missing.json()
+    assert (await agent_api.post(paths[1], json={})).json()["code"] == "task_not_found"
+
+
 async def test_missing_run_keeps_output_until_its_cancellation_finishes(
     app, api, agent_api, running_command
 ):
@@ -131,6 +170,7 @@ async def test_missing_run_keeps_output_until_its_cancellation_finishes(
     assert control["kind"] == "cancel"
     pending = await agent_api.post(path, headers=headers, json={})
     assert pending.status_code == 404 and pending.json() == missing.json()
+    assert (await agent_api.get(path, headers=headers)).json() == missing.json()
     # A still-deliverable control takes precedence even if a legacy command
     # row already appears terminal.
     async with app.state.db.write() as session:
@@ -148,6 +188,7 @@ async def test_missing_run_keeps_output_until_its_cancellation_finishes(
     retired = await agent_api.post(path, headers=headers, json={})
     assert retired.status_code == 404
     assert retired.json() == {"detail": "Resource not found", "code": "assignment_obsolete"}
+    assert (await agent_api.get(path, headers=headers)).json() == retired.json()
     assert (await agent_api.post(path, json={})).json() == missing.json()
 
 
