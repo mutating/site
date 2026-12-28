@@ -1,5 +1,5 @@
 {{ define "page-head" }}
-  {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
+  {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-python.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
   <link rel="stylesheet" href="{{ $styles.RelPermalink }}" integrity="{{ $styles.Data.Integrity }}" crossorigin="anonymous">
   <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-gelatin.webp" | relURL }}">
 {{ end }}
@@ -36,17 +36,19 @@
         </div>
         {{ range $c.network.methods }}
         <div class="compute-network__detail" id="network-{{ .id }}" role="region" aria-label="{{ .title }}" inert>
-          <div class="compute-network__top">
-            <span>{{ .label }}</span>
-            <button class="compute-network__close" type="button" aria-label="{{ $c.network.close }}">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-            </button>
-          </div>
-          <h3>{{ .heading }}<br><em>{{ .emphasis }}</em></h3>
-          <p>{{ .setup }}</p>
-          <p>{{ .result }}</p>
-          {{ with .illustration }}
-          <img src="{{ .image | relURL }}" width="{{ .width }}" height="{{ .height }}" alt="" loading="lazy" decoding="async">
+          {{ if .sdk }}
+            {{ partial "compute/python.html" (dict "kind" .id "sdk" (merge $c.network.sdk .sdk) "close" $c.network.close) }}
+          {{ else }}
+            <div class="compute-network__top">
+              <span>{{ .label }}</span>
+              {{ partial "compute/network-close.html" $c.network.close }}
+            </div>
+            <h3>{{ .heading }}<br><em>{{ .emphasis }}</em></h3>
+            <p>{{ .setup }}</p>
+            <p>{{ .result }}</p>
+            {{ with .illustration }}
+            <img src="{{ .image | relURL }}" width="{{ .width }}" height="{{ .height }}" alt="" loading="lazy" decoding="async">
+            {{ end }}
           {{ end }}
         </div>
         {{ end }}

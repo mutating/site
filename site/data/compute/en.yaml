@@ -134,6 +134,15 @@ network:
   tasks: Run your tasks
   emphasis: as usual.
   close: Back to device setup
+  sdk:
+    cluster: Compute cluster
+    install: Install
+    init: init asks for a token
+    offline: No token needed
+    copy_shell: Copy install commands
+    copy: Copy
+    copied: Copied
+    manual: Press Ctrl/Cmd + C
   methods:
   - title: GitHub Actions builds
     text: Connect your repository. When you push code, an idle computer picks up the build.
@@ -146,25 +155,46 @@ network:
     result: When you push, an idle Mac with Apple silicon runs the build in a Linux VM. Check the status and logs in GitHub Actions.
     illustration: { image: compute-network-build.webp, width: 1540, height: 1190 }
   - title: Python commands
-    text: Define a task with throng. The mutacomp plugin sends it to an idle computer.
+    text: Use the Python SDK to test commands locally, send them to your own cluster and get results back.
     image: compute-network-python.webp
     id: python
-    label: Python
-    heading: One script,
-    emphasis: two ways to run it.
-    setup: Use throng to run python report.py. Choose directories to debug the command locally in a copy of your project.
-    result: Switch to the mutacomp plugin to run the command on an idle device. Your Python script gets the output and exit code back.
-    illustration: { image: compute-network-command.webp, width: 1150, height: 875 }
+    sdk:
+      intro: Use your devices as one cluster. Send a command from Python and read the output in .stdout.
+      target: Where should the command run?
+      local: Debug locally
+      local_hint: You only need throng for local runs.
+      walkthrough: Code walkthrough
+      plugin: Plugin
+      command: Command
+      result: Result
+      local_plugin: directories makes a local copy of the working folder so you can debug without Compute.
+      cluster_plugin: mutacomp sends your command and the files in the current folder to an idle device in your cluster.
+      local_command: run() executes python3 script.py on this computer. Put script.py in the working folder.
+      cluster_command: run() executes python3 script.py in a disposable isolate. Put script.py in your working folder.
+      output: If script.py prints 42, .stdout holds the text 42. The outer print() displays it on your machine.
+      libraries: '%s runs commands from Python. Its %s plugin connects to your cluster.'
+      copy_python: Copy Python code
   - title: Tests with pytest
-    text: Enable the throngtest plugin to distribute long-running tests across idle computers.
+    text: The throngtest plugin splits tests across idle devices and returns one pytest report.
     image: compute-network-pytest.webp
     id: pytest
-    label: pytest
-    heading: Twelve tests,
-    emphasis: one report.
-    setup: Install throngtest. Tests run locally by default. To use your Compute pool, select mutacomp and run pytest.
-    result: Two idle computers can run six independent tests each at the same time. The plugin combines all 12 results into one pytest report.
-    illustration: { image: compute-network-tests.webp, width: 1070, height: 1000 }
+    sdk:
+      intro: A pytest plugin. Split slow tests across your idle devices and get one report back.
+      target: Where should the tests run?
+      local: This computer
+      local_hint: pytest loads the plugin automatically.
+      run: Run
+      copy_pytest: Copy run command
+      walkthrough: Command guide
+      where: Where
+      isolates: Concurrency
+      report: Report
+      cluster_where: mutacomp sends groups of tests to idle devices. Each isolate runs the tests with python3.
+      local_where: pytest loads throngtest automatically. Locally, it runs tests in copies of the working directory.
+      concurrency: Up to two isolates run at once. A suite of 12 independent tests splits into two groups of six.
+      output: All checks passed. If one fails, pytest shows which test failed and why.
+      local_info: Run locally without Compute.
+      cluster_info: connects your cluster.
 control:
   index: RESOURCE LIMITS
   heading: Resource limits

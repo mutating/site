@@ -1,0 +1,224 @@
+/* This face scales with the width of the illustration, including in the stacked layout. */
+.compute-sdk {
+  --sdk-inset: 3.62cqw;
+  --sdk-size: clamp(14px, 3.02cqw, 19px);
+  --sdk-meta: clamp(12px, 2.42cqw, 15px);
+  --sdk-radius: 3.3cqw;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2.6cqw;
+  padding: 5.45cqw;
+  background: linear-gradient(145deg, #ffe0bc, #ffccde 48%, #ddb6ef);
+  color: #2b0c1f;
+  font-size: clamp(14px, 3.09cqw, 19px);
+  font-weight: 470;
+  line-height: 1.38;
+  letter-spacing: -.02em;
+}
+.compute-sdk .compute-sdk__heading { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
+.compute-sdk .compute-network__close { width: clamp(34px, 7.15cqw, 46px); flex: none; }
+.compute-sdk .compute-sdk__heading h3 { margin: 0; font-size: clamp(35px, 10.24cqw, 68px); font-weight: 765; text-wrap: wrap; line-height: .965; letter-spacing: -.061em; }
+.compute-sdk :is(.compute-sdk__intro, .compute-sdk__libraries) { margin: 0; font: inherit; color: inherit; line-height: 1.36; letter-spacing: -.023em; }
+.compute-sdk :is(a, button) { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.compute-sdk :is(a, button):focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.compute-sdk svg { width: 1.22em; height: 1.22em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.compute-sdk button:where(:not(.compute-network__close)) { border: 0; padding: 0; background: transparent; font: inherit; letter-spacing: inherit; }
+
+.compute-sdk__target {
+  display: flex;
+  gap: .7cqw;
+  padding: .72cqw;
+  background: #fff7eead;
+  border: 1px solid #54273d38;
+  border-radius: 12cqw;
+}
+.compute-sdk__target button[type] {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: .86em .2em;
+  border-radius: 8cqw;
+  font-size: clamp(12.5px, 2.81cqw, 18px);
+  font-weight: 670;
+  line-height: 1.15;
+  letter-spacing: -.02em;
+}
+.compute-sdk__target button:hover { background: #fff3; }
+.compute-sdk__target button[aria-pressed="true"] { background: #55254d; color: #fff9fb; box-shadow: 0 .6cqw 1.42cqw #2f05121e; }
+
+.compute-sdk__box {
+  min-width: 0;
+  padding: 1.9cqw var(--sdk-inset) 2.96cqw;
+  color: #fff5fa;
+  background: linear-gradient(145deg, #352038, #211428);
+  box-shadow: inset 0 1px 0 #ffffff21, 0 1.3cqw 2.45cqw #68182e1c;
+  border-radius: var(--sdk-radius);
+}
+:is(.compute-sdk__box--python, .compute-sdk__box--pytest) { padding-inline: 0; padding-bottom: 0; border-top: 1px solid #fff2; overflow: hidden; }
+:is(.compute-sdk__box--python, .compute-sdk__box--pytest) .compute-sdk__bar { padding-inline: var(--sdk-inset); }
+.compute-sdk__bar {
+  display: flex;
+  align-items: center;
+  gap: .62em;
+  min-height: 6.1cqw;
+  margin-bottom: 1.35cqw;
+  font: 600 var(--sdk-meta)/1.25 var(--compute-mono);
+  letter-spacing: -.015em;
+  color: #ffe8f3;
+}
+.compute-sdk__bar > svg { color: #ff7daf; }
+.compute-sdk__bar strong { font: inherit; white-space: nowrap; }
+.compute-sdk__bar small {
+  padding-left: .84em;
+  border-left: 1px solid #ffffff30;
+  font: 475 clamp(12px, 2.41cqw, 15px)/1.24 var(--font-geist-sans), sans-serif;
+  letter-spacing: -.009em;
+  color: #d9c5d6;
+}
+.compute-sdk__hint { font-size: var(--sdk-meta); line-height: calc(var(--sdk-size) * 1.53); letter-spacing: -.008em; color: #d2bed2; }
+.compute-sdk__bar .compute-sdk__copy {
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: none;
+  width: clamp(31px, 6cqw, 39px);
+  aspect-ratio: 1;
+  margin-left: auto;
+  border-radius: 10px;
+  font-size: clamp(14px, 2.7cqw, 17px);
+}
+.compute-sdk__copy:is(:hover, [data-state]) { background: #ffffff1a; }
+.compute-sdk__copy:not([data-state="copied"]) path:last-child, .compute-sdk__copy[data-state="copied"] path:first-child { display: none; }
+.compute-sdk__copy::before {
+  content: attr(data-hint);
+  position: absolute;
+  right: 108%;
+  z-index: 1;
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  padding: .5em .7em;
+  font: 600 12px/1.1 var(--compute-mono);
+  border-radius: .55em;
+  background: #271321;
+  color: white;
+  box-shadow: 0 3px 12px #21051a33;
+}
+.compute-sdk__copy[data-state]::before { content: attr(data-message); opacity: 1; }
+.compute-sdk__feedback { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+
+.compute-sdk__box pre, .compute-sdk__box code {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  white-space: pre;
+}
+.compute-sdk__box pre { overflow: auto hidden; scrollbar-width: thin; font: 510 var(--sdk-size)/1.53 var(--compute-mono); font-variant-ligatures: none; letter-spacing: -.03em; }
+.compute-sdk__box pre code { min-width: max-content; font: inherit; letter-spacing: inherit; }
+.compute-sdk__box code ::selection { background: #ff6aa2; color: #290019; }
+.compute-sdk__line { display: inline-block; vertical-align: top; min-height: 1lh; min-width: 100%; }
+.compute-sdk__line b { color: #ff8ec1; font-weight: 680; }
+.compute-sdk__line i { color: #d4bdff; font-style: normal; font-weight: 580; }
+#network-python .compute-sdk__box--shell .compute-sdk__line::before { content: "$"; opacity: .62; margin-right: .83em; user-select: none; }
+.compute-sdk__box--python pre { container: sdk-code / inline-size; }
+.compute-sdk__box--python .compute-sdk__line { padding-inline: 3.62cqw; cursor: pointer; }
+.compute-sdk__line span:where([data-mark]:not([data-mark="result"])) { color: #9eeace; }
+.compute-sdk__line [data-mark].is-current {
+  font-weight: 640;
+  color: #36112a;
+  background: #ff8ebd;
+  border-radius: .24em;
+  box-shadow: 0 0 0 .13em #ff8ebd;
+}
+/* Keep both commands in the same space. Only wrap between pytest arguments. */
+#network-pytest .compute-sdk__box--shell pre code { white-space: pre-wrap; min-width: 0; }
+#network-pytest .compute-sdk__box--shell .compute-sdk__line { max-width: 100%; }
+.compute-sdk__commands { display: grid; padding-inline: var(--sdk-inset); }
+.compute-sdk__commands pre { grid-area: 1 / 1; min-width: 0; overflow: visible; }
+:is(.compute-sdk__commands, .compute-sdk__plugin) > [hidden] { display: block !important; visibility: hidden; }
+.compute-sdk__commands pre code { min-width: 0; white-space: normal; }
+.compute-sdk__commands .compute-sdk__line { display: block; }
+.compute-sdk__commands [data-mark] { cursor: pointer; white-space: nowrap; }
+.compute-sdk__commands .is-current i { color: inherit; font-weight: inherit; }
+.compute-sdk__help samp { font: 620 .95em var(--compute-mono); white-space: nowrap; color: #9eeace; }
+/* Only the display wraps. The copied command stays on one line. */
+@container sdk-code (max-width: 48ch) {
+  .compute-sdk__argument { display: block; padding-left: 3.8ch; }
+}
+
+.compute-sdk__walkthrough { margin-top: 3.15cqw; background: linear-gradient(140deg, #502949, #452446); border-top: 1px solid #ffd6f520; }
+.compute-sdk__steps { display: flex; gap: .55em; border-bottom: 1px solid #ffcae51f; padding: 0 var(--sdk-inset); }
+.compute-sdk__steps button[type] { flex: 1; padding: .93em 0; font-size: .9em; letter-spacing: -.02em; font-weight: 650; color: #ffe3f2; }
+.compute-sdk__steps button[aria-pressed="true"] { color: #ffbada; box-shadow: inset 0 -.54cqw 0 #ff78ae; }
+.compute-sdk__steps button:focus-visible { outline-offset: -3px; }
+.compute-sdk__steps button::before { content: ""; display: inline-block; width: .5em; aspect-ratio: 1; border-radius: 50%; background: #ffe7f65e; vertical-align: .075em; margin-right: .5em; }
+.compute-sdk__steps [aria-pressed="true"]::before { background: #ff86bd; box-shadow: 0 0 .8em #fc2898; }
+.compute-sdk__help {
+  display: grid;
+  padding: 2.65cqw var(--sdk-inset) 3.44cqw;
+  font-size: clamp(13.5px, 2.9cqw, 18px);
+  color: #fff2fa;
+  letter-spacing: -.018em;
+  text-wrap: pretty;
+}
+/* Reserve space for the longest explanation so the controls stay still. */
+.compute-sdk__help span { grid-area: 1 / 1; }
+.compute-sdk__help [aria-hidden="true"] { visibility: hidden; }
+.compute-sdk__libraries a {
+  display: inline-flex;
+  gap: .2em;
+  align-items: center;
+  font: 660 .97em var(--compute-mono);
+  color: inherit;
+  letter-spacing: -.02em;
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+.compute-sdk__libraries a svg { width: .93em; height: .93em; }
+.compute-sdk .compute-sdk__plugin {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 2.7cqw;
+  font-size: clamp(13px, 2.72cqw, 17.5px);
+}
+.compute-sdk__plugin > a { gap: .42em; letter-spacing: -.035em; }
+.compute-sdk__plugin a .compute-sdk__github { width: 1.21em; height: 1.21em; fill: currentColor; stroke: none; }
+.compute-sdk__plugin > span {
+  grid-area: 1 / 2;
+  padding-left: 2.7cqw;
+  border-left: 1px solid #54273d38;
+  text-wrap: pretty;
+}
+.compute-sdk__box--pytest .compute-sdk__steps button[type] { flex: auto; white-space: nowrap; }
+@media (hover: hover) {
+  .compute-sdk__copy:hover::before { opacity: 1; }
+  .compute-sdk__box--python .compute-sdk__line:hover { background-color: #fff1; }
+  .compute-sdk__commands [data-mark]:not(.is-current):hover { background: #fff2; border-radius: .24em; }
+  .compute-sdk__steps button:hover { color: #ffa2c1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .compute-sdk__target button { transition: background .2s, color .2s, box-shadow .2s; }
+  .compute-sdk__copy::before { transition: opacity .16s; }
+}
+@container (max-width: 465px) {
+  .compute-sdk { --sdk-inset: 3.3cqw; --sdk-radius: clamp(12px, 3.45cqw, 16px); padding: 4.8cqw; gap: clamp(10px, 2.94cqw, 13px); }
+  .compute-sdk__bar { font-size: 12px; gap: .54em; }
+  .compute-sdk__bar small { padding-left: .62em; font-size: 12px; }
+  .compute-sdk__bar .compute-sdk__copy { width: 32px; }
+  .compute-sdk__steps { gap: 0; padding-inline: 1cqw; }
+  .compute-sdk__steps button[type] { padding: .92em .2em; font-size: clamp(12px, 3.48cqw, 14px); }
+  .compute-sdk__steps button::before { margin-right: .36em; }
+}
+@container (max-width: 365px) {
+  .compute-sdk__box--pytest .compute-sdk__steps button::before { display: none; }
+  .compute-sdk { --sdk-size: clamp(13px, 4.32cqw, 14px); --sdk-inset: 3.12cqw; }
+  .compute-sdk__bar { gap: .53em; }
+  .compute-sdk__bar small { font-size: 11.6px; letter-spacing: -.02em; }
+}

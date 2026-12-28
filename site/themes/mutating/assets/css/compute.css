@@ -417,8 +417,7 @@
   background: radial-gradient(64% 49% at 56% 88%, #fffad3, transparent), var(--wash) #ff91bf;
   color: #240b17;
 }
-#network-python { --wash: linear-gradient(141deg, #ffd2ac, #ff8bae 93%); }
-#network-pytest { --wash: linear-gradient(150deg, #f4abf3, #ffa8b4 58%, #ffcca6); }
+#network-python, #network-pytest { container-type: inline-size; padding: 0; }
 .compute-network__top {
   display: flex;
   align-items: center;
