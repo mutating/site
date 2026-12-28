@@ -191,27 +191,30 @@ network:
       cluster_info: connects your cluster.
 control:
   index: RESOURCE LIMITS
-  heading: Resource limits
-  emphasis: for active and idle time.
-  description: Allow jobs only while idle, or set different limits for active and idle time.
-  activity: I’m using this computer
-  activity_hint: Switch modes to compare limits.
-  active_state: You’re at work
-  idle_state: You’ve stepped away
-  foreground: For your applications
-  background: Maximum for jobs
-  idle_limit: While idle
-  active_limit: While in use
-  power: Background CPU limit
-  policy_note: CPU limits, not live usage. Memory and disk limits are configurable too.
-  features:
-  - icon: activity
-    title: Automatic idle detection.
-    text: Choose CPU usage, key presses or mouse movement to trigger automatic limit changes.
-  - icon: sliders
-    title: Choose what happens when you return.
-    text: The agent stops taking new jobs. It lets the current job finish or stops it immediately, as configured.
-  chart_label: CPU limit for jobs
+  heading: Compute
+  emphasis: stays out of your way.
+  description: Compute gives jobs more resources only after your computer has been idle for five minutes. Move your mouse or press a key and the agent immediately scales back.
+  options: You can set separate limits for each mode or run jobs only when your computer is idle.
+  active: You’re working
+  idle: After 5 idle minutes
+  returned: You’re back
+  active_limit: 1 core
+  idle_limit: 4 cores
+  show_return: Get back to work
+  show_idle: Step away for 5 minutes
+  caption: Default limits on an eight-core computer.
+  help: How to configure the agent
+  close: Close
+  guide: How resource limits work
+  questions:
+  - title: How does the agent detect idle time?
+    text: By default, it waits five minutes after the last keystroke or mouse movement, or five minutes after the screen locks. You can change the delay or use just one signal — keyboard and mouse activity, screen lock or low CPU usage.
+  - title: How much can jobs use?
+    text: By default, all jobs together can use up to one CPU core and 1 GiB of memory while you work. When your computer is idle, they can use up to half the cores and memory. Actual usage depends on the jobs. The agent and Linux also need resources.
+  - title: How do I start jobs only when idle?
+    text: Set the CPU limit for active use to zero. The agent will stop accepting new jobs while you work. You can set separate limits on each device.
+  - title: What happens when I return?
+    text: The agent lowers the limit immediately. By default, it stops jobs that exceed the new limit. You can set a grace period or let them finish.
 security:
   index: SECURITY
   heading: Trusted commands.

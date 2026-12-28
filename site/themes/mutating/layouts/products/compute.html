@@ -83,27 +83,7 @@
     </div>
   </section>
 
-  <section class="compute-section section-shell compute-control" id="resources" aria-labelledby="control-title" data-resource-demo>
-    <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "resources" "label" $c.control.index) }}<h2 class="section-heading" id="control-title">{{ $c.control.heading }}<br><em>{{ $c.control.emphasis }}</em></h2><p class="section-lede">{{ $c.control.description }}</p></div>
-    <div class="compute-control__layout">
-      <div class="chart-panel compute-policy" data-policy data-active="true">
-        <div class="chart-panel__header compute-policy__top"><span class="chart-panel__label">{{ $c.control.chart_label }}</span><span class="chart-panel__label" data-resource-state data-active="{{ $c.control.active_state }}" data-idle="{{ $c.control.idle_state }}">{{ $c.control.active_state }}</span></div>
-        <div class="compute-resource-chart">
-          <div class="chart-axis-label compute-resource-chart__ring" aria-hidden="true"><span></span></div>
-          <div class="compute-resource-chart__legend"><div><span class="compute-resource-chart__dot"></span><p>{{ $c.control.foreground }}</p><output data-foreground-output>80%</output></div><div><span class="compute-resource-chart__dot compute-resource-chart__dot--ci"></span><p>{{ $c.control.background }}</p><output data-power-output aria-label="{{ $c.control.power }}">20%</output></div></div>
-        </div>
-        <div data-demo-controls hidden>
-          <div class="compute-activity"><button id="compute-device-active" type="button" class="compute-switch" data-activity-toggle aria-pressed="true" aria-label="{{ $c.control.activity }}"><span></span></button><div><label for="compute-device-active">{{ $c.control.activity }}</label><p>{{ $c.control.activity_hint }}</p></div></div>
-          <div class="compute-resource-sliders">
-            <div class="compute-budget"><label for="compute-idle">{{ $c.control.idle_limit }}<output for="compute-idle" data-idle-output>80%</output></label><input id="compute-idle" type="range" min="0" max="100" step="5" value="80" data-idle-limit></div>
-            <div class="compute-budget"><label for="compute-active">{{ $c.control.active_limit }}<output for="compute-active" data-active-output>20%</output></label><input id="compute-active" type="range" min="0" max="100" step="5" value="20" data-active-limit></div>
-          </div>
-        </div>
-        <p class="compute-fineprint">{{ $c.control.policy_note }}</p>
-      </div>
-      <div class="compute-features">{{ range $c.control.features }}<article><span class="compute-features__icon">{{ partial "compute/icon.html" .icon }}</span><div><h3 class="card-heading">{{ .title }}</h3><p>{{ .text }}</p></div></article>{{ end }}</div>
-    </div>
-  </section>
+  {{ partial "compute/resources.html" $c.control }}
 
   <section class="compute-section section-shell compute-applications" id="applications" aria-labelledby="applications-title">
     <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "applications" "label" $c.applications.index) }}<h2 class="section-heading" id="applications-title">{{ $c.applications.heading }}<br><em>{{ $c.applications.emphasis }}</em></h2><p class="section-lede">{{ $c.applications.description }}</p></div>

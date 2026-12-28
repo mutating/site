@@ -635,20 +635,51 @@ def test_compute_audience_switch_keeps_tabs_below_the_sticky_header(
         assert geometry["top"] >= geometry["headerBottom"]
 
 
-def test_compute_adapts_the_laptop_budget_to_activity(driver: DriverFactory) -> None:
-    page = driver(initial_path="/products/compute/")
-    expect(page.locator('[data-power-output]')).to_have_text("20%")
-    expect(page.locator('[data-foreground-output]')).to_have_text("80%")
-    page.locator('[data-active-limit]').fill("35")
-    expect(page.locator('[data-power-output]')).to_have_text("35%")
-    page.locator('[data-idle-limit]').fill("65")
-    expect(page.locator('[data-power-output]')).to_have_text("35%")
-    page.get_by_role("button", name="I’m using this computer", exact=True).click()
-    expect(page.locator('[data-power-output]')).to_have_text("65%")
-    expect(page.locator('[data-foreground-output]')).to_have_text("35%")
-    page.locator('[data-idle-limit]').fill("0")
-    expect(page.locator('[data-power-output]')).to_have_text("0%")
-    expect(page.locator('[data-foreground-output]')).to_have_text("100%")
+@pytest.mark.parametrize("language,width", [("ru", 390), ("en", 1440)])
+def test_compute_shows_job_limits_when_you_leave_and_return(
+    driver: DriverFactory, language: str, width: int,
+) -> None:
+    ru = language == "ru"
+    page = driver(
+        initial_path=f"{'/ru' if ru else ''}/products/compute/#resources",
+        stored_language=language, viewport=(width, 900), reduced_motion="reduce",
+    )
+    section = page.locator("#resources")
+    expect(section.locator("h2")).to_have_text(
+        "Compute не мешает работать." if ru else "Compute stays out of your way."
+    )
+    active, idle = ("1 ядро", "4 ядра") if ru else ("1 core", "4 cores")
+    example = section.locator("#control-example")
+    limits = example.locator("figcaption b")
+    images = example.locator("img")
+    switch = section.locator("[data-demo-controls]")
+    expect(limits).to_have_text([active, idle])
+    labels = example.locator("figcaption span:visible")
+    working = "Вы работаете" if ru else "You’re working"
+    away = "После 5 минут простоя" if ru else "After 5 idle minutes"
+    returned = "Вы вернулись" if ru else "You’re back"
+    expect(labels).to_have_text([working, away])
+    expect(images).to_have_count(2)
+    images.evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
+    sources = images.evaluate_all("imgs => imgs.map(img => img.src)")
+    assert sources[0] != sources[1]
+
+    switch.click()
+    expect(limits).to_have_text([idle, active])
+    expect(labels).to_have_text([away, returned])
+    assert images.evaluate_all("imgs => imgs.map(img => img.src)") == sources[::-1]
+    switch.click()
+    expect(limits).to_have_text([active, idle])
+    expect(labels).to_have_text([working, away])
+
+    help_button = section.locator('[aria-haspopup="dialog"]')
+    help_button.click()
+    guide = section.get_by_role("dialog")
+    expect(guide).to_be_visible()
+    expect(guide.locator("h4")).to_have_count(4)
+    page.keyboard.press("Escape")
+    expect(guide).to_be_hidden()
+    expect(help_button).to_be_focused()
 
 
 def test_compute_cost_example_updates_without_changing_subscription_prices(
@@ -1210,6 +1241,8 @@ def test_compute_content_and_all_prices_work_without_javascript(
         expect(page.locator('[data-plans="personal"] [data-annual-hint]')).to_have_text([
             "", "or $10 / year", "or $39 / year", "or $75 / year",
         ])
+        expect(page.locator('#control-example figcaption b')).to_have_text(["1 core", "4 cores"])
+        expect(page.locator('[data-demo-controls]')).to_be_hidden()
         expect(page.locator('[data-pricing-controls]')).to_be_hidden()
         expect(page.locator('#electricity-title')).to_be_visible()
         expect(page.locator('#compute-kwh')).to_be_hidden()

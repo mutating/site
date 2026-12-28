@@ -125,7 +125,7 @@ import { initComputePython } from "./compute-python.js";
   initComputeNetwork(root, motion);
   initComputeActions(root, motion, locale, updateRangeProgress);
   initComputePython(root, motion);
-  initComputeExamples(root, locale, updateRangeProgress);
+  initComputeExamples(root, locale, updateRangeProgress, motion);
 
   root.querySelectorAll('.compute-faq__summary').forEach((summary) => {
     summary.addEventListener('click', () => {
@@ -145,32 +145,6 @@ import { initComputePython } from "./compute-python.js";
     const fraction = (Number(input.value) - min) / (Number(input.max) - min);
     input.style.setProperty('--range-progress', `${fraction * 100}%`);
   }
-
-  const resource = root.querySelector('[data-resource-demo]');
-  const policy = resource.querySelector('[data-policy]');
-  const idle = resource.querySelector('[data-idle-limit]');
-  const active = resource.querySelector('[data-active-limit]');
-  const activity = resource.querySelector('[data-activity-toggle]');
-  const state = resource.querySelector('[data-resource-state]');
-  let isActive = true;
-  function updateBudget() {
-    updateRangeProgress(idle);
-    updateRangeProgress(active);
-    const limit = Number(isActive ? active.value : idle.value);
-    policy.style.setProperty('--background-limit', `${limit}%`);
-    policy.dataset.active = String(isActive);
-    resource.querySelector('[data-idle-output]').value = `${idle.value}%`;
-    resource.querySelector('[data-active-output]').value = `${active.value}%`;
-    resource.querySelector('[data-power-output]').value = `${limit}%`;
-    resource.querySelector('[data-foreground-output]').value = `${100 - limit}%`;
-    state.textContent = isActive ? state.dataset.active : state.dataset.idle;
-    activity.setAttribute('aria-pressed', String(isActive));
-  }
-  activity.addEventListener('click', () => { isActive = !isActive; updateBudget(); });
-  idle.addEventListener('input', updateBudget);
-  active.addEventListener('input', updateBudget);
-  resource.querySelector('[data-demo-controls]').hidden = false;
-  updateBudget();
 
   const minutes = root.querySelector('[data-minutes]');
   function updateCosts() {
