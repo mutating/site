@@ -1,3 +1,29 @@
+function initResources(section, motion) {
+  const example = section.querySelector('#control-example');
+  const [work, arrow, idle] = example.children;
+  const swap = section.querySelector('[data-demo-controls]');
+  const help = section.querySelector('[aria-controls="control-guide"]');
+  const guide = section.querySelector('dialog');
+
+  swap.addEventListener('click', () => {
+    const returning = section.toggleAttribute('data-returning');
+    // Keep the reading order in sync with the two desks on screen.
+    const desks = returning ? [idle, work] : [work, idle];
+    example.replaceChildren(desks[0], arrow, desks[1]);
+    if (motion.matches) return;
+    desks.forEach((desk, index) => {
+      desk.getAnimations().forEach(animation => animation.cancel());
+      desk.animate([
+        { opacity: .65, transform: 'translateY(5px) scale(.984)' },
+        { opacity: 1, transform: 'none' },
+      ], { duration: 310, delay: index * 40, easing: 'cubic-bezier(.24,.72,.23,1)', fill: 'backwards' });
+    });
+  });
+  swap.hidden = false;
+  help.addEventListener('click', () => guide.showModal());
+  help.hidden = false;
+}
+
 function initOffice(office, updateRangeProgress) {
   const hour = office.querySelector('input');
   const windows = office.querySelectorAll('.compute-office__windows span');
@@ -72,7 +98,8 @@ function initEstimate(root, locale) {
   power.hidden = false;
 }
 
-export function initComputeExamples(root, locale, updateRangeProgress) {
+export function initComputeExamples(root, locale, updateRangeProgress, motion) {
+  initResources(root.querySelector('[data-resource-demo]'), motion);
   initOffice(root.querySelector('.compute-office'), updateRangeProgress);
   initEstimate(root, locale);
 }
