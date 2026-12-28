@@ -174,10 +174,7 @@ html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92p
 @media (prefers-reduced-motion: reduce) {
   .compute-dock { translate: -50% 0; }
 }
-.compute-dock[inert] {
-  visibility: hidden;
-  pointer-events: none;
-}
+.compute-dock[inert] { pointer-events: none; }
 .compute-dock button {
   justify-content: center;
   gap: 8px;
@@ -290,7 +287,8 @@ html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92p
   .compute-room strong { font-size: clamp(17px, 4.5cqw, 24px); line-height: 1.1; }
   .compute-room__hint { font-size: 13px; text-wrap: balance; }
 }
-@media (max-width: 425px) {
+/* Compact the switch when the two plan cards share a narrow row. */
+@media (max-width: 425px), (min-width: 561px) and (max-width: 960px) {
   .compute-dock button { font-size: 12px; padding-inline: 9px; }
   .compute-dock [data-audience] svg { display: none; }
 }

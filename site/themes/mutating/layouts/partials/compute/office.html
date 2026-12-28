@@ -8,10 +8,14 @@
     <div>
       <p class="eyebrow">{{ .available }}</p>
       <output class="compute-example__value" for="office-hour"></output>
-      <p class="compute-example__text" data-office-task data-busy="{{ .busy }}" data-break="{{ .break }}" data-quiet="{{ .quiet }}"></p>
+      <p class="compute-example__text compute-office__task">
+        {{ range slice "busy" "break" "quiet" }}
+          <span data-office-task="{{ . }}">{{ index $ . }}</span>
+        {{ end }}
+      </p>
       <label for="office-hour">{{ .time }} <b data-office-time></b></label>
       <input id="office-hour" type="range" min="8" max="23" value="8">
-      <p class="eyebrow">08:00　← {{ .hint }} →　23:00</p>
+      <p class="eyebrow compute-office__scale"><span>08:00</span><span>←&nbsp;{{ .hint }}&nbsp;→</span><span>23:00</span></p>
     </div>
   </div>
   <p class="compute-example__text">{{ .caption }}</p>

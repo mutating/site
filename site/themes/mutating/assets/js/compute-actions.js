@@ -1,3 +1,4 @@
+import { decimalReader } from "./compute-numbers.js";
 import { estimateActions } from "./compute-actions-prices.js";
 
 function actionFormatter(locale, copy, rates) {
@@ -174,7 +175,7 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
   for (const field of fields) {
     defaults[field.dataset.input] = field.type === 'checkbox' ? field.defaultChecked : Number(field.defaultValue);
   }
-  const state = { ...defaults };
+  const inputs = { ...defaults };
   const { format, deviceCount } = actionFormatter(locale, JSON.parse(card.dataset.messages), rates);
   const resetExample = initIdleExample(dialog, deviceCount);
   resetExample();
@@ -187,6 +188,8 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
   }
 
   function render(origin) {
+    // A partial entry such as the 3 in 30 W must not overwrite the idle reading.
+    const state = { ...inputs, idle: Math.min(inputs.idle, inputs.watts) };
     const model = estimateActions(state, rates);
     const values = format(state, model);
     for (const label of results) {
@@ -203,6 +206,7 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
       const key = field.dataset.input;
       if (key === 'idle') field.max = state.watts;
       if (field !== origin) {
+        field.setCustomValidity('');
         if (field.type === 'checkbox') field.checked = state[key];
         else field.value = state[key];
       }
@@ -220,18 +224,32 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
 
   for (const field of fields) {
     const key = field.dataset.input;
+    const read = field.inputMode === 'decimal' ? decimalReader(field) : () => field.valueAsNumber;
+    let committed = inputs[key];
     field.addEventListener('input', () => {
-      if (field.type === 'checkbox') state[key] = field.checked;
+      if (field.type === 'checkbox') inputs[key] = field.checked;
       else {
-        if (!field.validity.valid || !Number.isFinite(field.valueAsNumber)) return;
-        state[key] = field.valueAsNumber;
-        if (key === 'watts') state.idle = Math.min(state.watts, state.idle);
+        const value = read();
+        // Never price a truncated prefix if the final number is out of range.
+        inputs[key] = field.validity.valid && Number.isFinite(value) ? value : committed;
+        if (field.validity.rangeOverflow) field.reportValidity();
       }
       render(field);
     });
-    if (field.type !== 'number') continue;
+    if (field.type === 'range' || field.type === 'checkbox') continue;
+    field.addEventListener('focus', () => {
+      committed = inputs[key];
+      if (key === 'minutes') field.select();
+    });
+    if (key === 'minutes') {
+      // WebKit otherwise collapses the focus selection at the end of the first tap.
+      let firstClick;
+      field.addEventListener('mousedown', () => { firstClick = document.activeElement !== field; });
+      field.addEventListener('mouseup', event => {
+        if (firstClick) event.preventDefault();
+      });
+    }
     field.addEventListener('blur', () => render());
-    if (key === 'minutes') field.addEventListener('focus', () => field.select());
     field.addEventListener('keydown', event => {
       if (event.key === 'Enter' && field.reportValidity()) field.blur();
     });
@@ -239,7 +257,7 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
   for (const button of modes) {
     const { mode, value } = button.dataset;
     button.addEventListener('click', () => {
-      state[mode] = typeof defaults[mode] === 'number' ? Number(value) : value;
+      inputs[mode] = typeof defaults[mode] === 'number' ? Number(value) : value;
       render();
     });
   }
@@ -247,12 +265,12 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
     button.addEventListener('click', () => show(button.dataset.open));
   }
   restore.addEventListener('click', () => {
-    state.kwh = rates.kwh;
+    inputs.kwh = rates.kwh;
     render();
     dialog.querySelector('[data-input="kwh"]').focus();
   });
   dialog.querySelector('[data-reset]').addEventListener('click', () => {
-    Object.assign(state, defaults);
+    Object.assign(inputs, defaults);
     resetExample();
     render();
   });

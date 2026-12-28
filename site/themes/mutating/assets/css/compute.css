@@ -478,7 +478,8 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-network__panel {
   display: grid;
   grid-template-columns: 46% 54%;
-  overflow: hidden;
+  /* Let the viewport handle scroll margins on the examples inside. */
+  overflow: clip;
   border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent);
   border-radius: clamp(24px, 2.5cqw, 42px);
   background: var(--surface);
@@ -486,7 +487,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-network__faces {
   display: grid;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
   isolation: isolate;
   scroll-margin-top: max(112px, var(--tmc-header-clearance, 0px));
 }
@@ -610,8 +611,10 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .compute-network__faces[data-switched] > [inert] { transition: visibility 0s .55s; }
-  .compute-network__faces[data-switched] > :not([inert]) {
-    z-index: 1;
+  .compute-network__faces[data-switched] > :not([inert]) { z-index: 1; }
+  /* Keep the fragment target stationary while its content flips. */
+  .compute-network__faces[data-switched] > .compute-network__setup:not([inert]),
+  .compute-network__faces[data-switched] > .compute-network__detail:not([inert]) > * {
     transform-origin: left center;
     animation: network-flip .55s cubic-bezier(.21, .78, .2, 1);
   }
@@ -766,7 +769,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-plan__annual { font-size: var(--compute-caption); line-height: 1.5; color: var(--ink-muted); min-height: 18px; margin: 12px 0 22px; }
 .compute-plan h4 { font-size: var(--compute-small); line-height: 1.5; margin: 0 0 12px; }
 .compute-plan > p:not([class]) { font-size: var(--compute-small); line-height: 1.7; color: var(--ink-muted); margin: 0 0 20px; }
-.compute-plan__action { align-self: flex-start; max-width: 100%; margin-top: auto; }
+.compute-plan__action { align-self: flex-end; max-width: 100%; margin-top: auto; }
 .compute-plans--team { grid-template-columns: 1fr 1fr; margin-top: 16px; }
 .compute-plans--team .compute-plan { padding: 35px; }
 .compute-plan--enterprise { background: var(--bg); }
@@ -808,10 +811,16 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-ci-router strong { font-size: 15px; }
   .compute-ci-host { gap: 10px; padding: 14px; }
   .compute-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .compute-plan__action { gap: 10px; padding-inline: 12px; }
   .compute-team { gap: 35px; }
   .compute-download__button { padding: 20px; }
   .compute-security__card { padding: 20px; }
   .compute-pricing__footer { align-items: flex-start; flex-direction: column; gap: 20px; }
+}
+/* Leave room beside the floating pool switch for the contact link. */
+@media (max-width: 960px) {
+  .compute-plan__action { gap: 8px; padding-inline: 8px; font-size: 13px; }
+  .compute-plans--team .compute-plan { padding: 24px; }
 }
 @media (max-width: 900px) {
   .compute-ci-flow { grid-template-columns: 1fr; gap: 25px; }
@@ -852,7 +861,6 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-team h2 { font-size: 33px; }
   .compute-team__people > span { width: 44px; height: 44px; }
   .compute-team__machines > span { width: 39px; height: 42px; }
-  .compute-plan__action { gap: 10px; padding-inline: 12px; }
 }
 @media (max-width: 640px) {
   .compute-pool { padding: 23px; }
@@ -868,7 +876,6 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-team { grid-template-columns: 1fr; gap: 35px; }
   .compute-team__diagram { max-width: 320px; width: 100%; margin-inline: auto; }
   .compute-steps { grid-template-columns: 1fr; gap: 25px; }
-  .compute-plan__action { gap: 8px; padding-inline: 8px; font-size: 13px; }
 }
 @media (max-width: 560px) {
   .compute .button--primary { min-height: 48px; gap: 16px; padding-inline: 17px; }
@@ -915,6 +922,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-plan__annual { margin-bottom: 20px; }
   .compute-plan__annual:empty { min-height: 0; margin: 20px 0 0; }
   .compute-plans--team .compute-plan { padding: 27px; }
+  .compute-plan__action { align-self: flex-start; }
   .compute-plan__custom { font-size: clamp(32px, 9vw, 48px); }
   .compute-faq__intro h2 { font-size: 32px; margin: 0; }
   .compute-faq__item h3 { font-size: var(--compute-body); }
@@ -1066,6 +1074,11 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 }
 .compute-example input { min-width: 0; accent-color: var(--hot); }
 .compute-office__floor { padding: 5%; background: var(--surface); border-radius: 25px; margin: 46px 0 26px; }
+/* Reserve the tallest explanation so the track stays under the pointer. */
+.compute-office__task { display: grid; }
+.compute-office__task span { grid-area: 1 / 1; }
+.compute-office__task [aria-hidden="true"] { visibility: hidden; }
+.compute-office__scale { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; text-align: center; text-wrap: balance; }
 .compute-office__windows {
   display: grid;
   grid-template-columns: repeat(10, 1fr);
@@ -1141,6 +1154,31 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-ledger__choices button { padding: 10px 12px; font-size: 13px; }
   .compute-receipt { transform: none; padding: 7%; font-size: 14px; }
   .compute-power img { max-width: 480px; justify-self: center; }
+}
+/* Keep the hour slider and device choices above the dock on direct links. */
+@media (max-width: 900px) and (min-height: 720px) {
+  .compute-office__windows { order: 1; }
+}
+@media (min-width: 901px) and (min-height: 520px) {
+  .compute-office h2 { font-size: clamp(30px, 14svh - 40px, min(5.1vw, 80px)); margin-block: min(2svh, 26px); }
+  .compute-office__floor { margin-top: min(3svh, 46px); padding-block: min(3svh, 5%); align-items: start; }
+  .compute-office__floor > :last-child { padding-top: clamp(0px, 50svh - 300px, 5vw); }
+  .compute-office__task, .compute-office label { margin-top: min(2svh, 20px); }
+  .compute-office__floor output { font-size: min(5vw, 8svh); }
+}
+@media (orientation: landscape) and (min-height: 441px) and (max-height: 560px) {
+  .compute-ledger { padding-top: 4svh; align-items: start; }
+  .compute-ledger h2 { font-size: min(6.5vw, 9svh); margin-block: 14px; }
+  .compute-ledger__choices { margin-top: 18px; }
+}
+/* Leave the branch heading visible between the header and the floating switch. */
+@media (orientation: landscape) and (max-height: 440px) {
+  .compute-ledger { padding-top: clamp(14px, 50svh - 144px, 6vw); }
+  .compute-ledger h2 { max-width: 11ch; }
+  .compute-team { padding-top: 5svh; }
+  .compute-ledger > :first-child, .compute-team__copy { align-self: start; }
+  .compute-team h2 { margin-top: 12px; font-size: clamp(24px, 9svh, 38px); }
+  .compute-branch .compute-example h2 { margin-top: 20px; font-size: clamp(28px, 12svh, 48px); }
 }
 @media (max-width: 420px) {
   .compute-power label { display: grid; grid-template-columns: minmax(0, 1fr); }

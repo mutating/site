@@ -148,6 +148,12 @@
 .compute-sdk__commands .is-current i { color: inherit; font-weight: inherit; }
 .compute-sdk__help samp { font: 620 .95em var(--compute-mono); white-space: nowrap; color: #9eeace; }
 /* Only the display wraps. The copied command stays on one line. */
+@container (max-width: 280px) {
+  #network-python .compute-sdk__box--shell .compute-sdk__line::before { content: none; }
+}
+@container sdk-code (max-width: 33ch) {
+  .compute-sdk__key { display: block; padding-left: 3.8ch; }
+}
 @container sdk-code (max-width: 48ch) {
   .compute-sdk__argument { display: block; padding-left: 3.8ch; }
 }

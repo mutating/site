@@ -59,14 +59,18 @@ export function initComputeChoice(root, motion) {
 
   function updateDock() {
     if (!selected) return;
-    const fadeDistance = dock.offsetHeight * 1.5;
+    const height = dock.offsetHeight;
+    const fadeDistance = height * 1.5;
     const entry = 1 - smooth(part(choice.getBoundingClientRect().bottom, 0, fadeDistance));
-    // offsetTop stays fixed while the dock slides up into place.
-    const remaining = smooth(part(outline.getBoundingClientRect().bottom - dock.offsetTop, 0, fadeDistance));
+    // The rising outline touches the bottom of the dock first.
+    const dockBottom = dock.offsetTop + height;
+    const remaining = smooth(part(outline.getBoundingClientRect().bottom - dockBottom, 0, fadeDistance));
     const opacity = Math.min(entry, remaining);
     dock.style.setProperty('--dock-entry', entry);
     dock.style.opacity = opacity;
-    dock.toggleAttribute('inert', opacity === 0);
+    dock.style.visibility = opacity ? '' : 'hidden';
+    // During the fade, a nearly invisible switch must not intercept taps on the example.
+    dock.toggleAttribute('inert', opacity < .5);
   }
   window.addEventListener('scroll', updateDock, { passive: true });
 
@@ -99,6 +103,14 @@ export function initComputeChoice(root, motion) {
   }
 
   function show(type) {
+    // An explicit branch link must not reopen the hidden pool on reload.
+    if (selected && selected !== type) {
+      if (location.hash === '#pricing-' + selected) {
+        history.replaceState(history.state, '', '#pricing-' + type);
+      } else if (sections[selected].some(section => location.hash === '#' + section.id)) {
+        history.replaceState(history.state, '', '#' + sections[type][0].id);
+      }
+    }
     selected = type;
     calculator.hidden = type !== 'personal';
     team.hidden = office.hidden = type !== 'organization';
@@ -169,7 +181,7 @@ export function initComputeChoice(root, motion) {
       },
       finish(completed) {
         transition = null;
-        if (selected !== type) show(type);
+        if (selected !== type) changePool();
         if (completed && !stage) align(sections[type][0], !fromDock);
       },
     });
@@ -194,10 +206,18 @@ export function initComputeChoice(root, motion) {
   for (const button of switches) {
     button.addEventListener('click', () => choose(button.dataset.audience, true));
   }
-  function returnToChoice() {
+  function returnToChoice(event) {
+    window.__tmcAnchorAlignmentInterrupted = true;
     transition?.cancel();
     align(choice);
-    (choice.querySelector('[aria-pressed="true"]') || picks[0]).focus({ preventScroll: true });
+    const button = choice.querySelector('[aria-pressed="true"]') || picks[0];
+    // Firefox reports a click count of one even for links activated with Enter.
+    const keyboard = event?.detail === 0 || event?.currentTarget.matches(':focus-visible');
+    button.focus({ preventScroll: true });
+    if (keyboard) {
+      const overflow = button.getBoundingClientRect().bottom + 8 - innerHeight;
+      if (overflow > 0) window.scrollBy({ top: overflow, behavior: 'instant' });
+    }
   }
   dock.querySelector('.compute-dock__return').addEventListener('click', returnToChoice);
 
@@ -206,7 +226,7 @@ export function initComputeChoice(root, motion) {
     link.addEventListener('click', event => {
       if (selected || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      returnToChoice();
+      returnToChoice(event);
     });
   });
   function followAnchor() {
