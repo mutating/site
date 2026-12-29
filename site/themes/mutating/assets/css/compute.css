@@ -649,6 +649,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-team__machines > span { display: grid; place-items: center; width: 54px; height: 54px; border: 1px solid var(--compute-border); border-radius: 9px; color: var(--ink-muted); }
 .compute-team__machines svg { width: 24px; height: 24px; }
 .compute-download .compute-section__intro { margin-inline: auto; text-align: center; }
+.compute-download .compute-section__intro > .section-index,
 .compute-download .compute-section__intro > p:last-child { margin-inline: auto; }
 .compute-download__platforms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 12px; }
 .compute-download__button { position: relative; display: flex; align-items: flex-start; flex-direction: column; text-align: left; padding: 25px; cursor: pointer; min-width: 0; }
