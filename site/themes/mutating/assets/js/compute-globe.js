@@ -1,8 +1,7 @@
-import { initGlobeMaterial, projectGlobePoint } from './compute-globe-material.js';
+import { initGlobeMaterial, MAX_IMPRINTS, projectGlobePoint } from './compute-globe-material.js';
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
-const PRESS_DEPTH = .046;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;
 const pixel = (value) => value.toFixed(2);
@@ -76,9 +75,8 @@ export function initComputeGlobe(root, motion) {
   const source = grid.querySelector('[data-hero-source]');
   let frame, raf = 0, last = 0, time = 0, next = .22, flight, bag = [], drag, visible = true;
   let momentum = [0, 0, 0];
-  const shape = { x: 0, y: 0, press: 0, contact: [0, 0, 1] };
-  const velocity = { x: 0, y: 0, press: 0 };
-  let contact, materialVisible;
+  const imprints = [];
+  let materialVisible;
   let needsLayout = true;
   function measure() {
     const bounds = grid.getBoundingClientRect();
@@ -107,15 +105,14 @@ export function initComputeGlobe(root, motion) {
   function renderGeometry(frameMs) {
     const { globe } = frame;
     const rotate = rotation(orientation);
-    if (contact) shape.contact = rotate(contact);
-    const rendered = paintGlobe(rotate, shape, globe.w, frameMs);
+    const rendered = paintGlobe(rotate, imprints, globe.w, frameMs);
     if (materialVisible !== rendered) {
       materialVisible = rendered;
       planet.toggleAttribute('data-globe-rendered', rendered);
       grip.hidden = !rendered;
     }
     // A static poster keeps its original pin positions until its material is ready.
-    const project = rendered ? point => projectGlobePoint(point, rotate, shape) : restRotation;
+    const project = rendered ? point => projectGlobePoint(point, rotate, imprints) : restRotation;
     for (const node of nodes) {
       const [x, y, z] = project(node.surface);
       const pinX = .5 + x * GLOBE_RADIUS, pinY = .5 + y * GLOBE_RADIUS;
@@ -230,23 +227,60 @@ export function initComputeGlobe(root, motion) {
     pulse.style.opacity = mix(1, node.light, clamp((progress - .75) * 4, 0, 1)) * clamp((clearance - 14) / 14, 0, 1);
   }
 
-  function updateDeformation(dt, now) {
-    const held = Boolean(drag);
-    // A moving grip pulls the surrounding surface. Holding it still leaves only
-    // the indentation under the pointer. A released surface settles by inertia.
-    const pull = held ? Math.exp(-Math.max(0, now - drag.movedAt) / 55) : 0;
-    const targets = { x: held ? drag.pullX * pull : 0, y: held ? drag.pullY * pull : 0 };
-    const pressTarget = held ? PRESS_DEPTH : 0;
-    const pressDamping = held ? 28 : 15;
-    const steps = Math.ceil(dt * 120);
-    for (let step = 0; step < steps; step++) {
-      const h = dt / steps;
-      for (const axis of ['x', 'y']) {
-        velocity[axis] += ((targets[axis] - shape[axis]) * 290 - velocity[axis] * 22) * h;
-        shape[axis] += velocity[axis] * h;
+  function toSurface(point) {
+    const [x, y, z, w] = orientation;
+    return rotation([-x, -y, -z, w])(point);
+  }
+
+  function pressSand(point) {
+    // Keep contact points in globe coordinates, even after the grip is released.
+    const now = performance.now();
+    updateSand(now);
+    const center = toSurface(point);
+    const previous = imprints.findIndex(({ center: c }) =>
+      center[0]*c[0] + center[1]*c[1] + center[2]*c[2] > .998);
+    const mark = previous < 0 ? { center, amount: 0, trail: [0, 0, 0, 0] } : imprints.splice(previous, 1)[0];
+    if (imprints.length === MAX_IMPRINTS) imprints.shift();
+    // Even a tap between frames packs some sand. Sustained pressure compacts
+    // the remaining loose grains progressively more slowly.
+    mark.initial = mark.amount + .42 * (1 - mark.amount);
+    mark.start = now;
+    mark.released = undefined;
+    imprints.push(mark);
+    return mark;
+  }
+
+  function dragSand(mark, anchor) {
+    // A short groove forms before the grip catches. Reversing the drag
+    // rotates the groove with the globe without stretching it back.
+    const limit = .12;
+    const [x, y, z] = mark.trail;
+    const length = Math.hypot(x, y, z);
+    if (length >= limit - .0001) return;
+    const delta = toSurface(anchor).map((v, i) => v - mark.center[i]);
+    const distance = Math.hypot(...delta);
+    const reach = Math.min(limit, distance * .24);
+    if (reach <= length + .001) return;
+    // The fourth component lets both renderers project onto this segment.
+    mark.trail = [...delta.map(v => v * reach / distance), 1 / (reach * reach)];
+  }
+
+  function compaction(mark, now) {
+    return 1 - (1 - mark.initial) * Math.exp(-Math.max(0, now - mark.start) / 185);
+  }
+
+  function updateSand(now) {
+    for (let i = imprints.length - 1; i >= 0; i--) {
+      const mark = imprints[i];
+      if (mark.released === undefined) {
+        mark.amount = compaction(mark, now);
+      } else {
+        // Leave the print intact for two seconds, then let the banks slump
+        // back into the hollow without ever rising above the original surface.
+        const t = clamp((now - mark.released - 2000) / 6000, 0, 1);
+        mark.amount = mark.packed * (1 - t*t*(3 - 2*t));
+        if (t === 1) imprints.splice(i, 1);
       }
-      velocity.press += ((pressTarget - shape.press) * 480 - velocity.press * pressDamping) * h;
-      shape.press += velocity.press * h;
     }
   }
 
@@ -259,9 +293,7 @@ export function initComputeGlobe(root, motion) {
     if (animate) {
       const dt = frameMs / 1000;
       time += dt;
-      // Bound spring catch-up after a long stall. Rotation and route timing
-      // use elapsed time so a slow renderer does not change their speed.
-      updateDeformation(Math.min(dt, .2), now);
+      updateSand(now);
       if (!drag) {
         const speed = Math.hypot(...momentum);
         const decay = Math.exp(-1.7 * dt);
@@ -308,16 +340,9 @@ export function initComputeGlobe(root, motion) {
     if (drag || event.button !== 0) return;
     momentum = [0, 0, 0];
     const rect = grip.getBoundingClientRect();
-    drag = { id: event.pointerId, rect, point: pointerVector(event, rect),
-      x: event.clientX, y: event.clientY, time: event.timeStamp, movedAt: performance.now(),
-      pullX: 0, pullY: 0 };
-    const [x, y, z, w] = orientation;
-    contact = rotation([-x, -y, -z, w])(pointerVector(event, rect, true));
-    if (!motion.matches) {
-      // A quick press may start and end between two frames. Give it a
-      // bounded impulse immediately, even if the held state is never drawn.
-      velocity.press = Math.max(velocity.press, (PRESS_DEPTH - shape.press) * 25);
-    }
+    const anchor = pointerVector(event, rect, true);
+    drag = { id: event.pointerId, rect, point: pointerVector(event, rect), time: event.timeStamp,
+      anchor, mark: motion.matches ? null : pressSand(anchor) };
     grip.setPointerCapture(event.pointerId);
     grip.dataset.dragging = '';
     schedule();
@@ -327,16 +352,12 @@ export function initComputeGlobe(root, motion) {
     const point = pointerVector(event, drag.rect);
     const turn = trackballRotation(drag.point, point);
     orientation = multiply(turn, orientation);
+    if (drag.mark) dragSand(drag.mark, drag.anchor);
     const length = Math.hypot(...turn.slice(0, 3));
     const elapsed = Math.max((event.timeStamp - drag.time) / 1000, .008);
     const speed = Math.min(2 * Math.atan2(length, turn[3]) / elapsed, 4.5);
     const blend = 1 - Math.exp(-30 * elapsed);
     momentum = momentum.map((v, i) => mix(v, length ? turn[i] / length * speed : 0, blend));
-    drag.pullX = clamp((event.clientX - drag.x) / drag.rect.width / elapsed * .025, -.036, .036);
-    drag.pullY = clamp((event.clientY - drag.y) / drag.rect.height / elapsed * .025, -.036, .036);
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-    drag.movedAt = performance.now();
     drag.point = point;
     drag.time = event.timeStamp;
     schedule();
@@ -346,6 +367,10 @@ export function initComputeGlobe(root, motion) {
     const decay = event.type === 'pointerup' && !motion.matches
       ? Math.exp(-8 * Math.max(0, event.timeStamp - drag.time) / 1000) : 0;
     momentum = momentum.map((v) => v * decay);
+    if (drag.mark) {
+      drag.mark.released = performance.now();
+      drag.mark.packed = compaction(drag.mark, drag.mark.released);
+    }
     drag = undefined;
     delete grip.dataset.dragging;
     schedule();
@@ -384,7 +409,8 @@ export function initComputeGlobe(root, motion) {
   document.addEventListener('visibilitychange', () => { last = 0; if (!document.hidden) schedule(); });
   motion.addEventListener('change', () => {
     momentum = [0, 0, 0];
-    for (const axis of ['x', 'y', 'press']) shape[axis] = velocity[axis] = 0;
+    if (drag) drag.mark = null;
+    imprints.length = 0;
     schedule();
   });
   document.fonts?.ready.then(relayout);

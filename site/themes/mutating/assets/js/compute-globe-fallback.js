@@ -1,18 +1,19 @@
 // Keep the surface, its artwork, and the pins on the same projection when
 // WebGL is unavailable. The CPU renderer uses a smaller mesh and pixel buffer.
-const ROWS = 24;
-const COLUMNS = 40;
+const ROWS = 48;
+const COLUMNS = 80;
 const STRIDE = COLUMNS + 1;
 
 function sphereVertices() {
   const vertices = [];
   for (let row = 0; row <= ROWS; row++) {
     const lat = (row / ROWS - .5) * Math.PI;
+    const radius = Math.cos(lat);
     for (let column = 0; column <= COLUMNS; column++) {
       const lon = (column / COLUMNS - .5) * (2 * Math.PI);
       vertices.push({
-        unit: [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)],
-        u: column / COLUMNS, v: row / ROWS,
+        unit: [radius * Math.sin(lon), Math.sin(lat), radius * Math.cos(lon)],
+        radius, u: radius * column / COLUMNS, v: row / ROWS,
       });
     }
   }
@@ -28,7 +29,7 @@ function dot(light, x, y, z) {
   return light[0]*x + light[1]*y + light[2]*z;
 }
 
-function lightVertex(vertex, left, right, above, below, shape, material) {
+function lightVertex(vertex, left, right, above, below, material) {
   const ax = right.x - left.x, ay = right.y - left.y, az = right.z - left.z;
   const bx = below.x - above.x, by = below.y - above.y, bz = below.z - above.z;
   let x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
@@ -40,29 +41,21 @@ function lightVertex(vertex, left, right, above, below, shape, material) {
     y /= length;
     z /= length;
   }
-  const { key, bounce, edge, sky } = material;
+  const { key, bounce, edge, sky, softDirection, softLight } = material;
   vertex.light = smooth(-.79, 1.08, dot(key, x, y, z));
   const rim = 1 - Math.max(0, z);
   const lower = smooth(.20, 1, .62*x + .78*y) * rim;
   const grazing = rim*rim*rim;
   const upper = Math.max(0, -y);
-  vertex.red = bounce[0]*lower + edge[0]*grazing + sky[0]*upper;
-  vertex.green = bounce[1]*lower + edge[1]*grazing + sky[1]*upper;
-  vertex.blue = bounce[2]*lower + edge[2]*grazing + sky[2]*upper;
+  const sheen = smooth(.73, 1, dot(softDirection, x, y, z)) ** 2;
+  vertex.red = bounce[0]*lower + edge[0]*grazing + sky[0]*upper + softLight[0]*sheen;
+  vertex.green = bounce[1]*lower + edge[1]*grazing + sky[1]*upper + softLight[1]*sheen;
+  vertex.blue = bounce[2]*lower + edge[2]*grazing + sky[2]*upper + softLight[2]*sheen;
   // The tangent frame turns with the mesh, so the relief is lit from the same
   // direction even when the user turns the globe upside down.
-  const strength = .56 + .22*vertex.light;
+  const strength = .56 + .19*vertex.light;
   vertex.lightU = strength * dot(key, ax, ay, az) / (Math.hypot(ax, ay, az) || 1);
   vertex.lightV = strength * dot(key, bx, by, bz) / (Math.hypot(bx, by, bz) || 1);
-  vertex.relief = 0;
-  if (Math.abs(shape.press) > .0001) {
-    const [nx, ny, nz] = vertex.normal;
-    const [cx, cy, cz] = shape.contact;
-    const facing = Math.max(0, nx*cx + ny*cy + nz*cz);
-    const dent = facing ** 12;
-    const across = .71*(nx - facing*cx) + .70*(ny - facing*cy) - .04*(nz - facing*cz);
-    vertex.relief = shape.press * dent * (30 * (1 - dent) * across - 2.8 * dent);
-  }
 }
 
 function sampleChannel(data, i, stride, u, v) {
@@ -87,14 +80,16 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   const longSlope = (bottom.x - top.x) / (bottom.y - top.y);
   const upperSlope = (middle.x - top.x) / (middle.y - top.y || 1);
   const lowerSlope = (bottom.x - middle.x) / (bottom.y - middle.y || 1);
-  // Near the poles and the horizon many grains project into a single pixel.
-  // Filter those triangles just as the GPU does with its mipmap chain.
-  const footprint = levels[0].width * levels[0].height / (COLUMNS * ROWS * area);
+  // Allow for the convergence of meridians before choosing a mip level.
+  // Only foreshortening at the horizon should blur the surface.
+  const footprint = levels[0].width * levels[0].height * Math.max(a.radius, b.radius, c.radius)
+    / (COLUMNS * ROWS * area);
   const level = Math.max(0, Math.min(levels.length - 1, Math.round(.5 * Math.log2(footprint))));
   const { data, width, height } = levels[level];
-  const { land, oceanTint, shadow } = material;
-  // Texture coordinates, lighting coordinates, and contact pressure vary linearly within a triangle.
+  const { base, grain, reliefTint, shadow, damp } = material;
+  // Texture coordinates, lighting coordinates, and compaction vary linearly within a triangle.
   const bStep = cy / area, cStep = -by / area;
+  const radiusStep = (b.radius - a.radius) * bStep + (c.radius - a.radius) * cStep;
   const uStep = ((b.u - a.u) * bStep + (c.u - a.u) * cStep) * (width - 1);
   const vStep = ((b.v - a.v) * bStep + (c.v - a.v) * cStep) * (height - 1);
   const lightStep = (b.light - a.light) * bStep + (c.light - a.light) * cStep;
@@ -103,7 +98,7 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   const redStep = (b.red - a.red) * bStep + (c.red - a.red) * cStep;
   const greenStep = (b.green - a.green) * bStep + (c.green - a.green) * cStep;
   const blueStep = (b.blue - a.blue) * bStep + (c.blue - a.blue) * cStep;
-  const reliefStep = (b.relief - a.relief) * bStep + (c.relief - a.relief) * cStep;
+  const packingStep = (b.packing - a.packing) * bStep + (c.packing - a.packing) * cStep;
   for (let y = y1; y <= y2; y++) {
     const py = y + .5;
     const edgeA = top.x + (py - top.y) * longSlope;
@@ -113,6 +108,7 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
     const x2 = Math.min(size - 1, Math.floor(Math.max(edgeA, edgeB) - .5));
     const dx = x1 + .5 - a.x, dy = py - a.y;
     const wB = (dx * cy - dy * cx) / area, wC = (dy * bx - dx * by) / area;
+    let radius = a.radius + (b.radius - a.radius) * wB + (c.radius - a.radius) * wC;
     let u = (a.u + (b.u - a.u) * wB + (c.u - a.u) * wC) * (width - 1);
     let v = (a.v + (b.v - a.v) * wB + (c.v - a.v) * wC) * (height - 1);
     let light = a.light + (b.light - a.light) * wB + (c.light - a.light) * wC;
@@ -121,29 +117,28 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
     let red = a.red + (b.red - a.red) * wB + (c.red - a.red) * wC;
     let green = a.green + (b.green - a.green) * wB + (c.green - a.green) * wC;
     let blue = a.blue + (b.blue - a.blue) * wB + (c.blue - a.blue) * wC;
-    let relief = a.relief + (b.relief - a.relief) * wB + (c.relief - a.relief) * wC;
-    for (let x = x1; x <= x2; x++, u += uStep, v += vStep, light += lightStep,
-      lightU += lightUStep, lightV += lightVStep, relief += reliefStep,
+    let packing = a.packing + (b.packing - a.packing) * wB + (c.packing - a.packing) * wC;
+    for (let x = x1; x <= x2; x++, u += uStep, v += vStep, radius += radiusStep, light += lightStep,
+      lightU += lightUStep, lightV += lightVStep, packing += packingStep,
       red += redStep, green += greenStep, blue += blueStep) {
-      const ix = Math.min(width - 2, Math.max(0, Math.floor(u)));
+      const longitude = u / Math.max(.00001, radius);
+      const ix = Math.min(width - 2, Math.max(0, Math.floor(longitude)));
       const iy = Math.min(height - 2, Math.max(0, Math.floor(v)));
-      const s = u - ix, t = v - iy;
+      const s = longitude - ix, t = v - iy;
       const src = (iy * width + ix) * 4;
       const dst = (y * size + x) * 4;
       const texR = sampleChannel(data, src, width*4, s, t);
       const texG = sampleChannel(data, src + 1, width*4, s, t);
       const texB = sampleChannel(data, src + 2, width*4, s, t);
       const sand = .299*texR + .587*texG + .114*texB;
-      const grain = .77 * (sand - .335);
-      const ocean = smooth(.40, .66, sand);
+      const variation = (sand - .5) * (1 - .48*packing);
       const slope = (texR - sand)*lightU + (texB - sand)*lightV;
-      const pigmentR = (land[0] + grain + oceanTint[0]*ocean) * (light + shadow[0]*(1 - light));
-      const pigmentG = (land[1] + grain + oceanTint[1]*ocean) * (light + shadow[1]*(1 - light));
-      const pigmentB = (land[2] + grain + oceanTint[2]*ocean) * (light + shadow[2]*(1 - light));
-      const shade = 255 * (1 - Math.abs(relief)), highlight = 255 * Math.max(0, relief);
-      pixels[dst] = shade * (pigmentR + red + slope) + highlight;
-      pixels[dst + 1] = shade * (pigmentG + green + slope) + .89*highlight;
-      pixels[dst + 2] = shade * (pigmentB + blue + slope) + .80*highlight;
+      const pigmentR = (base[0] + grain[0]*variation) * (light + shadow[0]*(1 - light));
+      const pigmentG = (base[1] + grain[1]*variation) * (light + shadow[1]*(1 - light));
+      const pigmentB = (base[2] + grain[2]*variation) * (light + shadow[2]*(1 - light));
+      pixels[dst] = 255 * (1 - damp[0]*packing) * (pigmentR + red + reliefTint[0]*slope);
+      pixels[dst + 1] = 255 * (1 - damp[1]*packing) * (pigmentG + green + reliefTint[1]*slope);
+      pixels[dst + 2] = 255 * (1 - damp[2]*packing) * (pigmentB + blue + reliefTint[2]*slope);
       pixels[dst + 3] = 255;
     }
   }
@@ -166,15 +161,15 @@ export function createGlobeFallback(canvas, image, project, material) {
   const vertices = sphereVertices();
   let frame;
 
-  return (rotate, shape, cssSize) => {
-    const size = Math.max(1, Math.min(448, Math.round(cssSize * window.devicePixelRatio)));
+  return (rotate, imprints, size) => {
     if (!frame || frame.width !== size) {
       canvas.width = canvas.height = size;
       frame = ctx.createImageData(size, size);
     }
     frame.data.fill(0);
     for (const vertex of vertices) {
-      const [x, y, z] = project(vertex.unit, rotate, shape);
+      const [x, y, z, packed] = project(vertex.unit, rotate, imprints);
+      vertex.packing = packed;
       vertex.x = size * (.5 + .42 * x);
       vertex.y = size * (.5 + .42 * y);
       vertex.z = size * .42 * z;
@@ -186,7 +181,7 @@ export function createGlobeFallback(canvas, image, project, material) {
         const left = row * STRIDE + (col + COLUMNS - 1) % COLUMNS;
         const right = row * STRIDE + (col + 1) % COLUMNS;
         lightVertex(vertices[i], vertices[left], vertices[right],
-          vertices[row ? i - STRIDE : i], vertices[row < ROWS ? i + STRIDE : i], shape, material);
+          vertices[row ? i - STRIDE : i], vertices[row < ROWS ? i + STRIDE : i], material);
       }
     }
     for (let row = 0; row < ROWS; row++) {

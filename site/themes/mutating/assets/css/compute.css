@@ -811,7 +811,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
     margin-inline: 0;
     justify-self: center;
   }
-  /* The material fills 84% of its canvas, leaving room for the gel to deform. */
+  /* The globe fills 84% of its canvas. */
   .compute-hero .compute-hero__planet { left: 50%; width: min(110%, 600px); }
 }
 @media (max-width: 560px) {
