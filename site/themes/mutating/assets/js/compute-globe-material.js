@@ -1,5 +1,9 @@
 import { createGlobeFallback } from './compute-globe-fallback.js';
 
+const GL_LIMIT = 1536;
+const CPU_LIMIT = 768;
+const MIN_LIMIT = 448;
+
 // The mesh and the projected device locations share the same slight irregularities.
 function surfacePoint([x, y, z]) {
   const radius = 1 + .0025 * Math.sin(7*x + 4*y + 5*z) * Math.cos(6*z - 3*x + 2*y);
@@ -22,16 +26,19 @@ export function projectGlobePoint(unit, rotate, shape) {
     z + (z - cz*facing)*spread - (cz + .4)*pressure];
 }
 
-// Both renderers use the same pigment and studio lighting. The atlas stores
-// grain in luminance and the slopes of the coasts and grid in R-Y and B-Y.
+// Luminance stores grain sampled from the computer cases and the relief shadows.
+// R-Y and B-Y encode the local slopes so lighting follows the turning map.
 const SAND = {
-  key: [-.54, -.68, .50],
-  land: [.897, .490, .505],
-  oceanTint: [-.197, .008, -.057],
-  shadow: [.545, .39, .40],
-  bounce: [.185, .051, .087],
-  edge: [.18, .142, .132],
-  sky: [.055, .073, .066],
+  key: [-.405, -.828, .388],
+  base: [.857, .713, .580],
+  grain: [.47, .69, .79],
+  reliefTint: [.88, 1, 1.04],
+  shadow: [.695, .646, .606],
+  bounce: [.158, .081, .068],
+  edge: [.143, .135, .130],
+  sky: [.016, .040, .063],
+  softDirection: [-.415, -.724, .55],
+  softLight: [.072, .091, .100],
 };
 
 const VERTEX_SHADER = `
@@ -41,7 +48,7 @@ const VERTEX_SHADER = `
   uniform vec2 uShear;
   uniform vec3 uContact;
   uniform float uPress;
-  varying vec2 vUV;
+  varying vec3 vUV;
   varying vec3 vNormal;
   varying vec2 vLightUV;
   varying float vPressLight;
@@ -78,7 +85,10 @@ const VERTEX_SHADER = `
     vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
     vec3 across = rest - facing * uContact;
     vPressLight = uPress * dent * (30. * (1. - dent) * dot(across, vec3(.71, .70, -.04)) - 2.8 * dent);
-    vUV = aUV;
+    // Weight longitude by the radius of the parallel. A pole vertex has
+    // no longitude and must not pull all the meridians to one side.
+    float radius = length(aPoint.xz);
+    vUV = vec3(aUV.x * radius, aUV.y, radius);
     gl_Position = vec4(point.x*.84, -point.y*.84, -point.z*.65, 1.);
   }
 `;
@@ -86,16 +96,19 @@ const VERTEX_SHADER = `
 const FRAGMENT_SHADER = `
   precision highp float;
   uniform sampler2D uAtlas;
-  varying vec2 vUV, vLightUV;
+  varying vec3 vUV;
+  varying vec2 vLightUV;
   varying vec3 vNormal;
   varying float vPressLight;
 
   void main() {
-    vec3 texel = texture2D(uAtlas, vUV).rgb;
+    vec2 uv = vec2(vUV.x / max(vUV.z, .00001), vUV.y);
+    // The atlas already stretches each grain across more texels at high latitudes.
+    float bias = log2(clamp(2. * vUV.z, .005, 1.));
+    vec3 texel = texture2D(uAtlas, uv, bias).rgb;
     float sand = dot(texel, vec3(.299, .587, .114));
     vec2 slope = texel.rb - sand;
-    vec3 pigment = vec3(${SAND.land}) + .77 * (sand - .335)
-      + vec3(${SAND.oceanTint}) * smoothstep(.40, .66, sand);
+    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5);
 
     // Broad diffuse key, warm bounced light below and a soft grazing edge.
     vec3 n = normalize(vNormal);
@@ -104,8 +117,10 @@ const FRAGMENT_SHADER = `
     float rim = 1. - clamp(n.z, 0., 1.);
     vec3 fill = vec3(${SAND.bounce})*bounce*rim + vec3(${SAND.edge})*rim*rim*rim;
     fill += vec3(${SAND.sky})*max(0., -n.y);
+    float sheen = smoothstep(.73, 1., dot(n, vec3(${SAND.softDirection})));
+    fill += vec3(${SAND.softLight}) * sheen * sheen;
     vec3 color = pigment * mix(vec3(${SAND.shadow}), vec3(1.), light) + fill;
-    color += dot(slope, vLightUV) * (.56 + .22*light);
+    color += vec3(${SAND.reliefTint}) * dot(slope, vLightUV) * (.56 + .19*light);
     color *= 1. + min(vPressLight, 0.);
     color = mix(color, vec3(1., .89, .8), max(vPressLight, 0.));
     gl_FragColor = vec4(color, 1.);
@@ -157,6 +172,7 @@ function createProgram(gl) {
 }
 
 function createGlobeGL(gl, canvas, image) {
+  if (image.naturalWidth > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return null;
   const program = createProgram(gl);
   if (!program) return null;
   gl.useProgram(program);
@@ -178,6 +194,13 @@ function createGlobeGL(gl, canvas, image) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  // Longitudes converge towards the poles. Preserve detail across the
+  // shorter footprint instead of blurring both directions equally.
+  const filter = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (filter) {
+    gl.texParameterf(gl.TEXTURE_2D, filter.TEXTURE_MAX_ANISOTROPY_EXT,
+      Math.min(16, gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  }
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.enable(gl.DEPTH_TEST);
   gl.frontFace(gl.CW); // The projection points the Y axis down the page.
@@ -187,22 +210,8 @@ function createGlobeGL(gl, canvas, image) {
   const contact = gl.getUniformLocation(program, 'uContact');
   const press = gl.getUniformLocation(program, 'uPress');
   const basis = new Float32Array(9);
-  let pixelLimit = 1200;
-  let slowFrames = 0;
-  return (rotate, shape, cssSize, frameMs) => {
+  return (rotate, shape, size) => {
     if (gl.isContextLost()) return false;
-    const nativeSize = Math.round(cssSize * window.devicePixelRatio);
-    // Keep Retina detail while the GPU keeps up. An isolated late frame or a
-    // pause between gestures shouldn't trigger a canvas reallocation.
-    if (!frameMs) pixelLimit = 1200;
-    const atMinimum = canvas.width <= Math.min(448, nativeSize);
-    slowFrames = frameMs > (atMinimum ? 40 : 25) ? slowFrames + 1 : 0;
-    if (slowFrames >= 8) {
-      if (atMinimum) return false;
-      pixelLimit = Math.max(448, Math.round(Math.min(pixelLimit, nativeSize) * .75));
-      slowFrames = 0;
-    }
-    const size = Math.max(1, Math.min(pixelLimit, nativeSize));
     if (canvas.width !== size || canvas.height !== size) {
       canvas.width = canvas.height = size;
       gl.viewport(0, 0, size, size);
@@ -227,12 +236,15 @@ export function initGlobeMaterial(planet, schedule) {
   const image = new Image();
   let renderer;
   let usingGL = false;
+  let pixelLimit = GL_LIMIT;
+  let slowFrames = 0;
   image.addEventListener('load', schedule, { once: true });
   image.src = canvas.dataset.globeAtlas;
 
   // Once a canvas owns a GL context it cannot acquire a 2D context, including
   // after context loss. Preserve the interactive material on a fresh canvas.
   function useFallback() {
+    pixelLimit = Math.min(pixelLimit, CPU_LIMIT);
     if (usingGL) {
       const replacement = canvas.cloneNode(false);
       canvas.replaceWith(replacement);
@@ -241,7 +253,7 @@ export function initGlobeMaterial(planet, schedule) {
     }
     renderer = createGlobeFallback(canvas, image, projectGlobePoint, SAND);
   }
-  return (rotate, shape, size, frameMs = 0) => {
+  return (rotate, shape, cssSize, frameMs = 0) => {
     if (!image.complete || !image.naturalWidth) return false;
     if (renderer === undefined) {
       // Software WebGL can stall input while compositing. The scanline renderer
@@ -259,9 +271,19 @@ export function initGlobeMaterial(planet, schedule) {
       }
       if (!renderer) useFallback();
     }
-    if (renderer?.(rotate, shape, size, frameMs)) return true;
+    // Keep native detail on both renderers until several slow frames in a row.
+    const nativeSize = Math.max(1, Math.round(cssSize * window.devicePixelRatio));
+    if (!frameMs) pixelLimit = usingGL ? GL_LIMIT : CPU_LIMIT;
+    const atMinimum = Math.min(nativeSize, pixelLimit) <= MIN_LIMIT;
+    slowFrames = frameMs > (atMinimum ? 40 : 25) ? slowFrames + 1 : 0;
+    if (slowFrames >= 8) {
+      if (atMinimum && usingGL) useFallback();
+      pixelLimit = Math.max(MIN_LIMIT, Math.round(Math.min(pixelLimit, nativeSize) * .75));
+      slowFrames = 0;
+    }
+    if (renderer?.(rotate, shape, Math.min(pixelLimit, nativeSize))) return true;
     if (!usingGL) return false;
     useFallback();
-    return renderer?.(rotate, shape, size, frameMs) ?? false;
+    return renderer?.(rotate, shape, Math.min(pixelLimit, nativeSize)) ?? false;
   };
 }
