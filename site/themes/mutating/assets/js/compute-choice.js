@@ -13,7 +13,7 @@ export function initComputeChoice(root, motion) {
   const pricing = root.querySelector('#pricing');
   const pricingLink = pricing.querySelector('a.section-index');
   const controls = pricing.querySelector('[data-pricing-controls]');
-  const afterBranch = root.querySelector('#electricity');
+  const afterBranch = root.querySelector('.compute-branch + .compute-section');
   const header = document.querySelector('.tmc-header-shell');
   const sections = {
     personal: [calculator],
@@ -211,7 +211,6 @@ export function initComputeChoice(root, motion) {
     transition?.cancel();
     align(choice);
     const button = choice.querySelector('[aria-pressed="true"]') || picks[0];
-    // Firefox reports a click count of one even for links activated with Enter.
     const keyboard = event?.detail === 0 || event?.currentTarget.matches(':focus-visible');
     button.focus({ preventScroll: true });
     if (keyboard) {
@@ -221,14 +220,6 @@ export function initComputeChoice(root, motion) {
   }
   dock.querySelector('.compute-dock__return').addEventListener('click', returnToChoice);
 
-  // A prices link must never jump past a still-unanswered question.
-  root.querySelectorAll('a[href="#pricing"]').forEach(link => {
-    link.addEventListener('click', event => {
-      if (selected || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      returnToChoice(event);
-    });
-  });
   function followAnchor() {
     transition?.cancel();
     if (location.hash === '#pricing' && !selected) {

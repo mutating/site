@@ -19,7 +19,7 @@ DOWNLOAD_BUNDLES = sorted((PROJECT_ROOT / "content/downloads").glob("*/index.md"
 
 @pytest.mark.parametrize("language", ["en", "ru"])
 @pytest.mark.parametrize("theme", ["light", "dark"])
-def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
+def test_compute_text_and_globe_labels_fit_at_responsive_boundaries(
     driver: DriverFactory, language: str, theme: str,
 ) -> None:
     page = driver(
@@ -50,32 +50,6 @@ def test_compute_text_and_pool_nodes_do_not_overlap_at_responsive_boundaries(
             for (const rect of range.getClientRects()) {
               if (rect.left < -1 || rect.right > innerWidth + 1)
                 problems.push(`Text outside viewport: ${node.textContent.trim()}`);
-            }
-          }
-          const nodes = [...root.querySelectorAll('.compute-ci-source,.compute-ci-router,.compute-ci-host')];
-          if (nodes.length !== 5) problems.push('The CI diagram is incomplete');
-          for (let i = 0; i < nodes.length; i++) {
-            for (let j = i + 1; j < nodes.length; j++) {
-              const a = nodes[i].getBoundingClientRect(), b = nodes[j].getBoundingClientRect();
-              if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 &&
-                  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2)
-                problems.push(`Pool nodes overlap: ${i}, ${j}`);
-            }
-          }
-          const wires = root.querySelector('[data-ci-wires]');
-          if (getComputedStyle(wires).display === 'none')
-            problems.push('The CI diagram has lost its connections');
-          const flow = root.querySelector('[data-ci-flow]').getBoundingClientRect();
-          const busy = root.querySelector('[data-ci-host][data-busy]').getBoundingClientRect();
-          for (const route of wires.querySelectorAll('path:not(.compute-ci-wires__busy)')) {
-            const length = route.getTotalLength();
-            if (!length) problems.push('An empty CI connection');
-            for (let step = 0; step <= 32; step++) {
-              const point = route.getPointAtLength(length * step / 32);
-              const x = point.x + flow.left, y = point.y + flow.top;
-              if (x > busy.left + 2 && x < busy.right - 2 &&
-                  y > busy.top + 2 && y < busy.bottom - 2)
-                problems.push('A CI connection crosses the busy laptop');
             }
           }
           const heroLabels = [...root.querySelectorAll('.compute-grid-source,.compute-grid-device')]
@@ -709,67 +683,6 @@ def test_compute_keyboard_focus_survives_short_landscape_and_late_images(driver:
     expect(page.locator("#network-pytest [data-place=local]")).to_be_in_viewport(ratio=1)
 
 
-def test_compute_cost_example_updates_without_changing_subscription_prices(
-    driver: DriverFactory,
-) -> None:
-    page = driver(initial_path="/products/compute/")
-    expect(page.locator('[data-runner-cost]')).to_have_text(["$50", "$60", "$220"])
-    page.locator('[data-minutes]').fill("50000")
-    expect(page.locator('[data-minutes-output]')).to_have_text("50,000")
-    expect(page.locator('[data-runner-cost]')).to_have_text(["$250", "$300", "$1,100"])
-    expect(page.locator('[data-plans="personal"] [data-price]')).to_have_text([
-        "$0", "$1", "$4", "$7.50",
-    ])
-
-
-def test_compute_ci_example_loops_automatically_and_skips_the_busy_computer(
-    driver: DriverFactory,
-) -> None:
-    page = driver(initial_path="/products/compute/")
-    scene = page.locator('[data-ci-scene]')
-    expect(scene).not_to_have_attribute("data-stage", "done")
-    expect(scene.get_by_role("button")).to_have_count(0)
-    page.clock.install(time=0)
-    page.clock.pause_at(10_000)
-    page.emulate_media(reduced_motion="reduce")
-    page.emulate_media(reduced_motion="no-preference")
-    expect(scene).to_have_attribute("data-stage", "select")
-    for advance, stage in ((1100, "create"), (1300, "run"), (2000, "clean"), (1200, "done")):
-        page.clock.run_for(advance)
-        expect(scene).to_have_attribute("data-stage", stage)
-    expect(page.locator('[data-ci-host][data-busy="true"] .compute-ci-vm')).to_have_count(0)
-    expect(page.locator('[data-ci-vm-phase]')).to_have_text(["VM removed", "VM removed"])
-    expect(scene.locator('[data-ci-status-stage][aria-hidden="false"]')).to_contain_text(
-        "the laptop ran no jobs"
-    )
-    page.clock.run_for(2200)
-    expect(scene).to_have_attribute("data-stage", "select")
-    page.clock.run_for(7800)
-    expect(scene).to_have_attribute("data-stage", "select")
-
-
-def test_compute_ci_example_respects_reduced_motion_without_a_pause_control(
-    driver: DriverFactory,
-) -> None:
-    page = driver(initial_path="/products/compute/", reduced_motion="reduce")
-    scene = page.locator('[data-ci-scene]')
-    expect(scene).to_have_attribute("data-stage", "done")
-    expect(page.locator('[data-animation-toggle]')).to_have_count(0)
-    expect(scene.get_by_role("button")).to_have_count(0)
-    page.clock.install(time=0)
-    page.clock.pause_at(10_000)
-    page.clock.run_for(20_000)
-    expect(scene).to_have_attribute("data-stage", "done")
-    page.emulate_media(reduced_motion="no-preference")
-    expect(scene).to_have_attribute("data-stage", "select")
-    page.clock.run_for(1100)
-    expect(scene).to_have_attribute("data-stage", "create")
-    page.emulate_media(reduced_motion="reduce")
-    expect(scene).to_have_attribute("data-stage", "done")
-    page.clock.run_for(20_000)
-    expect(scene).to_have_attribute("data-stage", "done")
-
-
 @pytest.mark.parametrize(
     ("language", "prefix", "index", "headings", "methods"),
     [
@@ -812,7 +725,7 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     expect(network.locator("h2")).to_have_text(headings, use_inner_text=True)
     expect(network.locator("article h3")).to_have_text(methods)
     expect(network.locator("article p")).to_contain_text(["Python SDK", "throngtest"])
-    expect(page.locator('.compute-hero a:is([href="#network"], [href="#applications"])')).to_have_count(0)
+    expect(page.locator('.compute-hero a[href="#network"]')).to_have_count(0)
 
     network.scroll_into_view_if_needed()
     images = network.locator("img:visible")
@@ -1365,8 +1278,8 @@ def test_compute_content_and_all_prices_work_without_javascript(
         expect(page.locator('#control-example figcaption b')).to_have_text(["1 core", "4 cores"])
         expect(page.locator('[data-demo-controls]')).to_be_hidden()
         expect(page.locator('[data-pricing-controls]')).to_be_hidden()
-        expect(page.locator('#electricity-title')).to_be_visible()
-        expect(page.locator('#compute-kwh')).to_be_hidden()
+        expect(page.locator('#applications, #pool, #economics, #electricity')).to_have_count(0)
+        expect(page.locator('.compute-branch + #download')).to_be_visible()
         expect(page.locator('.compute-faq__item')).to_have_count(10)
         question = page.locator('.compute-faq__item').filter(has_text="Whose machines run my jobs?")
         expect(question).to_contain_text("Your personal devices")
@@ -1395,45 +1308,18 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
         stored_language=language, reduced_motion="reduce",
     )
     separator = "," if language == "ru" else "."
-    total = page.locator("#electricity output")
-    caption = page.locator("#electricity [data-personal-label]")
-    expect(total).to_contain_text("$3")
-    power_only = caption.inner_text()
-    rate = page.locator("#compute-rate")
-    page.locator("#compute-kwh").fill("12,5")
-    rate.fill("1.15")
-    expect(total).to_contain_text(f"$14{separator}38")
-    rate.press("ArrowDown")
-    expect(rate).to_have_value("0.15")
-    expect(total).to_contain_text(f"$1{separator}88")
-    page.locator("#compute-kwh").fill("25")
-    rate.fill("0.12")
+    total = page.locator("[data-fee-total]")
     page.locator('[data-pick="personal"]').click()
-    expect(page.locator("[data-fee-total]")).to_have_text(f"$7{separator}50")
-    expect(total).to_contain_text(f"$10{separator}50")
-    for count, fee, amount in [(2, "$0", "$3"), (7, "$4", "$7")]:
+    expect(total).to_have_text(f"$7{separator}50")
+    for count, fee in [(2, "$0"), (7, "$4")]:
         page.locator(f'[data-devices="{count}"]').click()
         expect(page.locator(".compute-ledger__seeds .is-lit")).to_have_count(count)
-        expect(page.locator("[data-fee-total]")).to_have_text(fee)
-        expect(total).to_contain_text(amount)
-        expect(caption).to_contain_text(str(count))
-    rate.fill("")
-    rate.press_sequentially("0,25")
-    expect(total).to_contain_text(f"$10{separator}25")
-    page.locator("#compute-kwh").fill("100")
-    page.locator("#compute-rate").fill("0.25")
-    expect(total).to_contain_text("$29")
-    page.locator("#compute-rate").fill("-1")
-    expect(total).not_to_contain_text("$")
-    page.locator("#compute-rate").fill("0")
-    expect(total).to_contain_text("$4")
-    page.locator("#compute-rate").fill("0.25")
-    expect(page.locator(".compute-dock")).to_be_hidden()
+        expect(page.locator(".compute-receipt h3")).to_contain_text(str(count))
+        expect(total).to_have_text(fee)
 
     page.locator("#calculator").evaluate("e => e.scrollIntoView({behavior:'instant'})")
     page.locator('[data-audience="organization"]').click()
-    expect(total).to_contain_text("$25")
-    expect(caption).to_have_text(power_only)
+    expect(page.locator("#calculator")).to_be_hidden()
     hour = page.locator("#office-hour")
     expect(page.locator("#office output")).to_have_text("42 / 60")
     page.set_viewport_size({"width": 320, "height": 568})
@@ -1457,10 +1343,8 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     page.locator('[data-audience="personal"]').click()
     expect(page.locator("#office")).to_be_hidden()
     expect(page.locator("#calculator")).to_be_in_viewport()
-    expect(page.locator("#electricity")).to_be_visible()
-    expect(page.locator("#compute-kwh")).to_have_value("100")
-    expect(total).to_contain_text("$29")
-    expect(caption).to_contain_text("7")
+    expect(page.locator('[data-devices="7"]')).to_have_attribute("aria-pressed", "true")
+    expect(total).to_have_text("$4")
     position_choice_bottom(page, -5)
     expect(page.locator(".compute-dock")).to_have_css("opacity", "1")
     page.locator('[data-audience="organization"]').click()
@@ -1549,7 +1433,7 @@ def test_compute_dock_only_appears_within_the_selected_branch(
 
 
 @pytest.mark.parametrize("language,width", [("ru", 390), ("en", 1440)])
-def test_compute_pool_choice_separates_examples_and_rejoins_for_electricity(
+def test_compute_pool_choice_separates_examples_and_rejoins_at_download(
     driver: DriverFactory, language: str, width: int,
 ) -> None:
     page = driver(
@@ -1557,15 +1441,15 @@ def test_compute_pool_choice_separates_examples_and_rejoins_for_electricity(
         stored_language=language, viewport=(width, 850), reduced_motion="reduce",
     )
     page.evaluate("() => document.fonts.ready")
-    common = ["network", "security", "resources", "applications", "selection"]
+    common = ["network", "security", "resources", "selection"]
 
     def assert_path(*sections: str) -> None:
         ids = page.locator(".compute section.compute-section[id]:visible").evaluate_all(
             "sections => sections.map(section => section.id)"
         )
-        assert ids == [*common, *sections, "electricity", "download", "faq"]
-        expect(page.locator(".compute-branch + #electricity")).to_be_visible()
-        expect(page.locator('[aria-controls~="electricity"]')).to_have_count(0)
+        assert ids == [*common, *sections, "download", "faq"]
+        expect(page.locator(".compute-branch + #download")).to_be_visible()
+        expect(page.locator('[aria-controls~="download"]')).to_have_count(0)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         expect(page.locator(".compute-wire__glow")).to_be_hidden()
         if sections:
@@ -1578,7 +1462,7 @@ def test_compute_pool_choice_separates_examples_and_rejoins_for_electricity(
 
     assert_path()
     expect(page.locator(".compute-dock")).to_be_hidden()
-    page.locator('.compute-cost a[href="#pricing"]').click()
+    page.locator("#resources + #selection .section-index").press("Tab")
     expect(page.locator("#selection")).to_be_in_viewport()
     personal = page.locator('[data-pick="personal"]')
     expect(personal).to_be_focused()
@@ -1596,7 +1480,7 @@ def test_compute_pool_choice_separates_examples_and_rejoins_for_electricity(
     expect(page.locator("#team")).to_be_in_viewport()
     expect(page.locator('[data-plans="personal"]')).to_be_hidden()
     expect(page.locator('[data-plans="organization"]')).to_be_visible()
-    for section in ("electricity", "download", "faq"):
+    for section in ("download", "faq"):
         page.locator(f"#{section}").evaluate("e => e.scrollIntoView({behavior:'instant'})")
         expect(page.locator(".compute-dock")).to_be_hidden()
     page.locator("#office").evaluate("e => e.scrollIntoView({behavior:'instant'})")
@@ -1628,10 +1512,10 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
     page.goto(f"{page.url.rstrip('/')}/products/compute/")
     page.evaluate("() => document.fonts.ready")
     links = page.locator(".compute a.section-index:visible")
-    shared = ["network", "security", "resources", "applications", "pool", "economics", "selection"]
+    shared = ["network", "security", "resources", "selection"]
 
     def check_links(*branch: str) -> None:
-        targets = [*shared, *branch, "electricity", "download", "faq"]
+        targets = [*shared, *branch, "download", "faq"]
         assert links.evaluate_all("els => els.map(el => el.hash)") == [f"#{key}" for key in targets]
         assert links.evaluate_all("els => els.every(el => document.getElementById(el.hash.slice(1)))")
         setup, *others = links.evaluate_all(f"els => els.map({typography})")
@@ -1663,7 +1547,7 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
         assert page.locator("#pricing").bounding_box()["y"] >= header["y"] + header["height"]
 
 
-@pytest.mark.parametrize("section,steps", [("applications", 1), ("download", 2), ("faq", 4)])
+@pytest.mark.parametrize("section,steps", [("selection", 1), ("download", 2), ("faq", 4)])
 def test_compute_reverse_tab_clears_header(driver: DriverFactory, section: str, steps: int) -> None:
     page = driver(
         initial_path=f"/ru/products/compute/#{section}", viewport=(667, 320),
@@ -1676,8 +1560,12 @@ def test_compute_reverse_tab_clears_header(driver: DriverFactory, section: str, 
         page.keyboard.press("Tab")
     for _ in range(steps):
         page.keyboard.press("Shift+Tab")
+    if section == "download":
+        expect(page.locator('[data-pick="personal"]')).to_be_focused()
     page.wait_for_function("""() => {
-        const focus = document.activeElement.getBoundingClientRect();
+        // A pool button is taller than the available space in landscape. Its label includes the arrow.
+        const label = document.querySelector('.compute-room:focus .compute-room__label');
+        const focus = (label || document.activeElement).getBoundingClientRect();
         return focus.top >= document.querySelector('.tmc-header-shell').getBoundingClientRect().bottom
             && focus.bottom <= innerHeight;
     }""")
@@ -1696,11 +1584,11 @@ def test_compute_download_focus_shows_the_entire_platform_card(driver: DriverFac
 
 def test_compute_pool_labels_stay_visible_with_keyboard_in_landscape(driver: DriverFactory) -> None:
     page = driver(
-        initial_path="/ru/products/compute/#economics", stored_language="ru",
+        initial_path="/ru/products/compute/#selection", stored_language="ru",
         viewport=(915, 412), reduced_motion="reduce",
     )
     page.evaluate("() => document.fonts.ready")
-    page.locator('#economics a[href="#pricing"]').press("Enter")
+    page.locator("#selection .section-index").press("Tab")
     label = page.locator(".compute-room:focus .compute-room__label")
     expect(label).to_be_in_viewport(ratio=1)
     for key in ("Tab", "Shift+Tab"):
@@ -1753,10 +1641,10 @@ def test_compute_pool_fragments_open_the_matching_sections(driver: DriverFactory
     page.evaluate("() => document.fonts.ready")
     expect(page.locator("#selection")).to_be_in_viewport()
     expect(page.locator("#pricing")).to_be_hidden()
-    page.evaluate("location.hash = 'electricity'")
-    expect(page.locator("#electricity")).to_be_in_viewport()
+    page.evaluate("location.hash = 'download'")
+    expect(page.locator("#download")).to_be_in_viewport()
     expect(page.locator('[data-pick][aria-pressed="true"]')).to_have_count(0)
-    for section, pool in [("office", "organization"), ("electricity", "organization"), ("calculator", "personal")]:
+    for section, pool in [("office", "organization"), ("download", "organization"), ("calculator", "personal")]:
         page.evaluate("id => { location.hash = id }", section)
         expect(page.locator(f"#{section}")).to_be_in_viewport()
         expect(page.locator(f'[data-pick="{pool}"]')).to_have_attribute("aria-pressed", "true")
@@ -1897,7 +1785,7 @@ def assert_compute_branch_outline(page: Page, *, resting: bool = False) -> None:
         box = page.locator(f"#{section}").bounding_box()
         assert box and frame["y"] <= box["y"] and box["y"] + box["height"] <= bottom
         assert frame["x"] <= box["x"] and box["x"] + box["width"] <= frame["x"] + frame["width"]
-    assert bottom < page.locator("#electricity").bounding_box()["y"]
+    assert bottom < page.locator("#download").bounding_box()["y"]
     if resting:
         wire = page.locator(".compute-wire__line")
         expect(wire).to_be_visible()
@@ -1953,7 +1841,7 @@ def test_compute_choice_folds_the_current_pool_before_revealing_the_next(
     expect(page.locator(".compute-wire__line")).to_have_css("opacity", "0")
     destination = page.locator(f"#{target}")
     expect(page.locator("[data-unfolding]")).to_have_count(2 if pool == "personal" else 3)
-    expect(page.locator("#electricity[data-unfolding]")).to_have_count(0)
+    expect(page.locator("#download[data-unfolding]")).to_have_count(0)
     assert page.locator("[data-unfolding]").evaluate_all(
         "els => els.every(el => el.style.clipPath.startsWith('inset('))"
     )

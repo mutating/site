@@ -54,77 +54,6 @@ hero:
     job: Tests / 02
     job_key: B
     rear: true
-demo:
-  label: CI jobs run on available computers.
-  description: Tests are split into two independent jobs in advance and run in parallel in separate VMs. The busy
-    laptop is skipped.
-  source: GitHub Actions
-  workflow: push / tests.yml
-  router: Finds available computers
-  available: CI enabled
-  busy: You’re working here
-  untouched: No new jobs
-  vm: Disposable VM
-  vm_select: Waiting for a job
-  vm_create: Creating environment
-  vm_run: Running tests
-  vm_clean: Removing VM
-  vm_done: VM removed
-  result: Logs & artifacts → GitHub
-  phases:
-  - Pick computers
-  - Create VMs
-  - Run tests
-  - Remove VMs
-  states:
-    select: Pick two available computers. Skip the busy laptop.
-    create: Create a VM on each selected computer.
-    run: Tests run in parallel while you work on your laptop.
-    clean: Tests finished. Remove both VMs.
-    done: Results are in GitHub. VMs removed; the laptop ran no jobs.
-  hosts:
-  - name: Mac mini
-    owner: Your computer
-    icon: desktop
-    job: Tests / 01
-  - name: MacBook Pro
-    owner: Your work laptop
-    icon: laptop
-    busy: true
-  - name: Mac Studio
-    owner: Shared computer
-    icon: server
-    job: Tests / 02
-  eyebrow: CI on Mutating Compute
-  jobs:
-  - Tests / 01
-  - Tests / 02
-economics:
-  index: CI COSTS
-  heading: Spend less on CI.
-  emphasis: Use your own computers.
-  description: GitHub charges for runner minutes; Mutating Compute charges for connected devices.
-  minutes: Paid runner minutes / month
-  hosted: GitHub-hosted runners
-  monthly: / month
-  own: Device subscription
-  price_note: for your first 2 personal devices
-  pricing_link: Explore pricing
-  own_description: Additional devices use the rates below. No per-minute charges.
-  source: GitHub list prices
-  checked: Checked November 10, 2026
-  caveat: For paid minutes beyond GitHub’s included allowance. Prices are compared, not performance; runtimes may
-    differ on your hardware. Electricity and internet are excluded. GitHub may also charge for storage and integration
-    jobs on its hosted runners.
-workflow:
-  heading: Connect GitHub Actions.
-  steps:
-  - title: Connect GitHub
-    text: Grant access to your selected repositories.
-  - title: Choose jobs
-    text: Select a repository, branch and jobs.
-  - title: Add the configuration to your workflow
-    text: Copy it from Mutating Compute.
 network:
   index: HOW IT WORKS
   label: How it works
@@ -355,11 +284,6 @@ faq:
 closing:
   line: Run compute jobs
   emphasis: on your own computers.
-applications:
-  index: USE CASE
-  heading: CI with GitHub Actions.
-  emphasis: On your own hardware.
-  description: Run builds and tests on your own devices and spend less on rented CI runners.
 office:
   index: A workday in numbers · 60 people · 60 computers
   heading: When should you
@@ -382,12 +306,3 @@ estimate:
   discount: Bundle discount
   cloud: Cloud off
   due: Total without cloud
-electricity:
-  index: The full cost
-  question: What about electricity?
-  explanation: You still pay for power. Add the cost of the extra energy your devices use to your subscription to estimate your monthly expenses.
-  usage: Additional monthly usage, kWh
-  rate: Price per kWh, $
-  power_only: Electricity cost excluding the subscription
-  personal: Subscription for %s plus electricity, excluding cloud
-  invalid: Enter non-negative numbers.

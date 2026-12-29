@@ -9,7 +9,6 @@
 {{ end }}
 {{ define "main" }}
 {{- $c := index hugo.Data.compute site.Language.Lang | default hugo.Data.compute.en -}}
-{{- $rates := hugo.Data.compute.runners -}}
 {{- $actions := index hugo.Data.compute.actions site.Language.Lang | default hugo.Data.compute.actions.en -}}
 <div class="compute" data-compute>
   <section class="compute-hero" aria-labelledby="compute-title">
@@ -85,62 +84,6 @@
 
   {{ partial "compute/resources.html" $c.control }}
 
-  <section class="compute-section section-shell compute-applications" id="applications" aria-labelledby="applications-title">
-    <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "applications" "label" $c.applications.index) }}<h2 class="section-heading" id="applications-title">{{ $c.applications.heading }}<br><em>{{ $c.applications.emphasis }}</em></h2><p class="section-lede">{{ $c.applications.description }}</p></div>
-    <section class="site-card compute-pool" id="pool" aria-labelledby="pool-title" data-ci-scene data-stage="done"
-      data-vm-select="{{ $c.demo.vm_select }}" data-vm-create="{{ $c.demo.vm_create }}"
-      data-vm-run="{{ $c.demo.vm_run }}" data-vm-clean="{{ $c.demo.vm_clean }}" data-vm-done="{{ $c.demo.vm_done }}">
-      <div class="compute-pool__intro">
-        {{ partial "compute/section-index.html" (dict "id" "pool" "label" $c.demo.eyebrow) }}<h3 id="pool-title" class="card-heading">{{ $c.demo.label }}</h3><p class="section-lede">{{ $c.demo.description }}</p>
-      </div>
-      <div class="compute-ci-flow" data-ci-flow>
-        <svg class="compute-ci-wires" aria-hidden="true" data-ci-wires><path data-ci-input></path>{{ range $c.demo.hosts }}<path data-ci-route class="{{ if .busy }}compute-ci-wires__busy{{ end }}"></path>{{ end }}</svg>
-        <article class="compute-ci-source" data-ci-source>
-          <span class="compute-ci-source__symbol">{{ partial "compute/icon.html" "github" }}</span>
-          <h4>{{ $c.demo.source }}</h4><p>{{ $c.demo.workflow }}</p>
-          <div class="compute-ci-source__jobs">{{ range $c.demo.jobs }}<code>{{ . }}</code>{{ end }}</div>
-          <span class="compute-ci-source__return">{{ $c.demo.result }}</span>
-        </article>
-        <div class="compute-ci-router" data-ci-router>
-          <div class="compute-ci-router__mark compute-ci-router__hub" aria-hidden="true">
-            <span class="compute-ci-planet__monogram">MC</span>
-          </div>
-          <strong>Mutating Compute</strong><span>{{ $c.demo.router }}</span>
-        </div>
-        <div class="compute-ci-hosts">
-          {{ range $i, $host := $c.demo.hosts }}
-          <article class="compute-ci-host{{ if $host.busy }} compute-ci-host--busy{{ end }}" data-ci-host {{ if $host.busy }}data-busy="true"{{ end }}>
-            <div class="compute-ci-host__info"><span class="compute-ci-host__icon">{{ partial "compute/icon.html" $host.icon }}</span><h4>{{ $host.name }}</h4><p>{{ $host.owner }}</p><span class="compute-ci-host__status"><i aria-hidden="true"></i>{{ if $host.busy }}{{ $c.demo.busy }}{{ else }}{{ $c.demo.available }}{{ end }}</span></div>
-            {{ if $host.busy }}
-            <div class="compute-ci-protected">{{ partial "compute/icon.html" "activity" }}<span>{{ $c.demo.untouched }}</span></div>
-            {{ else }}
-            <div class="compute-ci-vm"><span class="eyebrow compute-ci-vm__label">{{ partial "compute/icon.html" "cube" }}{{ $c.demo.vm }}</span><code>{{ $host.job }}</code><span class="compute-ci-vm__phase" data-ci-vm-phase>{{ $c.demo.vm_done }}</span><span class="compute-ci-vm__progress" aria-hidden="true"></span></div>
-            {{ end }}
-          </article>
-          {{ end }}
-        </div>
-      </div>
-      <ol class="compute-ci-phases">{{ range $i, $phase := $c.demo.phases }}<li data-ci-phase data-current="false" data-complete="true"><span class="item-number">0{{ add $i 1 }}</span>{{ $phase }}</li>{{ end }}</ol>
-      <div class="compute-ci-status" data-ci-status>{{ range $stage, $text := $c.demo.states }}<p data-ci-status-stage="{{ $stage }}" aria-hidden="{{ ne $stage "done" }}">{{ $text }}</p>{{ end }}</div>
-    </section>
-
-    <section class="compute-economics" id="economics" aria-labelledby="economics-title">
-      <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "economics" "label" $c.economics.index) }}<h3 class="section-heading" id="economics-title">{{ $c.economics.heading }}<br><em>{{ $c.economics.emphasis }}</em></h3><p class="section-lede">{{ $c.economics.description }}</p></div>
-      <div class="chart-panel compute-cost" data-cost>
-        <div class="compute-cost__rented">
-          <h4 class="card-heading">{{ $c.economics.hosted }}</h4>
-          <label for="compute-minutes">{{ $c.economics.minutes }}<output for="compute-minutes" data-minutes-output>10,000</output></label>
-          <input id="compute-minutes" type="range" min="1000" max="50000" step="1000" value="10000" data-minutes disabled>
-          <div class="compute-cost__runners">{{ range $rates.items }}<div class="compute-cost__runner"><div><span>{{ .name }}</span><span class="compute-cost__rate">${{ .rate }} / min</span></div><strong><span data-runner-cost data-rate="{{ .rate }}">${{ mul .rate 10000 }}</span><small>{{ $c.economics.monthly }}</small></strong></div>{{ end }}</div>
-        </div>
-        <div class="compute-cost__owned"><span class="eyebrow">MUTATING COMPUTE</span><h4 class="card-heading">{{ $c.economics.own }}</h4><div class="compute-cost__zero">$0</div><strong>{{ $c.economics.price_note }}</strong><p>{{ $c.economics.own_description }}</p><a href="#pricing" class="text-link compute-text-link">{{ $c.economics.pricing_link }}<span aria-hidden="true">↓</span></a></div>
-      </div>
-      <p class="compute-source"><a class="inline-text-link" href="{{ $rates.source }}" target="_blank" rel="noopener noreferrer">{{ $c.economics.source }} <span class="external-arrow" aria-hidden="true">↗&#xfe0e;</span></a><span>{{ $c.economics.checked }}</span></p>
-      <p class="compute-fineprint">{{ $c.economics.caveat }}</p>
-    </section>
-    <div class="compute-setup"><h3 class="card-heading">{{ $c.workflow.heading }}</h3><ol class="compute-steps">{{ range $i, $step := $c.workflow.steps }}<li><span class="item-number compute-steps__number">0{{ add $i 1 }}</span><div><h4 class="card-heading">{{ $step.title }}</h4><p>{{ $step.text }}</p></div></li>{{ end }}</ol></div>
-  </section>
-
   {{ partial "compute/choice.html" $c.choice }}
 
   <div class="compute-branch">
@@ -192,8 +135,6 @@
       <div class="compute-pricing__footer"><p class="compute-fineprint" data-pricing-copy="extra">{{ $c.pricing.extra }}</p><a class="button button--primary" href="https://platform.mutating.tech/">{{ $c.pricing.action }}{{ partial "tmc-ui/enter-icon.html" . }}</a></div>
     </section>
   </div>
-
-  {{ partial "compute/electricity.html" $c }}
 
   <section class="compute-section section-shell compute-download" id="download" aria-labelledby="download-title">
     <div class="compute-section__intro">{{ partial "compute/section-index.html" (dict "id" "download" "label" $c.download.index) }}<h2 class="section-heading" id="download-title">{{ $c.download.heading }}<br><em>{{ $c.download.emphasis }}</em></h2><p class="section-lede">{{ $c.download.description }}</p></div>
