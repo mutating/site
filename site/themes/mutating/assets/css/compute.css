@@ -117,18 +117,16 @@
 .compute-grid:not([data-globe-ready]) .compute-grid-pin[data-hero-rear] { visibility: hidden; }
 .compute-grid:not([data-globe-ready]) .compute-grid-device[data-hero-rear] { display: none; }
 .compute-grid-devices { display: contents; }
-.compute-globe-jelly__poster, .compute-globe-jelly__material {
+.compute-globe__poster, .compute-globe__material {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
-  /* Use the homepage tentacles' rose tones in both the poster and the live render. */
-  filter: contrast(.56) brightness(1.37) hue-rotate(-7deg);
 }
-.compute-globe-jelly__material { visibility: hidden; }
-[data-globe-rendered] .compute-globe-jelly__material { visibility: visible; }
-[data-globe-rendered] .compute-globe-jelly__poster { visibility: hidden; }
+.compute-globe__material { visibility: hidden; }
+[data-globe-rendered] .compute-globe__material { visibility: visible; }
+[data-globe-rendered] .compute-globe__poster { visibility: hidden; }
 [data-globe-ready] .compute-hero__planet { isolation: auto; z-index: auto; }
 [data-globe-ready] .compute-grid-device {
   position: absolute;
@@ -791,7 +789,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 @media (min-width: 1001px) {
   .compute-hero h1 > span { white-space: nowrap; }
   /* Crop the transparent gutter so WebKit composites the canvas inside the viewport. */
-  .compute-hero .compute-globe-jelly__material { clip-path: inset(0 4% 0 0); }
+  .compute-hero .compute-globe__material { clip-path: inset(0 4% 0 0); }
 }
 @media (min-width: 1001px) and (max-width: 1100px) {
   .compute-hero__body { align-items: center; }

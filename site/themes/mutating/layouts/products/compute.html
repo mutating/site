@@ -1,7 +1,7 @@
 {{ define "page-head" }}
   {{- $styles := slice (resources.Get "css/compute.css") (resources.Get "css/compute-actions.css") (resources.Get "css/compute-python.css") (resources.Get "css/compute-choice.css") | resources.Concat "css/compute-landing.css" | minify | fingerprint -}}
   <link rel="stylesheet" href="{{ $styles.RelPermalink }}" integrity="{{ $styles.Data.Integrity }}" crossorigin="anonymous">
-  <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-gelatin.webp" | relURL }}">
+  <link rel="preload" as="image" type="image/webp" href="{{ "compute-globe-sand.webp" | relURL }}">
 {{ end }}
 {{ define "page-scripts" }}
   {{- $script := resources.Get "js/compute.js" | js.Build (dict "target" "es2020" "format" "iife") | minify | fingerprint -}}

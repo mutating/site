@@ -236,24 +236,33 @@ def test_compute_globe_uses_canvas_when_webgl_reports_a_software_renderer(driver
     assert material.evaluate("canvas => !!canvas.getContext('2d')")
 
 
-def test_compute_jelly_surface_rotates_and_returns_to_its_original_view(driver: DriverFactory) -> None:
+def test_compute_globe_surface_matches_poster_and_rotates_with_the_map(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/", viewport=(1200, 900), reduced_motion="reduce")
-    material = page.locator("[data-globe-rendered] [data-globe-material]:visible")
-    expect(material).to_be_visible()
+    planet = page.locator("[data-globe-rendered]")
+    expect(planet.locator("[data-globe-material]")).to_be_visible()
+    planet.locator("img").evaluate("img => img.decode()")
     grip = page.locator("[data-globe-grip]")
     grip.focus()
 
-    def surface() -> Image.Image:
+    def surface(*, poster: bool = False) -> Image.Image:
         # Sample the interior, with DOM markers and focus ring out of the way.
-        frame = material.screenshot(style="""
+        style = """
             [data-hero-pin], [data-hero-device] { visibility: hidden !important }
             [data-globe-grip] { outline: 0 !important }
-        """)
+        """
+        if poster:
+            style += """
+                [data-globe-rendered] img { visibility: visible !important }
+                [data-globe-material] { visibility: hidden !important }
+            """
+        frame = planet.screenshot(style=style)
         image = Image.open(BytesIO(frame)).convert("RGB")
         w, h = image.size
         return image.crop((w // 4, h // 4, w * 3 // 4, h * 3 // 4))
 
     initial = surface()
+    diff = ImageChops.difference(initial, surface(poster=True))
+    assert max(ImageStat.Stat(diff).mean) < 8, "The globe should keep its appearance when the canvas replaces the poster"
     for _ in range(6):
         grip.press("ArrowRight")
     turned = surface()
@@ -262,7 +271,7 @@ def test_compute_jelly_surface_rotates_and_returns_to_its_original_view(driver: 
     for _ in range(6):
         grip.press("ArrowLeft")
     diff = ImageChops.difference(initial, surface())
-    assert max(ImageStat.Stat(diff).mean) < 1, "Reversing the turn should restore the same folds"
+    assert max(ImageStat.Stat(diff).mean) < 1, "Reversing the turn should restore the same texture"
 
 
 @pytest.mark.parametrize("has_touch", [False, True])
