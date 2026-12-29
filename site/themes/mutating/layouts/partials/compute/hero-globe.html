@@ -24,8 +24,8 @@
   </div>
   <div class="compute-hero__planet" data-globe-tilt="{{ $globe.tilt }}" data-globe-pitch="{{ $globe.pitch }}">
     <span class="compute-hero__halo"></span>
-    <img class="compute-globe__poster" src="{{ "compute-globe-warm-sand.webp" | relURL }}" width="1440" height="1440" alt="">
-    <canvas class="compute-globe__material" data-globe-material data-globe-atlas="{{ "compute-globe-warm-sand-surface.webp" | relURL }}" aria-hidden="true"></canvas>
+    <img class="compute-globe__poster" src="{{ "compute-globe-fine-sand.webp" | relURL }}" width="1440" height="1440" alt="">
+    <canvas class="compute-globe__material" data-globe-material data-globe-atlas="{{ "compute-globe-fine-sand-surface.webp" | relURL }}" aria-hidden="true"></canvas>
     {{ range $hero.machines }}
     {{- $location := index $locations .key }}
     <span class="compute-grid-pin{{ if .busy }} compute-grid-pin--busy{{ end }}" data-hero-pin="{{ .key }}" data-hero-job-key="{{ .job_key }}"

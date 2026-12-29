@@ -329,16 +329,26 @@ def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: Dr
     assert deep < shallow - 1
     assert center("E") == pytest.approx(other, abs=.1)
 
-    # Start a second press before the next frame so the globe stays still.
+    # Keep the globe still between frames. A burst of taps on the other
+    # side must not evict the first imprint before it has faded.
     page.mouse.up()
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    for i in range(16):
+        angle = math.tau * i / 16
+        page.mouse.click(
+            grip["x"] + grip["width"] * (.68 + .14 * math.cos(angle)),
+            grip["y"] + grip["height"] * (.53 + .14 * math.sin(angle)),
+        )
     page.mouse.move(*other)
     page.mouse.down()
-    page.clock.run_for(160)
+    # The imprint holds for two seconds, then heals over the next eighteen.
+    page.clock.fast_forward(2000)
     assert center("A")[1] == pytest.approx(deep, abs=.2)
     assert center("E")[1] > other[1] + 2
-    page.clock.fast_forward(4500)
-    assert deep < center("A")[1] < first[1]
-    page.clock.fast_forward(4000)
+    page.clock.fast_forward(9000)
+    assert center("A")[1] == pytest.approx((deep + first[1]) / 2, abs=.2)
+    page.clock.fast_forward(9000)
     assert center("A") == pytest.approx(first, abs=.1)
     assert center("E")[1] > other[1] + 2
     page.mouse.up()

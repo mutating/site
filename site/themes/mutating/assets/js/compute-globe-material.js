@@ -10,16 +10,15 @@ function surfacePoint([x, y, z]) {
   return [x * radius, y * radius, z * radius];
 }
 
-export const MAX_IMPRINTS = 8;
 const PRINT_RADIUS = .245;
 const PRINT_DEPTH = .068;
 
-// A shallow rounded hollow surrounded by a low bank of displaced grains.
-// The strongest impression wins at each point, so taps cannot dig through
-// the globe. Keep this profile in sync with packedSand in the vertex shader.
-function packedSand([x, y, z], imprints) {
-  let hollow = 0, bank = 0;
-  for (const { center, trail, amount } of imprints) {
+// A print stays in the same place on the turning mesh. Only store the
+// affected samples and their hollow and bank weights at full pressure.
+function imprintProfile(points, { center, trail }) {
+  const samples = [];
+  for (let i = 0; i < points.length; i++) {
+    const [x, y, z] = points[i];
     let dx = x - center[0], dy = y - center[1], dz = z - center[2];
     // Distance to the closest point along the short drag groove.
     const t = Math.max(0, Math.min(1, (dx*trail[0] + dy*trail[1] + dz*trail[2]) * trail[3]));
@@ -32,18 +31,51 @@ function packedSand([x, y, z], imprints) {
     q *= 1 + .11 * clumps;
     const bed = Math.max(0, 1 - q / .54);
     const lip = Math.max(0, 1 - 7.2 * (q - .52) ** 2);
-    hollow = Math.max(hollow, amount * bed*bed * (2.4 - 1.4*bed));
-    bank = Math.max(bank, amount * lip*lip * (.21 + .07*clumps));
+    samples.push(i, bed*bed * (2.4 - 1.4*bed), lip*lip * (.21 + .07*clumps));
   }
-  return hollow - bank * (1 - hollow);
+  return samples;
 }
 
-export function projectGlobePoint(unit, rotate, imprints) {
-  const point = surfacePoint(unit);
-  const packed = packedSand(point, imprints);
-  const scale = 1 - PRINT_DEPTH * packed;
-  const [x, y, z] = rotate(point);
-  return [x * scale, y * scale, z * scale, packed];
+// Combine all live prints on the mesh so their count is independent of
+// shader uniform limits. Overlapping prints cannot dig through the globe.
+function createSandField(points) {
+  const profiles = new WeakMap();
+  const packing = new Float32Array(points.length);
+  const banks = new Float32Array(points.length);
+  return imprints => {
+    if (!imprints.length) return null;
+    packing.fill(0);
+    banks.fill(0);
+    for (const mark of imprints) {
+      // Each print owns a unique trail, replaced only as its groove grows.
+      let samples = profiles.get(mark.trail);
+      if (!samples) {
+        samples = imprintProfile(points, mark);
+        profiles.set(mark.trail, samples);
+      }
+      for (let j = 0; j < samples.length; j += 3) {
+        const i = samples[j];
+        packing[i] = Math.max(packing[i], mark.amount * samples[j + 1]);
+        banks[i] = Math.max(banks[i], mark.amount * samples[j + 2]);
+      }
+    }
+    for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * (1 - packing[i]);
+    return packing;
+  };
+}
+
+export function createGlobeProjection(units) {
+  const points = units.map(surfacePoint);
+  const sample = createSandField(points);
+  return (rotate, imprints) => {
+    const packing = sample(imprints);
+    return i => {
+      const packed = packing?.[i] ?? 0;
+      const scale = 1 - PRINT_DEPTH * packed;
+      const [x, y, z] = rotate(points[i]);
+      return [x * scale, y * scale, z * scale, packed];
+    };
+  };
 }
 
 // Luminance stores grain sampled from the computer cases and the relief shadows.
@@ -63,51 +95,27 @@ const SAND = {
 };
 
 const VERTEX_SHADER = `
-  attribute vec3 aPoint, aAlong, aAcross;
+  attribute vec3 aPoint, aAlong, aAcross, aPacking;
   attribute vec2 aUV;
   uniform mat3 uOrientation;
-  uniform vec4 uImprints[${MAX_IMPRINTS}];
-  uniform vec4 uTrails[${MAX_IMPRINTS}];
-  uniform int uCount;
   varying vec3 vUV;
   varying vec3 vNormal;
   varying vec2 vLightUV;
   varying float vPacking;
   const vec3 key = vec3(${SAND.key});
 
-  float packedSand(vec3 p) {
-    float hollow = 0., bank = 0.;
-    for (int i = 0; i < ${MAX_IMPRINTS}; i++) {
-      if (i >= uCount) break;
-      vec4 mark = uImprints[i];
-      vec4 trail = uTrails[i];
-      vec3 delta = p - mark.xyz;
-      delta -= trail.xyz * clamp(dot(delta, trail.xyz) * trail.w, 0., 1.);
-      float q = dot(delta * delta, vec3(1.16, .88, 1.)) / ${PRINT_RADIUS * PRINT_RADIUS};
-      if (q >= 1.1) continue;
-      float clumps = sin(39.*p.x - 31.*p.z) * sin(45.*p.y + 17.*p.z);
-      q *= 1. + .11 * clumps;
-      float bed = max(0., 1. - q / .54);
-      float lip = max(0., 1. - 7.2 * (q - .52) * (q - .52));
-      hollow = max(hollow, mark.w * bed*bed * (2.4 - 1.4*bed));
-      bank = max(bank, mark.w * lip*lip * (.21 + .07*clumps));
-    }
-    return hollow - bank * (1. - hollow);
-  }
-
   vec3 deform(vec3 p, float packing) {
     return uOrientation * (p * (1. - ${PRINT_DEPTH} * packing));
   }
 
   void main() {
-    float packing = packedSand(aPoint);
-    vec3 point = deform(aPoint, packing);
-    vec3 tangent = normalize(deform(aAlong, packedSand(aAlong)) - point);
-    vec3 bitangent = normalize(deform(aAcross, packedSand(aAcross)) - point);
+    vec3 point = deform(aPoint, aPacking.x);
+    vec3 tangent = normalize(deform(aAlong, aPacking.y) - point);
+    vec3 bitangent = normalize(deform(aAcross, aPacking.z) - point);
     vNormal = normalize(cross(tangent, bitangent));
     // Resolve the fixed light along the turning meridians and parallels.
     vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
-    vPacking = packing;
+    vPacking = aPacking.x;
     // Weight longitude by the radius of the parallel. A pole vertex has
     // no longitude and must not pull all the meridians to one side.
     float radius = length(aPoint.xz);
@@ -152,7 +160,7 @@ const FRAGMENT_SHADER = `
 
 function surfaceMesh() {
   const columns = 160, rows = 96;
-  const vertices = [], indices = [];
+  const vertices = [], indices = [], samples = [];
   for (let row = 0; row <= rows; row++) {
     const lat = (row / rows - .5) * Math.PI;
     for (let column = 0; column <= columns; column++) {
@@ -166,13 +174,15 @@ function surfaceMesh() {
         const len = Math.hypot(...v);
         return surfacePoint(v.map(value => value / len));
       };
-      vertices.push(...surfacePoint(unit), ...neighbour(tangent), ...neighbour(bitangent), column / columns, row / rows);
+      const point = surfacePoint(unit), along = neighbour(tangent), across = neighbour(bitangent);
+      samples.push(point, along, across);
+      vertices.push(...point, ...along, ...across, column / columns, row / rows);
       if (!row || !column) continue;
       const i = row * (columns + 1) + column;
       indices.push(i - columns - 2, i - columns - 1, i - 1, i - 1, i - columns - 1, i);
     }
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), samples };
 }
 
 function createProgram(gl) {
@@ -199,7 +209,7 @@ function createGlobeGL(gl, canvas, image) {
   const program = createProgram(gl);
   if (!program) return null;
   gl.useProgram(program);
-  const { vertices, indices } = surfaceMesh();
+  const { vertices, indices, samples } = surfaceMesh();
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
@@ -211,6 +221,12 @@ function createGlobeGL(gl, canvas, image) {
     gl.enableVertexAttribArray(attr);
     offset += 4*components;
   }
+  // One packing value for the vertex and each neighbour used for its normal.
+  const sample = createSandField(samples);
+  const field = gl.createBuffer();
+  const packingAttr = gl.getAttribLocation(program, 'aPacking');
+  gl.bindBuffer(gl.ARRAY_BUFFER, field);
+  gl.vertexAttribPointer(packingAttr, 3, gl.FLOAT, false, 0, 0);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -229,11 +245,6 @@ function createGlobeGL(gl, canvas, image) {
   gl.frontFace(gl.CW); // The projection points the Y axis down the page.
   gl.enable(gl.CULL_FACE);
   const matrix = gl.getUniformLocation(program, 'uOrientation');
-  const marks = gl.getUniformLocation(program, 'uImprints[0]');
-  const trails = gl.getUniformLocation(program, 'uTrails[0]');
-  const count = gl.getUniformLocation(program, 'uCount');
-  const data = new Float32Array(MAX_IMPRINTS * 4);
-  const trailData = new Float32Array(MAX_IMPRINTS * 4);
   const basis = new Float32Array(9);
   return (rotate, imprints, size) => {
     if (gl.isContextLost()) return false;
@@ -245,15 +256,14 @@ function createGlobeGL(gl, canvas, image) {
     basis.set(rotate([0, 1, 0]), 3);
     basis.set(rotate([0, 0, 1]), 6);
     gl.uniformMatrix3fv(matrix, false, basis);
-    gl.uniform1i(count, imprints.length);
-    if (imprints.length) {
-      for (let i = 0; i < imprints.length; i++) {
-        data.set(imprints[i].center, 4*i);
-        data[4*i + 3] = imprints[i].amount;
-        trailData.set(imprints[i].trail, 4*i);
-      }
-      gl.uniform4fv(marks, data);
-      gl.uniform4fv(trails, trailData);
+    const packing = sample(imprints);
+    if (packing) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, field);
+      gl.bufferData(gl.ARRAY_BUFFER, packing, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(packingAttr);
+    } else {
+      // The disabled attribute defaults to zero once the last print heals.
+      gl.disableVertexAttribArray(packingAttr);
     }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
@@ -283,7 +293,7 @@ export function initGlobeMaterial(planet, schedule) {
       canvas = replacement;
       usingGL = false;
     }
-    renderer = createGlobeFallback(canvas, image, projectGlobePoint, SAND);
+    renderer = createGlobeFallback(canvas, image, createGlobeProjection, SAND);
   }
   return (rotate, imprints, cssSize, frameMs = 0) => {
     if (!image.complete || !image.naturalWidth) return false;

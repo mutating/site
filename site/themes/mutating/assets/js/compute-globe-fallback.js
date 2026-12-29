@@ -144,7 +144,7 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   }
 }
 
-export function createGlobeFallback(canvas, image, project, material) {
+export function createGlobeFallback(canvas, image, createProjection, material) {
   const ctx = canvas.getContext('2d');
   const sample = document.createElement('canvas');
   // Prefilter the fine grains once for the smaller software canvas.
@@ -159,6 +159,7 @@ export function createGlobeFallback(canvas, image, project, material) {
     levels.push(sampler.getImageData(0, 0, w, h));
   }
   const vertices = sphereVertices();
+  const projectSurface = createProjection(vertices.map(vertex => vertex.unit));
   let frame;
 
   return (rotate, imprints, size) => {
@@ -167,8 +168,10 @@ export function createGlobeFallback(canvas, image, project, material) {
       frame = ctx.createImageData(size, size);
     }
     frame.data.fill(0);
-    for (const vertex of vertices) {
-      const [x, y, z, packed] = project(vertex.unit, rotate, imprints);
+    const project = projectSurface(rotate, imprints);
+    for (let i = 0; i < vertices.length; i++) {
+      const vertex = vertices[i];
+      const [x, y, z, packed] = project(i);
       vertex.packing = packed;
       vertex.x = size * (.5 + .42 * x);
       vertex.y = size * (.5 + .42 * y);

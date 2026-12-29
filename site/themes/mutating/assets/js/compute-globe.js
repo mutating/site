@@ -1,7 +1,9 @@
-import { initGlobeMaterial, MAX_IMPRINTS, projectGlobePoint } from './compute-globe-material.js';
+import { createGlobeProjection, initGlobeMaterial } from './compute-globe-material.js';
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
+const IMPRINT_LIFETIME_MS = 20000;
+const IMPRINT_HOLD_MS = 2000;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;
 const pixel = (value) => value.toFixed(2);
@@ -71,6 +73,7 @@ export function initComputeGlobe(root, motion) {
     node.pin.style.top = "0";
   }
 
+  const projectPins = createGlobeProjection(nodes.map(node => node.surface));
   const eligible = nodes.filter((node) => node.route && node.job);
   const source = grid.querySelector('[data-hero-source]');
   let frame, raf = 0, last = 0, time = 0, next = .22, flight, bag = [], drag, visible = true;
@@ -112,9 +115,9 @@ export function initComputeGlobe(root, motion) {
       grip.hidden = !rendered;
     }
     // A static poster keeps its original pin positions until its material is ready.
-    const project = rendered ? point => projectGlobePoint(point, rotate, imprints) : restRotation;
-    for (const node of nodes) {
-      const [x, y, z] = project(node.surface);
+    const project = rendered ? projectPins(rotate, imprints) : null;
+    for (const [i, node] of nodes.entries()) {
+      const [x, y, z] = project ? project(i) : restRotation(node.surface);
       const pinX = .5 + x * GLOBE_RADIUS, pinY = .5 + y * GLOBE_RADIUS;
       node.x = globe.x + globe.w * pinX;
       node.y = globe.y + globe.h * pinY;
@@ -237,16 +240,17 @@ export function initComputeGlobe(root, motion) {
     const now = performance.now();
     updateSand(now);
     const center = toSurface(point);
-    const previous = imprints.findIndex(({ center: c }) =>
+    let mark = imprints.find(({ center: c }) =>
       center[0]*c[0] + center[1]*c[1] + center[2]*c[2] > .998);
-    const mark = previous < 0 ? { center, amount: 0, trail: [0, 0, 0, 0] } : imprints.splice(previous, 1)[0];
-    if (imprints.length === MAX_IMPRINTS) imprints.shift();
+    if (!mark) {
+      mark = { center, amount: 0, trail: [0, 0, 0, 0] };
+      imprints.push(mark);
+    }
     // Even a tap between frames packs some sand. Sustained pressure compacts
     // the remaining loose grains progressively more slowly.
     mark.initial = mark.amount + .42 * (1 - mark.amount);
     mark.start = now;
     mark.released = undefined;
-    imprints.push(mark);
     return mark;
   }
 
@@ -275,9 +279,9 @@ export function initComputeGlobe(root, motion) {
       if (mark.released === undefined) {
         mark.amount = compaction(mark, now);
       } else {
-        // Leave the print intact for two seconds, then let the banks slump
-        // back into the hollow without ever rising above the original surface.
-        const t = clamp((now - mark.released - 2000) / 6000, 0, 1);
+        // After the initial hold, let the banks slump back into the hollow.
+        const elapsed = now - mark.released;
+        const t = clamp((elapsed - IMPRINT_HOLD_MS) / (IMPRINT_LIFETIME_MS - IMPRINT_HOLD_MS), 0, 1);
         mark.amount = mark.packed * (1 - t*t*(3 - 2*t));
         if (t === 1) imprints.splice(i, 1);
       }
