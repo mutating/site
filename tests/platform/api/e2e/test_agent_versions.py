@@ -216,6 +216,7 @@ async def test_optional_update_returns_unclaimed_work_only_when_draining(
     clock,
     manifest,
 ):
+    """Keep unclaimed work on the agent until it drains, preserving the original deadline."""
     await run_once(app)
     await run_once(app)
     async with app.state.db.read() as session:
@@ -268,6 +269,7 @@ async def test_optional_update_returns_unclaimed_work_only_when_draining(
 async def test_update_respects_no_retry_when_withdrawing_pending_create(
     app, agent, agent_api, provisioning_isolate, manifest, optional_update, event, clock
 ):
+    """Fail withdrawn creates without retry and retain capacity only after delivery."""
     await run_once(app)
     if event == "emergency":
         publish_floor(manifest, "emergency")

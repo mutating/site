@@ -40,8 +40,8 @@ def test_first_deployment_waits_for_the_catalog(tmp_path, monkeypatch):
 
 
 def test_compute_setup_allows_a_cold_controller_to_catch_up():
+    """Give a cold controller the full 15 minutes even when probes fail immediately."""
     playbooks = Path(__file__).resolve().parents[4] / "infra/playbooks"
-    # A fast 503 must not exhaust the retries before deploy/run.py's 15-minute deadline.
     for name, result in [
         ("setup-compute-releases", "ready"),
         ("recover-release", "recovery_health"),
@@ -53,7 +53,7 @@ def test_compute_setup_allows_a_cold_controller_to_catch_up():
 
 
 def test_recovery_only_probes_old_urls_when_installers_are_local():
-    # The restored metadata can refer to files already retired from S3.
+    """Skip pre-sync download probes when recovery restored only the metadata."""
     playbooks = Path(__file__).resolve().parents[4] / "infra/playbooks"
     tasks = yaml.safe_load((playbooks / "setup-compute-releases.yml").read_text())[0]["tasks"]
     steps = [step for task in tasks for step in task.get("block", [task])]
@@ -75,6 +75,7 @@ def test_recovery_only_probes_old_urls_when_installers_are_local():
 
 
 def test_repeated_policy_checks_reuse_only_the_current_catalog(tmp_path):
+    """Cache the active catalog until its symlink changes or disappears."""
     live = tmp_path / "live"
     for name, urgent in (("old", False), ("new", True)):
         folder = tmp_path / name

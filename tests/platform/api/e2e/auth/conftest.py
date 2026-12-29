@@ -589,6 +589,11 @@ def agent_requests(agent, artifact, running_command):
         ("POST", "/agent/v1/tasks/{task_id}/ack", {}),
         ("POST", "/agent/v1/tasks/{task_id}/started", {}),
         ("POST", "/agent/v1/tasks/{task_id}/complete", {"json": {"returncode": 0}}),
+        (
+            "GET",
+            "/agent/v1/tasks/{task_id}/receipt",
+            {"headers": {"X-Agent-Command": running_command["task"]["command_id"]}},
+        ),
         ("POST", "/agent/v1/tasks/{task_id}/receipt", {"json": {"returncode": 0}}),
         (
             "PUT",

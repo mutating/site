@@ -822,6 +822,10 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-plan__action { gap: 8px; padding-inline: 8px; font-size: 13px; }
   .compute-plans--team .compute-plan { padding: 24px; }
 }
+@media (min-width: 561px) and (max-width: 760px) {
+  .compute-plan__action { width: min-content; text-align: center; line-height: 1.25; }
+  .compute-plan__action .external-arrow { display: none; }
+}
 @media (max-width: 900px) {
   .compute-ci-flow { grid-template-columns: 1fr; gap: 25px; }
   .compute-ci-source { display: grid; grid-template-columns: auto 1fr; gap: 7px 15px; }

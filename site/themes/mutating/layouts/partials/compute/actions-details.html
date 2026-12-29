@@ -1,9 +1,8 @@
 {{- $rates := hugo.Data.compute.actions.reference -}}
 {{- $org := hugo.Data.compute.organization -}}
-{{- $plans := (index hugo.Data.compute site.Language.Lang).pricing.plans -}}
-{{- $unit := index (where $plans "devices" "eq" nil) 0 -}}
+{{- $unit := index (where .plans "devices" "eq" nil) 0 -}}
 {{- $packages := slice -}}
-{{- range where $plans "devices" "gt" 2 -}}
+{{- range where .plans "devices" "gt" 2 -}}
   {{- $price := replace .monthly "." (cond (eq site.Language.Lang "ru") "," ".") -}}
   {{- $packages = $packages | append (printf $.compute.package .name $price) -}}
 {{- end -}}
