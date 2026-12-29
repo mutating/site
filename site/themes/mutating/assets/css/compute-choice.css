@@ -214,7 +214,7 @@ html:has(.compute-dock:not([hidden], [inert])) { scroll-padding-bottom: calc(92p
 
 /* The pulse stays anchored to the room while a panel folds or unfolds. */
 .compute[data-opening] .compute-choice { z-index: 2; }
-.compute[data-opening="initial"] .compute-power { position: relative; pointer-events: none; }
+.compute[data-opening="initial"] .compute-branch + .compute-section { position: relative; pointer-events: none; }
 .compute [data-unfolding] { position: relative; z-index: 1; will-change: clip-path; }
 .compute-pulse {
   position: absolute;
