@@ -1,4 +1,4 @@
-import { initGelatinMaterial, projectGelatinPoint } from './compute-gelatin.js';
+import { initGlobeMaterial, projectGlobePoint } from './compute-globe-material.js';
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
@@ -44,8 +44,8 @@ export function initComputeGlobe(root, motion) {
   if (!grid) return;
   const planet = grid.querySelector('.compute-hero__planet');
   const grip = planet.querySelector('[data-globe-grip]');
-  const paintGelatin = initGelatinMaterial(planet, schedule);
-  if (!paintGelatin) return;
+  const paintGlobe = initGlobeMaterial(planet, schedule);
+  if (!paintGlobe) return;
   const svg = grid.querySelector('[data-hero-routes]');
   const pulse = svg.querySelector('[data-hero-pulse]');
   const [pulseHalo, pulseTrail] = pulse.querySelectorAll('path');
@@ -108,14 +108,14 @@ export function initComputeGlobe(root, motion) {
     const { globe } = frame;
     const rotate = rotation(orientation);
     if (contact) shape.contact = rotate(contact);
-    const rendered = paintGelatin(rotate, shape, globe.w, frameMs);
+    const rendered = paintGlobe(rotate, shape, globe.w, frameMs);
     if (materialVisible !== rendered) {
       materialVisible = rendered;
       planet.toggleAttribute('data-globe-rendered', rendered);
       grip.hidden = !rendered;
     }
     // A static poster keeps its original pin positions until its material is ready.
-    const project = rendered ? point => projectGelatinPoint(point, rotate, shape) : restRotation;
+    const project = rendered ? point => projectGlobePoint(point, rotate, shape) : restRotation;
     for (const node of nodes) {
       const [x, y, z] = project(node.surface);
       const pinX = .5 + x * GLOBE_RADIUS, pinY = .5 + y * GLOBE_RADIUS;
@@ -230,9 +230,9 @@ export function initComputeGlobe(root, motion) {
     pulse.style.opacity = mix(1, node.light, clamp((progress - .75) * 4, 0, 1)) * clamp((clearance - 14) / 14, 0, 1);
   }
 
-  function updateGelatin(dt, now) {
+  function updateDeformation(dt, now) {
     const held = Boolean(drag);
-    // A moving grip pulls the surrounding gel. Holding it still leaves only
+    // A moving grip pulls the surrounding surface. Holding it still leaves only
     // the indentation under the pointer. A released surface settles by inertia.
     const pull = held ? Math.exp(-Math.max(0, now - drag.movedAt) / 55) : 0;
     const targets = { x: held ? drag.pullX * pull : 0, y: held ? drag.pullY * pull : 0 };
@@ -261,7 +261,7 @@ export function initComputeGlobe(root, motion) {
       time += dt;
       // Bound spring catch-up after a long stall. Rotation and route timing
       // use elapsed time so a slow renderer does not change their speed.
-      updateGelatin(Math.min(dt, .2), now);
+      updateDeformation(Math.min(dt, .2), now);
       if (!drag) {
         const speed = Math.hypot(...momentum);
         const decay = Math.exp(-1.7 * dt);

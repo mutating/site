@@ -1,17 +1,16 @@
-import { createGelatinFallback } from './compute-gelatin-fallback.js';
+import { createGlobeFallback } from './compute-globe-fallback.js';
 
-// Keep the silhouette spherical. Shallow ripples catch the studio light when
-// the globe turns; the folds and bubbles inside the gel come from the atlas.
-function gelatinSurfacePoint([x, y, z]) {
+// The mesh and the projected device locations share the same slight irregularities.
+function surfacePoint([x, y, z]) {
   const radius = 1 + .0025 * Math.sin(7*x + 4*y + 5*z) * Math.cos(6*z - 3*x + 2*y);
   return [x * radius, y * radius, z * radius];
 }
 
 // This view-space deformation is also evaluated for the material vertices below.
 // Shear has opposite signs on the near and far sides. Pressure leaves a local
-// depression under the fingertip and swells the surrounding band of gel.
-export function projectGelatinPoint(unit, rotate, shape) {
-  const [x, y, z] = rotate(gelatinSurfacePoint(unit));
+// depression under the fingertip and raises the surrounding surface.
+export function projectGlobePoint(unit, rotate, shape) {
+  const [x, y, z] = rotate(surfacePoint(unit));
   const [cx, cy, cz] = shape.contact;
   const facing = Math.max(0, x*cx + y*cy + z*cz);
   const dent = facing ** 12;
@@ -23,6 +22,18 @@ export function projectGelatinPoint(unit, rotate, shape) {
     z + (z - cz*facing)*spread - (cz + .4)*pressure];
 }
 
+// Both renderers use the same pigment and studio lighting. The atlas stores
+// grain in luminance and the slopes of the coasts and grid in R-Y and B-Y.
+const SAND = {
+  key: [-.54, -.68, .50],
+  land: [.897, .490, .505],
+  oceanTint: [-.197, .008, -.057],
+  shadow: [.545, .39, .40],
+  bounce: [.185, .051, .087],
+  edge: [.18, .142, .132],
+  sky: [.055, .073, .066],
+};
+
 const VERTEX_SHADER = `
   attribute vec3 aPoint, aAlong, aAcross;
   attribute vec2 aUV;
@@ -31,9 +42,10 @@ const VERTEX_SHADER = `
   uniform vec3 uContact;
   uniform float uPress;
   varying vec2 vUV;
-  varying vec3 vNormal, vViewPoint;
-  varying vec2 vThrough;
+  varying vec3 vNormal;
+  varying vec2 vLightUV;
   varying float vPressLight;
+  const vec3 key = vec3(${SAND.key});
 
   float pressureWeight(float facing) {
     float cube = facing*facing*facing;
@@ -62,10 +74,8 @@ const VERTEX_SHADER = `
     vec3 tangent = normalize(neighbour(aAlong) - point);
     vec3 bitangent = normalize(neighbour(aAcross) - point);
     vNormal = normalize(cross(tangent, bitangent));
-    vViewPoint = point;
-    vThrough = vec2(tangent.z*.033, bitangent.z*.065);
-    // The raised lip opposite the studio light catches a reflection. The
-    // centre stays slightly darker while the surface is pushed inward.
+    // Resolve the fixed light along the turning meridians and parallels.
+    vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
     vec3 across = rest - facing * uContact;
     vPressLight = uPress * dent * (30. * (1. - dent) * dot(across, vec3(.71, .70, -.04)) - 2.8 * dent);
     vUV = aUV;
@@ -76,81 +86,29 @@ const VERTEX_SHADER = `
 const FRAGMENT_SHADER = `
   precision highp float;
   uniform sampler2D uAtlas;
-  uniform float uDetail;
-  varying vec2 vUV;
-  varying vec3 vNormal, vViewPoint;
-  varying vec2 vThrough;
+  varying vec2 vUV, vLightUV;
+  varying vec3 vNormal;
   varying float vPressLight;
 
-  // A rectangular studio light reflected in a wet, uneven surface.
-  float softbox(vec3 ray, vec3 center, vec3 across, vec2 extent, float feather) {
-    vec3 along = normalize(cross(center, across));
-    vec2 uv = vec2(dot(ray, across), dot(ray, along));
-    float edge = length(max(abs(uv) - extent, vec2(0.)));
-    return (1. - smoothstep(0., feather, edge)) * smoothstep(.65, .9, dot(ray, center));
-  }
-
   void main() {
-    vec3 ink = texture2D(uAtlas, vUV).rgb;
-    vec3 n = normalize(vNormal);
-    #ifdef GEL_DERIVATIVES
-    float ribbon = dot(ink, vec3(.28, .54, .18));
-    vec2 slope = vec2(dFdx(ribbon), -dFdy(ribbon)) * uDetail * max(.18, n.z);
-    n = normalize(n - vec3(slope, 0.));
-    #endif
-    float depth = clamp(n.z, 0., 1.);
-    float rim = 1. - depth;
-    vec3 key = normalize(vec3(-.71, -.70, .04));
-    float keyLight = max(0., dot(n, key));
-    float low = smoothstep(-.22, .92, vViewPoint.y + .40*vViewPoint.x);
+    vec3 texel = texture2D(uAtlas, vUV).rgb;
+    float sand = dot(texel, vec3(.299, .587, .114));
+    vec2 slope = texel.rb - sand;
+    vec3 pigment = vec3(${SAND.land}) + .77 * (sand - .335)
+      + vec3(${SAND.oceanTint}) * smoothstep(.40, .66, sand);
 
-    // Pigment darkens through the thick centre. Transmitted warm light collects
-    // on the lower shoulder and just inside the curved edge.
-    vec3 body = ink * (.80 + .16*keyLight) + vec3(.045, -.031, -.034)*depth;
-    body += vec3(.12, .045, .050)*rim + vec3(.145, .035, .042)*low;
-    // At a grazing angle a second, refracted glimpse of the buried ribbons
-    // shows through the clear skin. Its offset follows the turning tangent frame.
-    float glance = 1. - smoothstep(.11, .69, depth);
-    vec2 through = vThrough * glance;
-    vec3 under = texture2D(uAtlas, vUV + through).rgb;
-    body += (under - ink) * glance * .48;
-    float path = clamp(vViewPoint.z, 0., 1.);
-    float edgeLight = (1. - smoothstep(.04, .48, path)) * (.45 + .40*low + .15*keyLight);
-    float causticDepth = path - .25 - .06*n.x + .055*n.y;
-    float caustic = exp(-390.*causticDepth*causticDepth);
-    float returnShadow = exp(-25.*(path - .45)*(path - .45));
-    float lowerLight = smoothstep(-.35, .95, .56*vViewPoint.x + vViewPoint.y);
-    body -= vec3(.080,.092,.081)*returnShadow;
-    body += vec3(.17,.14,.13)*pow(rim, 2.) + vec3(.11,.075,.064)*edgeLight;
-    float sideLight = smoothstep(.35, .94, abs(dot(n.xy, vec2(.82, .57))));
-    body += vec3(.19,.16,.17)*caustic*(.24 + .52*lowerLight + .40*sideLight);
-    body += vec3(.10,.023,.026)*lowerLight*rim;
-    vec3 reflection = reflect(vec3(0., 0., -1.), n);
-    vec3 across = normalize(cross(key, vec3(.65, -.75, .1)));
-    float mainLight = softbox(reflection, key, across, vec2(.070, .36), .13);
-    vec3 strip = normalize(key - across*.22);
-    float stripLight = softbox(reflection, strip, normalize(cross(strip, vec3(.65, -.75, .1))),
-      vec2(.018,.29), .065);
-    float fill = softbox(reflection, normalize(vec3(.74,.38,-.55)),
-      normalize(cross(normalize(vec3(.74,.38,-.55)), vec3(.1,.95,.2))),
-      vec2(.042, .38), .12);
-    float fresnel = pow(rim, 4.);
-    float glow = .12*pow(keyLight, 6.) + .28*fresnel;
-    vec2 coordinates = vUV * vec2(12., 6.);
-    vec2 distanceToLine = abs(fract(coordinates + .5) - .5);
-    vec2 feather = vec2(.008);
-    #ifdef GEL_DERIVATIVES
-    feather = clamp(.7*fwidth(coordinates), vec2(.003), vec2(.024));
-    #endif
-    vec2 lines = 1. - smoothstep(vec2(.005), vec2(.005) + feather, distanceToLine);
-    float equator = 1. - smoothstep(.009, .009 + feather.y, abs(coordinates.y - 3.));
-    float grid = max(.29*max(lines.x, lines.y), .40*equator);
-    body = mix(body, vec3(.40, .055, .18), grid * smoothstep(.06, .48, depth));
-    body *= 1. + min(vPressLight, 0.);
-    body = mix(body, vec3(1., .82, .89), max(vPressLight, 0.));
-    vec3 color = mix(body, vec3(1., .91, .96), clamp(.90*mainLight + .57*stripLight + .48*fill + glow, 0., .95));
-    float alpha = .987 - .045*rim;
-    gl_FragColor = vec4(color*alpha, alpha);
+    // Broad diffuse key, warm bounced light below and a soft grazing edge.
+    vec3 n = normalize(vNormal);
+    float light = smoothstep(-.79, 1.08, dot(n, vec3(${SAND.key})));
+    float bounce = smoothstep(.20, 1., .62*n.x + .78*n.y);
+    float rim = 1. - clamp(n.z, 0., 1.);
+    vec3 fill = vec3(${SAND.bounce})*bounce*rim + vec3(${SAND.edge})*rim*rim*rim;
+    fill += vec3(${SAND.sky})*max(0., -n.y);
+    vec3 color = pigment * mix(vec3(${SAND.shadow}), vec3(1.), light) + fill;
+    color += dot(slope, vLightUV) * (.56 + .22*light);
+    color *= 1. + min(vPressLight, 0.);
+    color = mix(color, vec3(1., .89, .8), max(vPressLight, 0.));
+    gl_FragColor = vec4(color, 1.);
   }
 `;
 
@@ -168,9 +126,9 @@ function surfaceMesh() {
       const neighbour = (basis) => {
         const v = unit.map((value, i) => value + .003*basis[i]);
         const len = Math.hypot(...v);
-        return gelatinSurfacePoint(v.map(value => value / len));
+        return surfacePoint(v.map(value => value / len));
       };
-      vertices.push(...gelatinSurfacePoint(unit), ...neighbour(tangent), ...neighbour(bitangent), column / columns, row / rows);
+      vertices.push(...surfacePoint(unit), ...neighbour(tangent), ...neighbour(bitangent), column / columns, row / rows);
       if (!row || !column) continue;
       const i = row * (columns + 1) + column;
       indices.push(i - columns - 2, i - columns - 1, i - 1, i - 1, i - columns - 1, i);
@@ -182,10 +140,7 @@ function surfaceMesh() {
 function createProgram(gl) {
   const program = gl.createProgram();
   if (!program) return null;
-  const fragment = gl.getExtension('OES_standard_derivatives')
-    ? '#extension GL_OES_standard_derivatives : enable\n#define GEL_DERIVATIVES\n' + FRAGMENT_SHADER
-    : FRAGMENT_SHADER;
-  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX_SHADER], [gl.FRAGMENT_SHADER, fragment]]) {
+  for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX_SHADER], [gl.FRAGMENT_SHADER, FRAGMENT_SHADER]]) {
     const shader = gl.createShader(type);
     if (!shader) { gl.deleteProgram(program); return null; }
     gl.shaderSource(shader, source);
@@ -201,7 +156,7 @@ function createProgram(gl) {
   return program;
 }
 
-function createGelatinGL(gl, canvas, image) {
+function createGlobeGL(gl, canvas, image) {
   const program = createProgram(gl);
   if (!program) return null;
   gl.useProgram(program);
@@ -231,7 +186,6 @@ function createGelatinGL(gl, canvas, image) {
   const shear = gl.getUniformLocation(program, 'uShear');
   const contact = gl.getUniformLocation(program, 'uContact');
   const press = gl.getUniformLocation(program, 'uPress');
-  const detail = gl.getUniformLocation(program, 'uDetail');
   const basis = new Float32Array(9);
   let pixelLimit = 1200;
   let slowFrames = 0;
@@ -258,7 +212,6 @@ function createGelatinGL(gl, canvas, image) {
     basis.set(rotate([0, 0, 1]), 6);
     gl.uniformMatrix3fv(matrix, false, basis);
     gl.uniform2f(shear, shape.x, shape.y);
-    gl.uniform1f(detail, size * .0055);
     gl.uniform3fv(contact, shape.contact);
     gl.uniform1f(press, shape.press);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -267,7 +220,7 @@ function createGelatinGL(gl, canvas, image) {
   };
 }
 
-export function initGelatinMaterial(planet, schedule) {
+export function initGlobeMaterial(planet, schedule) {
   let canvas = planet.querySelector('[data-globe-material]');
   if (!canvas) return null;
   canvas.addEventListener('webglcontextlost', schedule, { once: true });
@@ -286,7 +239,7 @@ export function initGelatinMaterial(planet, schedule) {
       canvas = replacement;
       usingGL = false;
     }
-    renderer = createGelatinFallback(canvas, image, projectGelatinPoint);
+    renderer = createGlobeFallback(canvas, image, projectGlobePoint, SAND);
   }
   return (rotate, shape, size, frameMs = 0) => {
     if (!image.complete || !image.naturalWidth) return false;
@@ -302,7 +255,7 @@ export function initGelatinMaterial(planet, schedule) {
         const info = gl.getExtension('WEBGL_debug_renderer_info');
         const software = info && /SwiftShader|llvmpipe|softpipe|Software Rasterizer|Microsoft Basic Render Driver/i
           .test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
-        if (!software) renderer = createGelatinGL(gl, canvas, image);
+        if (!software) renderer = createGlobeGL(gl, canvas, image);
       }
       if (!renderer) useFallback();
     }
