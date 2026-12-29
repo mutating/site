@@ -1,0 +1,1561 @@
+/* The examples share the site's type and palette. Local layout is measured against the section. */
+.nd {
+  container-type: inline-size;
+  color: var(--ink);
+  letter-spacing: -0.024em;
+  --accent: var(--compute-accent);
+  --sub: var(--ink-muted);
+  --tint: color-mix(in srgb, var(--hot) 6%, var(--bg));
+  --hair: 1px solid var(--line);
+  --radius: clamp(18px, 2.3cqw, 36px);
+  --pad: clamp(20px, 3.5cqw, 55px);
+  --small: clamp(14px, 1.16cqw, 18px);
+  --mid: clamp(19px, 1.76cqw, 27px);
+  --space: clamp(25px, 3.15cqw, 49px);
+  --coal: #210f1a;
+  --rose: #ff7bae;
+}
+.nd .nd-live {
+  margin-top: clamp(20px, 1.9cqw, 28px);
+}
+.nd :is(p, h2, h3, h4) {
+  margin: 0;
+}
+.nd .nd-live h2 {
+  font-size: clamp(34px, 4.43cqw, 68px);
+  font-weight: 755;
+  letter-spacing: -0.056em;
+  line-height: 1.025;
+  text-wrap: balance;
+}
+.nd h2 em {
+  display: block;
+}
+.nd p {
+  line-height: 1.5;
+  text-wrap: pretty;
+  font-weight: 490;
+}
+.nd .nd-intro {
+  color: var(--sub);
+  font-size: clamp(16px, 1.5cqw, 22px);
+  max-width: 58ch;
+  margin-top: 1.18em;
+}
+.nd .nd-note {
+  font-size: var(--small);
+  letter-spacing: -0.014em;
+  margin-top: 1.05em;
+  color: var(--sub);
+}
+.nd strong,
+.nd b {
+  line-height: 1.08;
+  letter-spacing: -0.043em;
+}
+.nd .nd-label {
+  display: block;
+  font: 630 clamp(11px, 0.91cqw, 14px) / 1.45 var(--compute-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.052em;
+  color: var(--sub);
+}
+.nd button,
+.nd textarea {
+  font: inherit;
+  border: 0;
+  background: none;
+  color: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+}
+.nd button {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 0.2s,
+    transform 0.2s,
+    color 0.2s,
+    box-shadow 0.2s;
+}
+.nd button:focus-visible,
+.nd :is(input, textarea):focus-visible {
+  outline: 3px solid var(--hot);
+  outline-offset: 4px;
+}
+.nd button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.nd button:not(:disabled):active {
+  transform: scale(0.98);
+}
+.nd .nd-icon {
+  display: inline-block;
+  width: 1.29em;
+  height: 1.29em;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.nd .nd-pic {
+  pointer-events: none;
+  user-select: none;
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 1.4cqw 1.2cqw #58082c23);
+}
+.nd-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  color: var(--sub);
+  margin-top: clamp(18px, 2.7cqw, 42px);
+  font-size: clamp(13px, 1.05cqw, 16px);
+  letter-spacing: -0.012em;
+}
+.nd .nd-help {
+  font-size: inherit;
+  gap: 0.5em;
+  padding: 8px 0;
+  color: var(--ink);
+}
+.nd .nd-help .nd-icon {
+  color: var(--accent);
+}
+.nd .nd-modal {
+  color: var(--ink);
+  background: var(--bg);
+  padding: clamp(24px, 3.2vw, 48px);
+  border: var(--hair);
+  border-radius: 24px;
+  width: min(615px, 100% - 24px);
+  max-height: min(88vh, 90dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow);
+}
+.nd-modal::backdrop {
+  background: #1704109e;
+  backdrop-filter: blur(5px);
+}
+body:has(.nd-modal[open]) {
+  overflow: hidden;
+}
+.nd-modal form button {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  background: var(--tint);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+.nd-modal h3 {
+  font-size: clamp(29px, 3.3vw, 45px);
+  line-height: 1.02;
+  letter-spacing: -0.048em;
+  margin-top: 22px;
+}
+.nd-modal h4 {
+  margin: 1.36em 0 0.4em;
+  font-size: clamp(18px, 1.5vw, 22px);
+  letter-spacing: -0.032em;
+  line-height: 1.19;
+}
+.nd-modal p {
+  font-size: 15px;
+  color: var(--sub);
+  letter-spacing: -0.009em;
+}
+.nd-modal .nd-note {
+  padding-top: 16px;
+  border-top: var(--hair);
+  font-size: 13px;
+}
+/* The product section has no dependency on gallery controls. All sizes are relative to its column. */
+.nd {
+  --ds-dim: color-mix(in srgb, var(--ink) 13%, transparent);
+  --ds-peach: #ffdaae;
+  --ds-plum: #331425;
+}
+.nd .nd-live {
+  margin-top: clamp(16px, 1.6cqw, 24px);
+}
+.nd .nd-foot {
+  margin-top: clamp(15px, 1.65cqw, 26px);
+  gap: 7px 15px;
+}
+.nd .nd-help {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 650;
+}
+.nd .nd-help:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.nd-modal .nd-note {
+  margin-top: 20px;
+  font-size: 14px;
+}
+/* The pair is kept in view at every width. The illustration is an independent
+   container so the dials, labels and arrows scale with the two workstations. */
+.nd .ds-body {
+  display: grid;
+  grid-template-columns: minmax(0, 0.81fr) minmax(0, 1.19fr);
+  gap: 4.3cqw;
+  align-items: center;
+}
+.nd .dc-back {
+  grid-template-columns: minmax(0, 1.21fr) minmax(0, 0.79fr);
+}
+.dc-back .ds-head {
+  order: 1;
+}
+.ds-head,
+.dc-sidecopy {
+  display: grid;
+  align-items: start;
+  justify-items: start;
+  gap: clamp(17px, 1.72cqw, 28px);
+}
+.ds-head {
+  gap: clamp(17px, 1.87cqw, 28px);
+}
+.nd .ds-head h2 {
+  font-size: clamp(32px, 3.61cqw, 57px);
+  line-height: 1.005;
+  letter-spacing: -0.056em;
+  text-wrap: balance;
+}
+.nd .dc-sidecopy p {
+  color: var(--sub);
+  font-size: clamp(16px, 1.32cqw, 21px);
+  font-weight: 490;
+  line-height: 1.48;
+  letter-spacing: -0.019em;
+  max-width: 55ch;
+}
+.dc-actions {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: inherit;
+}
+.nd :is(.dc-reverse, .dc-switch, .dc-type) {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  max-width: 100%;
+  background: var(--ink);
+  color: var(--bg);
+  border-radius: 99px;
+  font-size: clamp(14px, 1.15cqw, 17px);
+  font-weight: 665;
+  letter-spacing: -0.024em;
+  line-height: 1.2;
+}
+.nd .dc-reverse {
+  padding: 1em 1.4em;
+  min-height: 46px;
+}
+.nd .dc-reverse:hover,
+.nd .dc-switch button[aria-pressed='false']:hover {
+  background: var(--hot);
+  color: #210c17;
+}
+.nd .dc-reverse svg {
+  transition: transform 0.45s;
+}
+.nd .dc-reverse:hover svg {
+  transform: rotate(180deg);
+}
+.nd .dc-switch {
+  background: var(--surface);
+  color: var(--ink);
+  padding: 5px;
+  gap: 3px;
+  border: var(--hair);
+}
+.nd .dc-switch button {
+  padding: 0.88em 1.15em;
+  min-height: 41px;
+  border-radius: 60px;
+}
+.nd .dc-switch button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+}
+.nd .dc-type {
+  background: var(--surface);
+  color: var(--ink-muted);
+  border: var(--hair);
+  padding: 5px 6px 5px 20px;
+  width: min(100%, 368px);
+}
+.dc-type input {
+  border: none;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 490;
+  background: none;
+  flex: 1;
+  min-width: 50px;
+  color: var(--ink);
+  height: 40px;
+}
+.dc-type input::placeholder {
+  color: var(--sub);
+}
+.dc-type:focus-within {
+  border-color: var(--hot);
+  box-shadow: 0 0 0 3px #ff2a8f26;
+}
+.nd .dc-type button {
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--bg);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+}
+.nd .dc-type button:hover {
+  background: var(--hot);
+  color: var(--coal);
+}
+.dc-clock {
+  display: grid;
+  gap: 13px;
+  width: min(420px, 100%);
+  font-size: clamp(15px, 1.27cqw, 20px);
+  font-weight: 625;
+}
+.dc-clock span {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dc-clock output {
+  color: var(--accent);
+  font-weight: 730;
+  font-variant-numeric: tabular-nums;
+}
+.dc-clock input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  height: 32px;
+  appearance: none;
+  background: linear-gradient(to right, var(--hot) var(--fill), var(--line) var(--fill)) center/100% 6px no-repeat;
+  cursor: ew-resize;
+  accent-color: var(--hot);
+}
+.dc-clock input::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  background: var(--hot);
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--hot);
+}
+.nd .dc-wide {
+  grid-template-columns: 1fr;
+  gap: clamp(26px, 2.15cqw, 38px);
+}
+.dc-wide .ds-head {
+  display: grid;
+  grid-template-columns: 1.17fr 1fr;
+  align-items: center;
+  gap: 5.3cqw;
+}
+.nd .dc-wide .ds-head h2 {
+  font-size: clamp(35px, 3.86cqw, 62px);
+  max-width: 22ch;
+}
+.nd .dc-wide .dc-sidecopy {
+  gap: 1.35cqw;
+}
+.dc-wide .ds-art {
+  --gap: 10%;
+  --padX: 3.7%;
+  --padY: 2%;
+  --photo: 1.45;
+  --base: 2.69cqw;
+  --txt: 1.48cqw;
+}
+.ds-art {
+  container-type: inline-size;
+  isolation: isolate;
+  position: relative;
+  text-align: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--gap, 10%) minmax(0, 1fr);
+  align-items: stretch;
+  border-radius: clamp(22px, 2.38cqw, 40px);
+  padding: var(--padY, 4.3%) var(--padX, 3.1%);
+  color: var(--type, #3a1823);
+  background: var(--field, radial-gradient(ellipse at 65% 9%, #fff2ce 2%, #ffcbab 59%, #ff9ca1));
+  --soft: #713242;
+  --arrow: #bc0052;
+  --chip: #fff8ed;
+  --led: #ff277c;
+  --base: 4.24cqw;
+  --txt: 1.97cqw;
+}
+.nd .dc-tile {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--inner, 2.2cqw);
+  margin: 0;
+  position: relative;
+  z-index: 1;
+  align-items: stretch;
+}
+.dc-viewport {
+  width: 100%;
+  aspect-ratio: var(--photo, 1.075);
+  display: grid;
+  place-items: center;
+  position: relative;
+  z-index: -1;
+}
+.nd .dc-viewport img {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+  object-position: 50% 100%;
+  filter: drop-shadow(0 2.2cqw 1.64cqw #69132e2b);
+}
+.nd .dc-middle {
+  display: grid;
+  justify-items: center;
+  align-self: center;
+  gap: 0.9cqw;
+  padding-bottom: 9cqw;
+  position: relative;
+  z-index: 2;
+  color: var(--arrow);
+}
+.dc-middle i {
+  line-height: 0;
+  display: grid;
+  place-items: center;
+}
+.nd .dc-middle .nd-icon {
+  width: 4.01cqw;
+  height: 4.01cqw;
+  stroke-width: 1.65;
+}
+.dc-arrow {
+  width: 78%;
+  max-width: 100%;
+  display: block;
+  height: auto;
+}
+.dc-info {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  text-align: center;
+  gap: 0.74cqw;
+  flex: 1;
+}
+.nd .dc-info span {
+  color: var(--soft);
+  font-size: clamp(13px, var(--txt), 21px);
+  font-weight: 576;
+  letter-spacing: -0.022em;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+.nd .dc-info b {
+  color: inherit;
+  font-size: clamp(20px, var(--base), 46px);
+  letter-spacing: -0.056em;
+  font-weight: 740;
+  text-wrap: balance;
+  line-height: 1.04;
+  font-variant-numeric: tabular-nums;
+}
+.nd :is(.dc-porcelain, .dc-gallery, .dc-garden, .dc-library, .dc-canopy) .ds-art {
+  --base: 3.19cqw;
+}
+.nd :is(.dc-midnight, .dc-studio, .dc-neon, .dc-duet, .dc-canopy) .ds-art {
+  --type: #fff4fb;
+  --soft: #e6c3d6;
+  --arrow: #ff8eb5;
+  --led: #ff65a0;
+  --chip: #411c32;
+}
+.nd :is(.dc-midnight, .dc-studio, .dc-neon, .dc-duet, .dc-canopy) .dc-viewport img {
+  filter: drop-shadow(0 1.75cqw 1.3cqw #1203137d);
+}
+.nd :is(.dc-midnight, .dc-neon, .dc-gallery, .dc-garden, .dc-die, .dc-team, .dc-canopy) .dc-middle i {
+  width: 7.15cqw;
+  height: 7.15cqw;
+  border-radius: 50%;
+  background: var(--chip);
+  box-shadow: 0 0.45cqw 0.84cqw #38122e12;
+}
+.nd :is(.dc-midnight, .dc-neon, .dc-gallery, .dc-garden, .dc-die, .dc-team, .dc-canopy) .dc-middle {
+  gap: 0.41cqw;
+}
+.nd :is(.dc-midnight, .dc-neon, .dc-gallery, .dc-garden, .dc-die, .dc-team, .dc-canopy) .dc-arrow {
+  width: 63%;
+}
+.nd
+  :is(.dc-studio, .dc-apricot, .dc-satin, .dc-garden, .dc-horizon, .dc-canopy, .dc-skyline)
+  .dc-tile[data-mode='idle']
+  b {
+  color: var(--active, var(--led));
+}
+.nd :is(.dc-porcelain, .dc-sunrise, .dc-garden, .dc-neon, .dc-library, .dc-keyboard, .dc-timer) .dc-viewport {
+  border-radius: 3.36cqw;
+}
+.nd :is(.dc-gallery, .dc-studio, .dc-library, .dc-team, .dc-satin) .dc-info {
+  border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  padding-top: 2cqw;
+}
+.nd :is(.dc-gallery, .dc-satin, .dc-studio, .dc-orbital, .dc-neon) .dc-info {
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+}
+.nd :is(.dc-studio, .dc-library, .dc-die, .dc-timer) .ds-head h2 {
+  font-size: clamp(31px, 3.37cqw, 53px);
+}
+.nd .dc-middle svg {
+  overflow: visible;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nd *,
+  .nd *::after,
+  .nd *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+/* Each version is a matched pair of separately rendered models. */
+/* 61. Peach card, miniature desk with a ceramic case. */
+.dc-apricot .ds-art {
+  --active: #9e0640;
+  --gap: 10.8%;
+  --photo: 1.082;
+  --field: radial-gradient(ellipse at 72% 30%, #fff1ce 9%, #ffdcba 46%, #ffb6ae 89%);
+}
+.dc-apricot .dc-tile {
+  --inner: 3.36cqw;
+}
+.dc-apricot .dc-info {
+  gap: 1.24cqw;
+}
+/* 62. Dots echo the round bulbs in the plinth. */
+.dc-midnight .ds-art {
+  --gap: 9.1%;
+  --base: 3.7cqw;
+  --photo: 1.11;
+  --field:
+    radial-gradient(ellipse at 22% -22%, #923953, transparent 71%),
+    radial-gradient(ellipse at 85% 90%, #621039, transparent 57%), #1b0d1c;
+}
+.dc-midnight .dc-viewport::before {
+  content: '';
+  position: absolute;
+  width: 90%;
+  height: 80%;
+  border-radius: 50%;
+  background: linear-gradient(#fff9df21, #ffffff00);
+}
+.dc-midnight .dc-info {
+  background: #17081380;
+  border: 1px solid #ffbbd223;
+  border-radius: 2.2cqw;
+  padding: 2cqw 0;
+}
+/* 63. One sky joins both sides. */
+.dc-horizon .ds-art {
+  --day: 0%;
+  --field: linear-gradient(107deg, #ffd09f 0%, #ffaead 29%, #a03966 56%, #37152d 78%);
+  --photo: 1.21;
+  --gap: 8%;
+  --padY: 1.98%;
+  --padX: 6%;
+  --arrow: white;
+  --active: white;
+}
+.dc-horizon .ds-art[data-return='true'] {
+  --field: linear-gradient(253deg, #ffd09f 0%, #ffaead 29%, #a03966 56%, #37152d 78%);
+}
+.nd .dc-horizon .dc-tile[data-mode='idle'] {
+  --soft: #f7d8e6;
+  color: white;
+}
+.nd .dc-horizon .dc-info {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 1.26cqw;
+}
+.nd .dc-horizon .dc-tile {
+  --inner: 1.46cqw;
+}
+.nd .dc-horizon .dc-middle {
+  padding-bottom: 4cqw;
+}
+/* 64. Two states on matching light backplates. */
+.dc-porcelain .ds-art {
+  --field: transparent;
+  --padX: 0;
+  --padY: 0;
+  --gap: 6%;
+  --soft: var(--ink-muted);
+  --type: var(--ink);
+  --arrow: var(--accent);
+}
+.dc-porcelain .dc-viewport {
+  aspect-ratio: 0.892;
+  background: linear-gradient(#ffe3cd, #ffb1ba);
+  border-radius: 24cqw 24cqw 3cqw 3cqw !important;
+}
+.dc-porcelain .dc-viewport img {
+  inset: auto 3% 8%;
+  height: 87%;
+  width: 94%;
+}
+.dc-porcelain [data-mode='idle'] .dc-viewport {
+  background: linear-gradient(#53273c, #220c1a);
+}
+.nd .dc-porcelain .dc-middle {
+  gap: 0.8cqw;
+  padding-bottom: 12cqw;
+}
+.nd .dc-porcelain .dc-arrow {
+  width: 100%;
+}
+.nd .dc-porcelain .dc-info {
+  padding-top: 1.1cqw;
+}
+.nd .dc-porcelain .dc-tile[data-mode='idle'] b {
+  color: var(--accent);
+}
+/* 65. Return starts at the idle machine. */
+.dc-sunrise .ds-art {
+  --photo: 1.005;
+  --gap: 10%;
+  --field: var(--surface);
+  border: 1px solid var(--line);
+  --soft: var(--ink-muted);
+  --type: var(--ink);
+  --arrow: var(--accent);
+}
+.dc-sunrise .dc-viewport::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(165deg, #ff929c, #ffe2b2);
+  border-radius: 50%;
+}
+.dc-sunrise .dc-viewport img {
+  inset: -6% 0 auto;
+  height: 103%;
+}
+.dc-sunrise .dc-tile {
+  --inner: 2.8cqw;
+}
+.dc-sunrise .dc-tile[data-mode='idle'] .dc-viewport::before {
+  background: linear-gradient(171deg, #311825, #a7285a);
+}
+.dc-sunrise [data-mode='work'] .dc-info b {
+  color: var(--accent);
+}
+/* 66. A single narrow panorama of the desk and reading chair. */
+.dc-lounge .ds-art {
+  --gap: 7%;
+  --photo: 1.62;
+  --field: linear-gradient(120deg, #ffe4d0, #ffd5c2 41%, #ffabb4 95%);
+  --padX: 2.25%;
+  --padY: 2.22%;
+}
+.nd .dc-lounge .dc-tile {
+  --inner: 1.54cqw;
+}
+.dc-lounge .dc-info {
+  gap: 1.35cqw;
+  align-items: center;
+  flex-direction: row;
+  justify-content: center;
+}
+.nd .dc-lounge .dc-middle {
+  padding-bottom: 4.73cqw;
+}
+.nd .dc-lounge .dc-middle svg.nd-icon {
+  width: 3.2cqw;
+  height: 3.2cqw;
+}
+.dc-lounge .dc-info b {
+  background: var(--type, #341522);
+  color: white;
+  font-size: clamp(16px, 1.95cqw, 30px);
+  padding: 0.32em 0.74em;
+  border-radius: 100px;
+  letter-spacing: -0.04em;
+}
+.dc-lounge [data-mode='idle'] .dc-info b {
+  background: #b90250;
+  color: white;
+}
+/* 67. Two limits on a single softly lit surface. */
+.dc-satin .ds-art {
+  --gap: 7.2%;
+  --photo: 0.988;
+  --field: linear-gradient(123deg, #ffada7, #ffe1c1 47%, #ffc5b3 83%);
+  --padX: 5.2%;
+  --padY: 3.93%;
+  --active: #a40741;
+}
+.nd .dc-satin .dc-info {
+  gap: 1.04cqw;
+}
+.nd .dc-satin .dc-tile {
+  --inner: 3.1cqw;
+}
+.nd .dc-satin .dc-switch {
+  background: transparent;
+}
+/* 68. Matching shelves, with the job state integrated into the cabinet. */
+.dc-gallery .ds-art {
+  --gap: 9%;
+  --padX: 1%;
+  --field: transparent;
+  --padY: 0;
+  --type: var(--ink);
+  --soft: var(--ink-muted);
+  --chip: var(--tint);
+  --arrow: var(--accent);
+  --photo: 0.973;
+}
+.dc-gallery .dc-tile {
+  --inner: 2.8cqw;
+}
+.dc-gallery [data-mode='idle'] .dc-info b {
+  color: var(--accent);
+}
+/* 69. Studio meters. */
+.dc-studio .ds-art {
+  --gap: 8%;
+  --padX: 3.34%;
+  --photo: 1.122;
+  --field:
+    radial-gradient(ellipse at 0 26%, #75244e, transparent 52%),
+    radial-gradient(ellipse at 80% 8%, #62133e, transparent 60%), #24111d;
+  --base: 4.77cqw;
+}
+.dc-studio .ds-art::before {
+  content: '';
+  position: absolute;
+  inset: 4% 6% 30%;
+  background: repeating-linear-gradient(90deg, #ffb3ae13 0 1px, transparent 1px 3.5%);
+  mask-image: linear-gradient(transparent, #000, transparent);
+}
+.dc-studio .dc-tile {
+  --inner: 3.28cqw;
+}
+.nd .dc-studio .dc-middle i::before,
+.nd .dc-studio .dc-middle i::after {
+  content: '';
+  width: 1px;
+  height: 5cqw;
+  background: #fff2;
+}
+.nd .dc-studio .dc-middle i {
+  gap: 1.3cqw;
+}
+.nd .dc-studio .dc-middle i::after {
+  display: none;
+}
+.nd .dc-studio .dc-middle::after {
+  content: '';
+  width: 1px;
+  background: #fff2;
+  height: 5cqw;
+  margin-top: 0.6cqw;
+}
+/* 70. Work resumes in a dark room. */
+.dc-neon .ds-art {
+  --gap: 1.89%;
+  --field: #180b15;
+  --padX: 1.78%;
+  --padY: 1.78%;
+  --base: 3.48cqw;
+}
+.dc-neon .dc-tile {
+  background: linear-gradient(186deg, #40172f, #220d1e);
+  border-radius: 2.54cqw;
+  padding: 4.25% 4% 5.96%;
+  --inner: 2.81cqw;
+}
+.dc-neon .dc-tile[data-mode='idle'] {
+  background: linear-gradient(177deg, #93375c, #41122c);
+}
+.nd .dc-neon .dc-middle {
+  align-items: center;
+  justify-items: center;
+  place-self: center;
+  gap: 0;
+}
+.nd .dc-neon .dc-middle i {
+  background: #180b15;
+  width: 8.2cqw;
+  height: 8.2cqw;
+}
+.nd .dc-neon .dc-arrow {
+  width: 5cqw;
+}
+.dc-neon .dc-info {
+  gap: 1cqw;
+}
+/* 71. A keystroke activates the right side of the desk. */
+.nd .dc-keyboard .ds-head {
+  grid-template-columns: 1fr 1fr;
+  gap: 4.6cqw;
+}
+.dc-keyboard .ds-art {
+  --gap: 6.5%;
+  --padX: 0;
+  --padY: 0;
+  --field: transparent;
+  --arrow: var(--accent);
+  --photo: 1.35;
+  --base: 2.02cqw;
+  --txt: 1.45cqw;
+}
+.dc-keyboard .dc-tile {
+  --inner: 0;
+  overflow: hidden;
+  border-radius: 2.15cqw;
+  background: linear-gradient(152deg, #ffc0ad, #ffe4c6);
+  border: 2px solid transparent;
+}
+.dc-keyboard [data-typed='false'] [data-mode='idle'],
+.dc-keyboard [data-typed='true'] [data-mode='work'] {
+  border-color: var(--hot);
+  box-shadow: 0 0.5cqw 2.3cqw #ff037328;
+}
+.nd .dc-keyboard .dc-viewport img {
+  width: 92%;
+  left: 4%;
+  filter: none;
+  height: 100%;
+}
+.dc-keyboard .dc-info {
+  flex-direction: row;
+  justify-content: space-between;
+  background: #2c1421;
+  --soft: #fad3d8;
+  color: #fff3f5;
+  padding: 1.32cqw 2.41cqw;
+  gap: 2.12cqw;
+}
+.dc-keyboard [data-typed='false'] [data-mode='idle'] .dc-info,
+.dc-keyboard [data-typed='true'] [data-mode='work'] .dc-info {
+  background: #ac0051;
+}
+.nd .dc-keyboard .dc-middle {
+  padding-bottom: 3cqw;
+}
+.nd .dc-keyboard .dc-middle svg.nd-icon {
+  width: 3.2cqw;
+  height: 3.2cqw;
+}
+/* 72. A light room with arched windows. */
+.dc-garden .ds-art {
+  --field: linear-gradient(0deg, #ffdfbc, #fff1e4 60%);
+  --gap: 7%;
+  --padX: 1.44%;
+  --padY: 3.35%;
+  --photo: 0.976;
+  --arrow: #ba1057;
+  --active: #ab0644;
+}
+.nd .dc-garden .dc-info {
+  gap: 1.29cqw;
+  flex: 1;
+  justify-content: flex-start;
+}
+.nd .dc-garden .dc-info b {
+  font-size: clamp(16px, 2.53cqw, 23px);
+  border-radius: 4em;
+  border: 1px solid #eed3ca;
+  padding: 0.42em 0.89em;
+  background: #fff4e9;
+}
+.nd .dc-garden [data-mode='idle'] .dc-info b {
+  background: #321322;
+  color: #ffe6cb;
+}
+.nd .dc-garden .dc-middle i {
+  box-shadow: 0 0 0 1px #d6abb2;
+}
+.nd .dc-garden .dc-middle {
+  padding-bottom: 12cqw;
+}
+/* 73. Compact grid with one light per core. */
+.nd .dc-die .ds-art {
+  --field: linear-gradient(100deg, #ffddbf, #ffb6ae);
+  --gap: 7.7%;
+  --padX: 2.43%;
+  --padY: 3.55%;
+  --photo: 1.147;
+  --base: 4.64cqw;
+}
+.nd .dc-die .ds-head h2 em {
+  display: inline;
+}
+.nd .dc-die .ds-head h2 {
+  font-size: clamp(29px, 3.19cqw, 47px);
+}
+.nd .dc-die .dc-info {
+  flex-direction: column-reverse;
+  justify-content: center;
+  background: #fff7eb;
+  border-radius: 2.14cqw;
+  padding: 1.8cqw 1.44cqw;
+}
+.nd .dc-die [data-mode='idle'] .dc-info {
+  color: white;
+  --soft: #ffc8d9;
+  background: #321822;
+}
+/* 74. Two views of a bookcase anchored to a shelf. */
+.dc-library .ds-art {
+  --gap: 6.3%;
+  --padX: 0;
+  --padY: 1.37%;
+  --field: none;
+  --type: var(--ink);
+  --arrow: var(--accent);
+  --soft: var(--ink-muted);
+  --photo: 0.934;
+}
+.dc-library .ds-art::before {
+  position: absolute;
+  content: '';
+  left: -1%;
+  right: -1%;
+  top: 1.5%;
+  height: 72%;
+  z-index: -1;
+  border-radius: 22cqw 22cqw 2cqw 2cqw;
+  background: linear-gradient(180deg, #ffe6ca, #ffacac 96%);
+}
+.nd .dc-library .dc-middle {
+  padding-bottom: 13cqw;
+  color: #4f162c;
+}
+.nd .dc-library .dc-arrow {
+  width: 94%;
+}
+.nd .dc-library .dc-info {
+  border-top: 0;
+  padding-top: 1cqw;
+}
+.nd .dc-library .dc-tile[data-mode='idle'] b {
+  color: var(--accent);
+}
+/* 75. Circular plinth with a curved readout. */
+.dc-orbital .ds-art {
+  --gap: 6.6%;
+  --padX: 1.7%;
+  --padY: 3%;
+  --field: radial-gradient(circle at 70% 18%, #ffda9c, #ffa498 58%, #ff83a2);
+  --photo: 0.946;
+}
+.dc-orbital .dc-viewport::before {
+  content: '';
+  position: absolute;
+  inset: 4% 1%;
+  border-radius: 50%;
+  background: #fff6e84a;
+}
+.nd .dc-orbital .dc-middle {
+  color: #552032;
+}
+.nd .dc-orbital .dc-info span {
+  color: #5f2638;
+}
+.nd .dc-orbital .dc-tile {
+  --inner: 1.55cqw;
+}
+.nd .dc-orbital .dc-info b {
+  font-size: clamp(19px, 4.68cqw, 45px);
+}
+/* 76. The case has separate CPU and RAM indicators. */
+.dc-duet .ds-art {
+  --gap: 8.5%;
+  --photo: 1.092;
+  --field: linear-gradient(153deg, #421a30, #170e13 72%);
+  --base: 4cqw;
+}
+.dc-duet .dc-viewport::before {
+  content: '';
+  position: absolute;
+  inset: -2% -4%;
+  background: radial-gradient(ellipse, #bf316563, transparent 72%);
+}
+.dc-duet .dc-info {
+  background: #fff1f908;
+  border: 1px solid #ebcad31f;
+  border-radius: 2.3cqw;
+  padding: 2.08cqw;
+}
+.nd .dc-duet .dc-info b {
+  color: #ff82aa;
+}
+.nd .dc-duet [data-resource='memory'] .dc-info b {
+  color: #ffcc9c;
+}
+.nd .dc-duet .dc-switch button::before {
+  display: inline-block;
+  content: '';
+  vertical-align: 0.025em;
+  width: 0.68em;
+  height: 0.68em;
+  border-radius: 21%;
+  margin-right: 0.6em;
+  background: #ff528a;
+}
+.nd .dc-duet .dc-switch button:nth-child(2)::before {
+  background: #ffb481;
+}
+/* 77. Two people, two separate limits. */
+.nd .dc-team .ds-art {
+  --field: linear-gradient(110deg, #fee2c3, #ffcbd4);
+  --gap: 6.1%;
+  --photo: 1.8;
+  --base: 2.25cqw;
+  --padY: 2.09%;
+  --padX: 2.2%;
+}
+.nd .dc-team .dc-info {
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 1.26cqw 1.46cqw 0;
+  align-items: center;
+  gap: 1.63cqw;
+}
+.nd .dc-team .dc-info b {
+  font-size: clamp(18px, 2.25cqw, 36px);
+  white-space: nowrap;
+}
+.nd .dc-team .dc-info span {
+  text-align: left;
+}
+.nd .dc-team .dc-middle {
+  padding-bottom: 6.51cqw;
+}
+.nd .dc-team .dc-middle i {
+  width: 4.72cqw;
+  height: 4.72cqw;
+}
+.nd .dc-team .dc-middle .nd-icon {
+  width: 2.47cqw;
+  height: 2.47cqw;
+}
+.nd .dc-team .dc-tile {
+  --inner: 1.73cqw;
+}
+/* 78. At the threshold the workstation changes, not just the label. */
+.dc-timer .ds-art {
+  --field: none;
+  --gap: 7%;
+  --padX: 0;
+  --padY: 0;
+  --photo: 1.05;
+  --arrow: var(--accent);
+  --type: var(--ink);
+  --soft: var(--ink-muted);
+}
+.dc-timer .dc-tile {
+  --inner: 2.13cqw;
+  transition: background 0.35s;
+}
+.nd .dc-timer .dc-tile .dc-info {
+  border-radius: 2.21cqw;
+  padding: 1.8cqw 0.83cqw;
+  background: var(--tint);
+}
+.nd .dc-timer .dc-tile[data-mode='idle'] .dc-info {
+  background: var(--ink);
+  color: var(--bg);
+  --soft: color-mix(in srgb, var(--bg) 82%, var(--ink));
+}
+.nd .dc-timer .dc-middle .nd-icon {
+  width: 5.11cqw;
+  height: 5.11cqw;
+}
+/* 79. Neon arches on a single dark backdrop. */
+.dc-canopy .ds-art {
+  --photo: 0.92;
+  --gap: 6%;
+  --padX: 4.81%;
+  --padY: 3.43%;
+  --field:
+    radial-gradient(ellipse at 23% 42%, #832044, transparent 45%),
+    radial-gradient(ellipse at 75% 42%, #6d2045, transparent 43%), #1e0e19;
+}
+.nd .dc-canopy .dc-tile {
+  --inner: 1.5cqw;
+}
+.nd .dc-canopy .dc-info {
+  gap: 1.24cqw;
+}
+.nd .dc-canopy .dc-info b {
+  font-size: clamp(16px, 2.93cqw, 27px);
+}
+.nd .dc-canopy .dc-tile[data-mode='idle'] b {
+  color: #ff93bb;
+}
+/* 80. Two halves of the skyline. */
+.nd .dc-skyline .ds-art {
+  --gap: 6.7%;
+  --padX: 2.72%;
+  --padY: 1.77%;
+  --photo: 1.325;
+  --field: transparent;
+  --arrow: var(--accent);
+  --active: #ff98bd;
+}
+.dc-skyline .dc-tile {
+  background: radial-gradient(circle at 62% 43%, #fff1c8, #ffb4ac);
+  padding: 4.49% 7% 5.26%;
+  border-radius: var(--radius);
+  --inner: 1.28cqw;
+}
+.dc-skyline .dc-tile[data-mode='idle'] {
+  background: radial-gradient(circle at 44% 39%, #88334c, #291426 85%);
+  color: #fff4f5;
+  --soft: #fff1f2;
+}
+.nd .dc-skyline .dc-info {
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 1.68cqw;
+}
+.nd .dc-skyline .dc-info b {
+  font-size: clamp(19px, 2.56cqw, 39px);
+  white-space: nowrap;
+}
+.nd .dc-skyline .dc-middle {
+  padding-bottom: 3cqw;
+}
+/* Fit full panels between the neighbouring sections. */
+.nd .dc-apricot .ds-head h2 {
+  font-size: clamp(32px, 3.43cqw, 52px);
+}
+.nd .dc-horizon .ds-art {
+  --photo: 1.29;
+  --padY: 1.7%;
+}
+.nd .dc-horizon .dc-tile[data-mode='idle'] b {
+  color: #ffcddd;
+}
+.nd .dc-wide .ds-head h2 em {
+  display: inline;
+}
+.nd .dc-wide .ds-head h2 {
+  font-size: clamp(31px, 3.65cqw, 56px);
+}
+.nd .ds-head .dc-actions {
+  justify-content: flex-start;
+}
+.nd .dc-garden .dc-info b {
+  white-space: nowrap;
+}
+@container (max-width:1080px) {
+  .nd .ds-body {
+    gap: 3.01cqw;
+  }
+  .nd .ds-head h2 {
+    font-size: clamp(29px, 3.64cqw, 40px);
+  }
+  .nd .dc-info b {
+    line-height: 1.095;
+  }
+  .nd :is(.dc-porcelain, .dc-gallery, .dc-garden, .dc-library, .dc-canopy) .dc-info b {
+    font-size: clamp(15px, 3.27cqw, 20px);
+  }
+  .nd .dc-info span {
+    font-size: clamp(12px, var(--txt), 17px);
+  }
+  .nd .dc-switch button {
+    padding: 0.84em 1em;
+  }
+  .nd .dc-info {
+    gap: 1.3cqw;
+  }
+}
+@container (max-width:870px) {
+  .nd .ds-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(22px, 4.23cqw, 35px);
+  }
+  .nd .ds-body .ds-head {
+    order: 0;
+    grid-template-columns: 1fr;
+    gap: clamp(16px, 2.98cqw, 23px);
+    align-content: start;
+  }
+  .nd .ds-head h2,
+  .nd .ds-body .ds-head h2 {
+    font-size: clamp(28px, 6.06cqw, 47px);
+    text-wrap: pretty;
+    max-width: 24ch;
+    line-height: 1.025;
+  }
+  .nd .ds-body .ds-head h2 em {
+    display: inline;
+  }
+  .nd .ds-head .dc-sidecopy {
+    gap: clamp(17px, 2.98cqw, 22px);
+  }
+  .nd .ds-head .dc-sidecopy p {
+    max-width: 63ch;
+    font-size: clamp(16px, 2.68cqw, 19px);
+  }
+  .nd .ds-art {
+    --inner: 2.16cqw;
+    --base: 4.77cqw;
+    --txt: 2.25cqw;
+  }
+  .nd .dc-wide .dc-viewport {
+    aspect-ratio: 1.18;
+  }
+  .nd .dc-horizon .dc-viewport {
+    aspect-ratio: 0.97;
+  }
+  .nd .dc-team .dc-viewport {
+    aspect-ratio: 1.8;
+  }
+  .nd .dc-lounge .dc-viewport {
+    aspect-ratio: 1.58;
+  }
+  .nd .dc-horizon .ds-art {
+    --padX: 2%;
+    --padY: 4.56%;
+  }
+  .nd .dc-horizon .dc-middle {
+    padding-bottom: 12cqw;
+  }
+  .nd .dc-horizon .dc-tile {
+    --inner: 2.89cqw;
+  }
+  .nd .dc-tile .dc-info {
+    gap: 1.71cqw;
+  }
+  .nd .dc-wide .dc-info {
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.84cqw;
+  }
+  .nd .dc-wide .dc-info b {
+    font-size: clamp(18px, 4.21cqw, 31px);
+  }
+  .nd .dc-wide .dc-info span {
+    font-size: clamp(12px, 2.61cqw, 16px);
+  }
+  .nd .dc-keyboard .dc-info {
+    padding: 3.27cqw 0;
+  }
+  .nd .dc-lounge .dc-info b {
+    font-size: clamp(15px, 3.64cqw, 20px);
+  }
+  .nd .dc-lounge .ds-art {
+    --padY: 4%;
+  }
+  .nd .dc-lounge .dc-tile {
+    --inner: 3.05cqw;
+  }
+  .nd .dc-wide .dc-middle {
+    padding-bottom: 15cqw;
+  }
+  .nd .dc-wide .dc-middle svg.nd-icon {
+    width: 4.35cqw;
+    height: 4.35cqw;
+  }
+  .nd .dc-team .dc-middle i {
+    width: 6cqw;
+    height: 6cqw;
+  }
+  .nd .dc-team .dc-info span {
+    text-align: center;
+  }
+  .nd .dc-gallery .dc-info,
+  .nd .dc-garden .dc-info,
+  .nd .dc-library .dc-info,
+  .nd .dc-porcelain .dc-info,
+  .nd .dc-canopy .dc-info {
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .nd .dc-garden .dc-info b {
+    white-space: normal;
+  }
+  .nd .dc-skyline .dc-viewport {
+    aspect-ratio: 1.185;
+  }
+  .nd .dc-skyline .dc-tile {
+    border-radius: 3.6cqw;
+    padding: 4% 1.66% 6%;
+  }
+  .nd .dc-skyline .ds-art {
+    --padX: 0;
+    --padY: 0;
+  }
+  .nd .dc-keyboard .dc-viewport {
+    aspect-ratio: 1.229;
+  }
+  .nd .dc-keyboard .dc-viewport img {
+    width: 100%;
+    left: 0;
+  }
+  .nd .dc-porcelain .dc-viewport {
+    aspect-ratio: 0.879;
+  }
+}
+@container (max-width:570px) {
+  .nd .ds-body .ds-head h2 {
+    font-size: clamp(25px, 8.11cqw, 39px);
+  }
+  .nd .dc-actions .dc-switch {
+    gap: 0;
+    background: var(--surface);
+  }
+  .nd .dc-actions .dc-switch button {
+    font-size: clamp(12px, 3.61cqw, 15px);
+    padding: 0.92em 0.94em;
+  }
+  .nd .dc-info span {
+    font-size: clamp(12px, 3.51cqw, 15px);
+    letter-spacing: -0.033em;
+  }
+  .nd .dc-info b {
+    font-size: clamp(17px, 5.18cqw, 25px);
+  }
+  .nd .dc-tile {
+    --inner: 3.51cqw;
+  }
+  .nd .ds-art {
+    border-radius: 18px;
+  }
+  .nd .ds-art .dc-tile .dc-info {
+    gap: 1.83cqw;
+    justify-content: space-between;
+  }
+  .nd .dc-tile .dc-info span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.31em;
+  }
+  .nd .dc-wide .dc-tile .dc-info span {
+    font-size: clamp(12px, 3.34cqw, 15px);
+  }
+  .nd :is(.dc-porcelain, .dc-gallery, .dc-garden, .dc-library, .dc-canopy) .dc-info b {
+    font-size: clamp(14px, 4.36cqw, 22px);
+    display: grid;
+    align-items: start;
+    min-height: 2.11em;
+  }
+  .nd .dc-garden .dc-info b {
+    border-radius: 2.6cqw;
+    padding: 2.45cqw 1cqw;
+    align-items: center;
+    min-height: 3.15em;
+    width: 100%;
+    max-width: 30cqw;
+  }
+  .nd .dc-garden .dc-info {
+    padding: 0 1.37cqw;
+  }
+  .nd .dc-middle {
+    padding-bottom: 18cqw;
+    gap: 0.8cqw;
+  }
+  .nd .dc-middle .nd-icon {
+    width: 5.2cqw;
+    height: 5.2cqw;
+  }
+  .nd .dc-neon .dc-middle {
+    padding-bottom: 18cqw;
+  }
+  .nd .dc-neon .dc-middle .nd-icon {
+    width: 4.8cqw;
+    height: 4.8cqw;
+  }
+  .nd .dc-middle .dc-arrow {
+    width: 92%;
+  }
+  .nd .dc-neon .dc-arrow {
+    width: 5cqw;
+  }
+  .nd .dc-tile .dc-info {
+    padding-top: 1.63cqw;
+  }
+  .nd :is(.dc-midnight, .dc-die, .dc-duet, .dc-timer) .dc-info {
+    padding: 2.06cqw;
+  }
+  .nd .dc-midnight .dc-tile .dc-info b {
+    font-size: clamp(15px, 4.37cqw, 22px);
+  }
+  .nd .dc-porcelain .dc-middle,
+  .nd .dc-library .dc-middle {
+    padding-bottom: 21cqw;
+  }
+  .nd .dc-lounge .ds-art {
+    --gap: 5%;
+  }
+  .nd .dc-lounge .dc-middle .dc-arrow {
+    width: 100%;
+  }
+  .nd .dc-lounge .dc-info b {
+    font-size: clamp(15px, 3.91cqw, 18px);
+  }
+  .nd .dc-team .dc-info b {
+    font-size: clamp(14px, 4.05cqw, 21px);
+  }
+  .nd .dc-team .dc-tile .dc-info {
+    padding: 2.9cqw 0 1.12cqw;
+  }
+  .nd .dc-team .dc-tile {
+    --inner: 3.03cqw;
+  }
+  .nd .dc-team .ds-art {
+    --padX: 1.7%;
+    --padY: 4.44%;
+  }
+  .nd .dc-team .dc-viewport {
+    aspect-ratio: 1.715;
+  }
+  .nd .dc-canopy .dc-tile {
+    --inner: 3.36cqw;
+  }
+  .nd .dc-canopy .ds-art {
+    --base: 4.1cqw;
+    --padY: 3.81%;
+  }
+  .nd .dc-skyline .dc-tile .dc-info span {
+    max-width: 16ch;
+  }
+  .nd .dc-skyline .dc-tile .dc-info b {
+    font-size: clamp(16px, 4.64cqw, 24px);
+  }
+  .nd .nd-foot {
+    font-size: 13px;
+    line-height: 1.4;
+    gap: 6px 14px;
+  }
+  .nd .dc-type {
+    width: 100%;
+  }
+}
+.nd .ds-head,
+.nd .dc-sidecopy,
+.nd .dc-actions,
+.nd .dc-type {
+  min-width: 0;
+  max-width: 100%;
+}
+.nd .dc-type input {
+  min-width: 0;
+  width: 0;
+}
+.nd .dc-canopy .ds-art {
+  --gap: 8%;
+}
+.nd .dc-canopy .dc-middle i {
+  width: 6.58cqw;
+  height: 6.58cqw;
+}
+.nd .dc-library .ds-art::before {
+  left: 0;
+  right: 0;
+}
+.nd .dc-duet .dc-viewport::before {
+  inset: 0;
+}
+.nd .dc-horizon .dc-middle .dc-arrow {
+  width: 70%;
+}
+.nd .dc-keyboard .dc-type input:focus-visible {
+  outline: none;
+}
+.nd .dc-team .dc-middle i {
+  max-width: 100%;
+}
+.nd .dc-apricot .ds-head h2 em {
+  display: inline;
+}
+.nd .dc-keyboard .dc-viewport img {
+  inset: auto 0 0;
+  width: 100%;
+}
+@container (max-width:570px) {
+  .nd .dc-canopy .dc-middle i {
+    width: 7.2cqw;
+    height: 7.2cqw;
+  }
+  .nd .dc-porcelain .dc-tile .dc-info b,
+  .nd .dc-gallery .dc-tile .dc-info b,
+  .nd .dc-library .dc-tile .dc-info b {
+    align-items: center;
+    min-height: 1.2em;
+  }
+  .nd .dc-team .dc-tile .dc-info b {
+    white-space: normal;
+  }
+  .nd .dc-type input {
+    font-size: 16px;
+  }
+  .nd .dc-team .dc-viewport {
+    aspect-ratio: 1.79;
+  }
+  .nd .dc-library .dc-tile .dc-info b {
+    font-size: clamp(14px, 4.07cqw, 17px);
+  }
+}
+.nd .dc-keyboard .dc-tile {
+  --inner: 0;
+}
+.nd .dc-keyboard .dc-viewport {
+  overflow: hidden;
+}
+.nd .dc-keyboard .dc-viewport img {
+  height: auto;
+  max-height: none;
+  top: auto;
+  bottom: 0;
+}
+.nd .dc-keyboard .dc-viewport {
+  aspect-ratio: 1.211;
+}
+.nd .dc-keyboard .dc-viewport img {
+  width: 100%;
+  left: 0;
+}
+@container (max-width:870px) {
+  .nd .dc-keyboard .dc-viewport {
+    aspect-ratio: 1.221;
+  }
+}
