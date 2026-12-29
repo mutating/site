@@ -5,9 +5,11 @@ from __future__ import annotations
 import re
 import tomllib
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from PIL import Image
 from playwright.sync_api import expect
 
 from conftest import DriverFactory
@@ -273,6 +275,41 @@ def test_post_byline_reuses_the_author_identity_indicator(
             "href",
             author_url,
         )
+
+
+def test_narrow_author_tooltip_blurs_during_fade(driver: DriverFactory) -> None:
+    """Keep article text softened while the author disclosure fades in.
+
+    Hold the transition near halfway and measure stripes behind the empty
+    top padding. Without blur their full 255-level contrast is still about
+    128 at half opacity, compared with 70–95 through the blurred surface.
+    """
+    page = driver(
+        viewport=(390, 844),
+        initial_path="/blog/markdown-feature-fixture/",
+        load_interactive_visuals=False,
+    )
+    page.add_style_tag(content="""
+        .post__meta::before {
+          content: ""; position: absolute; inset: 100% 0 -160px; pointer-events: none;
+          background: repeating-linear-gradient(90deg, black 0 5px, white 5px 10px);
+        }
+        .post__meta .meta-tooltip, .post__meta .meta-tooltip::before, .post__meta .meta-tooltip > * {
+          transition-duration: 100s;
+          transition-delay: -50s;
+          transition-timing-function: linear;
+        }
+    """)
+    status = page.locator(".post__meta .author-status--post")
+    status.hover()
+    tooltip = status.get_by_role("tooltip")
+    expect(tooltip).to_be_visible()
+    box = tooltip.bounding_box()
+    assert box
+    # A one-pixel screenshot would crop the backdrop before Chromium blurs it.
+    image = Image.open(BytesIO(page.screenshot(clip=box)))
+    low, high = image.crop((40, 8, 100, 9)).getchannel("R").getextrema()
+    assert 40 < high - low < 110
 
 
 def test_narrow_post_author_tooltip_matches_header_and_stays_in_viewport(

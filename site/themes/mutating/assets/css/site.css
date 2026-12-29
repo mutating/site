@@ -3573,9 +3573,24 @@ main:has(> .author-profile) + .site-footer {
   top: calc(100% + 12px);
   left: 0;
   width: min(340px, calc(100vw - 40px));
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: transform 150ms ease, visibility 150ms ease;
+  visibility: hidden;
+}
+
+/* Fading the positioning box would cut off the blur's view of the page. */
+.meta-tooltip::before,
+.meta-tooltip > [role="tooltip"] {
+  opacity: var(--tooltip-opacity, 0);
+  transition: opacity 150ms ease;
+  border-radius: 18px;
+}
+
+.meta-tooltip > [role="tooltip"] {
+  display: block;
   padding: 14px 16px;
   border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
-  border-radius: 18px;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   backdrop-filter: blur(20px) saturate(1.35);
   box-shadow: 0 8px 30px color-mix(in srgb, var(--ink) 5%, transparent);
@@ -3587,14 +3602,6 @@ main:has(> .author-profile) + .site-footer {
   line-height: 1.45;
   text-align: left;
   text-transform: none;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition:
-    opacity 150ms ease,
-    transform 150ms ease,
-    visibility 150ms ease;
-  visibility: hidden;
 }
 
 .author-status--profile .meta-tooltip {
@@ -3609,7 +3616,7 @@ main:has(> .author-profile) + .site-footer {
 .post-reading-time:hover .meta-tooltip,
 .post-reading-time:focus .meta-tooltip,
 .post-reading-time:focus-within .meta-tooltip {
-  opacity: 1;
+  --tooltip-opacity: 1;
   transform: translateY(0);
   visibility: visible;
 }
@@ -4167,9 +4174,8 @@ main:has(> .author-profile) + .site-footer {
   }
 
   /* Match the compact header's glass without filtering the tooltip text. */
-  .post__meta .meta-tooltip {
-    border-color: color-mix(in srgb, var(--line) 88%, var(--tmc-dropdown-surface));
-    background: transparent;
+  .post__meta .meta-tooltip > [role="tooltip"] {
+    background: var(--tmc-dropdown-surface);
     backdrop-filter: none;
   }
 
@@ -4178,9 +4184,6 @@ main:has(> .author-profile) + .site-footer {
     position: absolute;
     inset: 0;
     z-index: -1;
-    border-radius: 17px;
-    pointer-events: none;
-    background: var(--tmc-dropdown-surface);
     backdrop-filter: var(--tmc-dropdown-backdrop);
   }
 

@@ -34,9 +34,40 @@ export interface MobileMenuOptions {
   closeNestedMenus?: boolean;
 }
 
+let backdropId = 0;
+
+// Opacity isolates a disabled button from the page. Pair each button with a
+// separate layer, leaving :disabled (including fieldsets) entirely to CSS.
+function mountDisabledBackdrops(header: HTMLElement, scope: ReturnType<typeof createScope>) {
+  const layers = new Map<HTMLElement, HTMLElement>();
+  const update = (buttons: Set<HTMLElement>) => {
+    for (const [button, layer] of layers) {
+      if (buttons.has(button) && layer.parentNode === button.parentNode) continue;
+      if (button.dataset.tmcAnchor === layer.dataset.tmcAnchor) delete button.dataset.tmcAnchor;
+      layer.remove();
+      layers.delete(button);
+    }
+    for (const button of buttons) {
+      if (layers.has(button)) continue;
+      const layer = scope.document.createElement("span");
+      layer.className = "tmc-button-backdrop";
+      layer.setAttribute("aria-hidden", "true");
+      layer.dataset.tmcAnchor = button.dataset.tmcAnchor = `--tmc-disabled-${++backdropId}`;
+      layers.set(button, layer);
+      button.parentElement!.append(layer);
+    }
+  };
+  const sync = () => update(new Set(header.querySelectorAll<HTMLElement>("button.tmc-square-button")));
+  const observer = new scope.window.MutationObserver(sync);
+  observer.observe(header, { subtree: true, childList: true, attributeFilter: ["class"] });
+  scope.add(() => { observer.disconnect(); update(new Set()); });
+  sync();
+}
+
 /** Keep at least as much viewport for page content as for a sticky header. */
 export function mountHeaderLayout(header: HTMLElement): Cleanup {
   const scope = createScope(header);
+  if (scope.window.CSS.supports("inset: anchor(inside)")) mountDisabledBackdrops(header, scope);
   const offsetKey = "--tmc-header-adjacent-offset";
   const sync = () => {
     if (scope.disposed) return;
@@ -47,7 +78,7 @@ export function mountHeaderLayout(header: HTMLElement): Cleanup {
     const bounds = main.getBoundingClientRect();
     const row = actions.getBoundingClientRect();
     for (const adjacent of Array.from(header.children)) {
-      if (!(adjacent instanceof scope.window.HTMLElement) || adjacent === main) continue;
+      if (!(adjacent instanceof scope.window.HTMLElement) || adjacent === main || adjacent.classList.contains("tmc-button-backdrop")) continue;
       const box = adjacent.getBoundingClientRect();
       const previous = Number.parseFloat(adjacent.style.getPropertyValue(offsetKey)) || 0;
       // Keep a separately wrapped slot in its own row. Otherwise align its

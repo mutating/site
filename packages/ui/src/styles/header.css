@@ -28,7 +28,7 @@
   gap: 10px;
 }
 
-.tmc-header-shell > :not(.tmc-header) {
+.tmc-header-shell > :not(.tmc-header, .tmc-button-backdrop) {
   /* Keep adjacent controls beside the final row when the main header wraps. */
   align-self: flex-end;
   margin-block-end: var(--tmc-header-adjacent-offset, 0px);
@@ -47,7 +47,6 @@
 }
 
 .tmc-header-shell .tmc-square-button {
-  position: relative;
   backdrop-filter: none;
 }
 
@@ -56,25 +55,47 @@
    below the controls. Stay inside the border to avoid scroll overflow. */
 .tmc-header::before,
 .tmc-header-shell .tmc-square-button::before,
-.tmc-header-shell::before,
-.tmc-header-shell::after {
+.tmc-header-shell .tmc-button-backdrop,
+.tmc-header-shell::before {
   position: absolute;
   inset: 0;
   z-index: -1;
   border-radius: 17px; /* 18px outer radius minus the 1px border. */
   pointer-events: none;
-}
-
-.tmc-header::before,
-.tmc-header-shell .tmc-square-button::before,
-.tmc-header-shell::before {
   backdrop-filter: var(--tmc-dropdown-backdrop);
 }
 
+.tmc-header-shell .tmc-button-backdrop {
+  display: none;
+}
+
 @media (width > 1120px) {
+  .tmc-header-shell .tmc-square-button {
+    position: relative;
+  }
+
   .tmc-header::before,
-  .tmc-header-shell .tmc-square-button::before {
+  .tmc-header-shell .tmc-square-button:not(:disabled)::before {
     content: "";
+  }
+
+  .tmc-header-shell .tmc-square-button:disabled {
+    anchor-name: attr(data-tmc-anchor type(<custom-ident>));
+  }
+
+  /* Keep each backdrop inside the button group's scrolling and clipping
+     bounds without overriding positioning supplied by the consumer. */
+  :where(.tmc-header-shell :has(> .tmc-square-button:disabled)) {
+    position: relative;
+  }
+
+  :is(.tmc-header-shell, .tmc-header-shell *):has(> .tmc-square-button:disabled) > .tmc-button-backdrop {
+    display: block;
+    position-anchor: attr(data-tmc-anchor type(<custom-ident>));
+    position-visibility: anchors-visible;
+    inset: anchor(inside, 50%);
+    margin: 1px;
+    opacity: 0.5;
   }
 }
 
@@ -412,19 +433,13 @@
   overscroll-behavior: contain;
 }
 
-/* Keep the open language choices out of the filtered layer as well. */
+/* Before the blur moved off the header, its panels could not filter the
+   page behind it. Keep their translucent backgrounds and links independent. */
+.tmc-header .tmc-mobile-menu > nav,
+.tmc-header .tmc-nav-menu__panel,
+.tmc-header .tmc-dropdown-panel,
 .tmc-header .tmc-language-switcher__list {
   backdrop-filter: none;
-}
-
-.tmc-header .tmc-language-switcher:not(.tmc-language-switcher--mobile) > .tmc-language-switcher__list::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  backdrop-filter: var(--tmc-language-switcher-list-backdrop);
 }
 
 .tmc-language-switcher > .tmc-language-switcher__list[data-tmc-scrollable="false"] {
@@ -732,21 +747,23 @@
   .tmc-header-shell {
     align-items: center;
     gap: 0;
-    border: 1px solid color-mix(in srgb, var(--line) 88%, var(--tmc-dropdown-surface));
+    border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
     border-radius: 18px;
+    background: var(--tmc-dropdown-surface);
     box-shadow: 0 8px 30px color-mix(in srgb, var(--ink) 5%, transparent);
   }
 
-  /* The compact shell is itself a stacking context. Paint its single
-     tinted surface above the blur and below both sets of controls. */
+  /* Reach the straight edges, rounding the blur just inside the frame's
+     antialiased corners. */
   .tmc-header-shell::before {
     content: "";
-    z-index: -2;
+    border-radius: 20px;
   }
 
-  .tmc-header-shell::after {
-    content: "";
-    background: var(--tmc-dropdown-surface);
+  /* Adjacent menus join the same surface at this breakpoint. */
+  .tmc-header-shell .tmc-dropdown-panel,
+  .tmc-header-shell .tmc-language-switcher__list {
+    backdrop-filter: none;
   }
 
   .tmc-header,
