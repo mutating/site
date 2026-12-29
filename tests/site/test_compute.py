@@ -1526,6 +1526,9 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
         assert len(titles) == len(targets)
         for number, title in enumerate(titles, 1):
             assert title.startswith(f"{number:02} / ")
+        label = page.locator("#download .section-index").bounding_box()
+        heading = page.locator("#download-title").bounding_box()
+        assert label["x"] + label["width"] / 2 == pytest.approx(heading["x"] + heading["width"] / 2, abs=1)
 
     check_links()
     first = links.first

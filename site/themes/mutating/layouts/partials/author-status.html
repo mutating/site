@@ -17,8 +17,10 @@
     <i class="author-status__light" aria-hidden="true"></i>
     <span class="author-status__label">{{ T $statusLabelKey | upper }}</span>
   {{- end }}
-  <span class="meta-tooltip author-status__tooltip" id="{{ $tooltipID }}" role="tooltip">
-    {{ T "author_disclosure" }}
-    {{ if eq $status "robot" }}{{ T "author_identity_robot" (dict "author" $localizedAuthor.Title) }}{{ else }}{{ T "author_identity_human" (dict "author" $localizedAuthor.Title) }}{{ end }}
+  <span class="meta-tooltip">
+    <span class="author-status__tooltip" id="{{ $tooltipID }}" role="tooltip">
+      {{ T "author_disclosure" }}
+      {{ if eq $status "robot" }}{{ T "author_identity_robot" (dict "author" $localizedAuthor.Title) }}{{ else }}{{ T "author_identity_human" (dict "author" $localizedAuthor.Title) }}{{ end }}
+    </span>
   </span>
 </div>

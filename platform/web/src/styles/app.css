@@ -219,6 +219,13 @@ h3 {
   height: 40px;
   border-radius: 50%;
 }
+@media (width > 1120px) {
+  .user-menu .avatar--round {
+    /* Keep the initial on its own transparent layer so Chromium preserves
+       its text antialiasing independently of the button's glass. */
+    will-change: opacity;
+  }
+}
 .user-menu-header {
   position: relative;
   display: flex;

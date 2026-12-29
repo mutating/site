@@ -21,7 +21,9 @@
       <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format "02 January 2006" }}</time>
       <span class="post-reading-time" tabindex="0" aria-describedby="post-word-count">
         <span>{{ T "reading_time" (dict "count" $localizedPage.ReadingTime) }}</span>
-        <span class="meta-tooltip post-reading-time__tooltip" id="post-word-count" role="tooltip">{{ T "word_count" (dict "count" $localizedPage.WordCount) }}</span>
+        <span class="meta-tooltip">
+          <span class="post-reading-time__tooltip" id="post-word-count" role="tooltip">{{ T "word_count" (dict "count" $localizedPage.WordCount) }}</span>
+        </span>
       </span>
       {{ with .Params.author }}
         {{ $author := site.GetPage (printf "/authors/%s" .) }}
