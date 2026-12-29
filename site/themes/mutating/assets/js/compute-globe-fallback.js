@@ -1,24 +1,5 @@
 // Keep the surface, its artwork, and the pins on the same projection when
 // WebGL is unavailable. The CPU renderer uses a smaller mesh and pixel buffer.
-const ROWS = 48;
-const COLUMNS = 80;
-const STRIDE = COLUMNS + 1;
-
-function sphereVertices() {
-  const vertices = [];
-  for (let row = 0; row <= ROWS; row++) {
-    const lat = (row / ROWS - .5) * Math.PI;
-    const radius = Math.cos(lat);
-    for (let column = 0; column <= COLUMNS; column++) {
-      const lon = (column / COLUMNS - .5) * (2 * Math.PI);
-      vertices.push({
-        unit: [radius * Math.sin(lon), Math.sin(lat), radius * Math.cos(lon)],
-        radius, u: radius * column / COLUMNS, v: row / ROWS,
-      });
-    }
-  }
-  return vertices;
-}
 
 function smooth(lo, hi, value) {
   const t = Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
@@ -29,18 +10,14 @@ function dot(light, x, y, z) {
   return light[0]*x + light[1]*y + light[2]*z;
 }
 
-function lightVertex(vertex, left, right, above, below, material) {
-  const ax = right.x - left.x, ay = right.y - left.y, az = right.z - left.z;
-  const bx = below.x - above.x, by = below.y - above.y, bz = below.z - above.z;
+function lightVertex(vertex, point, along, across, material) {
+  const ax = along[0] - point[0], ay = along[1] - point[1], az = along[2] - point[2];
+  const bx = across[0] - point[0], by = across[1] - point[1], bz = across[2] - point[2];
   let x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
   const length = Math.hypot(x, y, z);
-  if (length < 1e-8) {
-    [x, y, z] = vertex.normal;
-  } else {
-    x /= length;
-    y /= length;
-    z /= length;
-  }
+  x /= length;
+  y /= length;
+  z /= length;
   const { key, bounce, edge, sky, softDirection, softLight } = material;
   vertex.light = smooth(-.79, 1.08, dot(key, x, y, z));
   const rim = 1 - Math.max(0, z);
@@ -53,7 +30,7 @@ function lightVertex(vertex, left, right, above, below, material) {
   vertex.blue = bounce[2]*lower + edge[2]*grazing + sky[2]*upper + softLight[2]*sheen;
   // The tangent frame turns with the mesh, so the relief is lit from the same
   // direction even when the user turns the globe upside down.
-  const strength = .56 + .19*vertex.light;
+  const strength = (.56 + .19*vertex.light) * smooth(0, material.polarFade, vertex.radius);
   vertex.lightU = strength * dot(key, ax, ay, az) / (Math.hypot(ax, ay, az) || 1);
   vertex.lightV = strength * dot(key, bx, by, bz) / (Math.hypot(bx, by, bz) || 1);
 }
@@ -80,10 +57,10 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   const longSlope = (bottom.x - top.x) / (bottom.y - top.y);
   const upperSlope = (middle.x - top.x) / (middle.y - top.y || 1);
   const lowerSlope = (bottom.x - middle.x) / (bottom.y - middle.y || 1);
-  // Allow for the convergence of meridians before choosing a mip level.
-  // Only foreshortening at the horizon should blur the surface.
-  const footprint = levels[0].width * levels[0].height * Math.max(a.radius, b.radius, c.radius)
-    / (COLUMNS * ROWS * area);
+  // Use the triangle's actual area in the radius-weighted texture coordinates.
+  // The number of segments varies from one parallel to the next.
+  const uvArea = (b.u - a.u)*(c.v - a.v) - (c.u - a.u)*(b.v - a.v);
+  const footprint = levels[0].width * levels[0].height * uvArea / area;
   const level = Math.max(0, Math.min(levels.length - 1, Math.round(.5 * Math.log2(footprint))));
   const { data, width, height } = levels[level];
   const { base, grain, reliefTint, shadow, damp } = material;
@@ -144,7 +121,7 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   }
 }
 
-export function createGlobeFallback(canvas, image, createProjection, material) {
+export function createGlobeFallback(canvas, image, { uv, indices, project }, material) {
   const ctx = canvas.getContext('2d');
   const sample = document.createElement('canvas');
   // Prefilter the fine grains once for the smaller software canvas.
@@ -158,8 +135,10 @@ export function createGlobeFallback(canvas, image, createProjection, material) {
     sampler.drawImage(sample, 0, 0, w*2, h*2, 0, 0, w, h);
     levels.push(sampler.getImageData(0, 0, w, h));
   }
-  const vertices = sphereVertices();
-  const projectSurface = createProjection(vertices.map(vertex => vertex.unit));
+  const vertices = [];
+  for (let i = 0; i < uv.length; i += 3) {
+    vertices.push({ u: uv[i], v: uv[i + 1], radius: uv[i + 2] });
+  }
   let frame;
 
   return (rotate, imprints, size) => {
@@ -168,31 +147,18 @@ export function createGlobeFallback(canvas, image, createProjection, material) {
       frame = ctx.createImageData(size, size);
     }
     frame.data.fill(0);
-    const project = projectSurface(rotate, imprints);
+    const pointAt = project(rotate, imprints);
     for (let i = 0; i < vertices.length; i++) {
       const vertex = vertices[i];
-      const [x, y, z, packed] = project(i);
-      vertex.packing = packed;
-      vertex.x = size * (.5 + .42 * x);
-      vertex.y = size * (.5 + .42 * y);
-      vertex.z = size * .42 * z;
-      vertex.normal = rotate(vertex.unit);
+      const point = pointAt(3*i);
+      vertex.packing = point[3];
+      vertex.x = size * (.5 + .42 * point[0]);
+      vertex.y = size * (.5 + .42 * point[1]);
+      lightVertex(vertex, point, pointAt(3*i + 1), pointAt(3*i + 2), material);
     }
-    for (let row = 0; row <= ROWS; row++) {
-      for (let col = 0; col <= COLUMNS; col++) {
-        const i = row * STRIDE + col;
-        const left = row * STRIDE + (col + COLUMNS - 1) % COLUMNS;
-        const right = row * STRIDE + (col + 1) % COLUMNS;
-        lightVertex(vertices[i], vertices[left], vertices[right],
-          vertices[row ? i - STRIDE : i], vertices[row < ROWS ? i + STRIDE : i], material);
-      }
-    }
-    for (let row = 0; row < ROWS; row++) {
-      for (let col = 0; col < COLUMNS; col++) {
-        const i = row * STRIDE + col, j = i + STRIDE;
-        paintTriangle(vertices[i], vertices[i + 1], vertices[j], frame.data, size, levels, material);
-        paintTriangle(vertices[j], vertices[i + 1], vertices[j + 1], frame.data, size, levels, material);
-      }
+    for (let i = 0; i < indices.length; i += 3) {
+      paintTriangle(vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]],
+        frame.data, size, levels, material);
     }
     ctx.putImageData(frame, 0, 0);
     return true;

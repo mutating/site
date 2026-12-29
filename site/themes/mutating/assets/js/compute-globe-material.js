@@ -17,8 +17,8 @@ const PRINT_DEPTH = .068;
 // affected samples and their hollow and bank weights at full pressure.
 function imprintProfile(points, { center, trail }) {
   const samples = [];
-  for (let i = 0; i < points.length; i++) {
-    const [x, y, z] = points[i];
+  for (let i = 0; i < points.length; i += 3) {
+    const x = points[i], y = points[i + 1], z = points[i + 2];
     let dx = x - center[0], dy = y - center[1], dz = z - center[2];
     // Distance to the closest point along the short drag groove.
     const t = Math.max(0, Math.min(1, (dx*trail[0] + dy*trail[1] + dz*trail[2]) * trail[3]));
@@ -27,21 +27,24 @@ function imprintProfile(points, { center, trail }) {
     dz -= t * trail[2];
     let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS);
     if (q >= 1.1) continue;
-    const clumps = Math.sin(39*x - 31*z) * Math.sin(45*y + 17*z);
-    q *= 1 + .11 * clumps;
-    const bed = Math.max(0, 1 - q / .54);
-    const lip = Math.max(0, 1 - 7.2 * (q - .52) ** 2);
-    samples.push(i, bed*bed * (2.4 - 1.4*bed), lip*lip * (.21 + .07*clumps));
+    const clumps = Math.sin(16*x - 13*z) * Math.sin(19*y + 7*z);
+    q *= 1 + .07 * clumps;
+    if (q >= 1) continue;
+    // Both the height and the slope ease into the untouched sand. Broader
+    // clumps keep the narrow highlight on the bank from breaking into facets.
+    const bed = Math.max(0, 1 - q / .8);
+    const lip = 4*q*(1 - q);
+    samples.push(i / 3, bed**4 * (4 - 3*bed), lip**4, .21 + .035*clumps);
   }
-  return samples;
+  return new Float32Array(samples);
 }
 
 // Combine all live prints on the mesh so their count is independent of
 // shader uniform limits. Overlapping prints cannot dig through the globe.
 function createSandField(points) {
   const profiles = new WeakMap();
-  const packing = new Float32Array(points.length);
-  const banks = new Float32Array(points.length);
+  const packing = new Float32Array(points.length / 3);
+  const banks = new Float32Array(points.length / 3);
   return imprints => {
     if (!imprints.length) return null;
     packing.fill(0);
@@ -53,10 +56,12 @@ function createSandField(points) {
         samples = imprintProfile(points, mark);
         profiles.set(mark.trail, samples);
       }
-      for (let j = 0; j < samples.length; j += 3) {
+      for (let j = 0; j < samples.length; j += 4) {
         const i = samples[j];
-        packing[i] = Math.max(packing[i], mark.amount * samples[j + 1]);
-        banks[i] = Math.max(banks[i], mark.amount * samples[j + 2]);
+        // Compact only the remaining loose sand, blending intersecting
+        // prints without a sharp crease where their heights match.
+        packing[i] += (1 - packing[i]) * mark.amount * samples[j + 1];
+        banks[i] += (samples[j + 3] - banks[i]) * mark.amount * samples[j + 2];
       }
     }
     for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * (1 - packing[i]);
@@ -65,15 +70,19 @@ function createSandField(points) {
 }
 
 export function createGlobeProjection(units) {
-  const points = units.map(surfacePoint);
+  return createProjection(new Float32Array(units.flatMap(surfacePoint)));
+}
+
+function createProjection(points) {
   const sample = createSandField(points);
   return (rotate, imprints) => {
     const packing = sample(imprints);
     return i => {
       const packed = packing?.[i] ?? 0;
       const scale = 1 - PRINT_DEPTH * packed;
-      const [x, y, z] = rotate(points[i]);
-      return [x * scale, y * scale, z * scale, packed];
+      const j = 3*i;
+      const [x, y, z] = rotate([points[j] * scale, points[j + 1] * scale, points[j + 2] * scale]);
+      return [x, y, z, packed];
     };
   };
 }
@@ -81,6 +90,7 @@ export function createGlobeProjection(units) {
 // Luminance stores grain sampled from the computer cases and the relief shadows.
 // R-Y and B-Y encode the local slopes so lighting follows the turning map.
 const SAND = {
+  polarFade: .042,
   key: [-.405, -.828, .388],
   base: [.857, .713, .580],
   grain: [.47, .69, .79],
@@ -96,7 +106,7 @@ const SAND = {
 
 const VERTEX_SHADER = `
   attribute vec3 aPoint, aAlong, aAcross, aPacking;
-  attribute vec2 aUV;
+  attribute vec3 aUV;
   uniform mat3 uOrientation;
   varying vec3 vUV;
   varying vec3 vNormal;
@@ -116,10 +126,7 @@ const VERTEX_SHADER = `
     // Resolve the fixed light along the turning meridians and parallels.
     vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
     vPacking = aPacking.x;
-    // Weight longitude by the radius of the parallel. A pole vertex has
-    // no longitude and must not pull all the meridians to one side.
-    float radius = length(aPoint.xz);
-    vUV = vec3(aUV.x * radius, aUV.y, radius);
+    vUV = aUV;
     gl_Position = vec4(point.x*.84, -point.y*.84, -point.z*.65, 1.);
   }
 `;
@@ -138,7 +145,9 @@ const FRAGMENT_SHADER = `
     float bias = log2(clamp(2. * vUV.z, .005, 1.));
     vec3 texel = texture2D(uAtlas, uv, bias).rgb;
     float sand = dot(texel, vec3(.299, .587, .114));
-    vec2 slope = texel.rb - sand;
+    // The atlas has no unique tangent direction at a pole. Keep the grain
+    // and the imprint normal there, fading only the atlas relief.
+    vec2 slope = (texel.rb - sand) * smoothstep(0., ${SAND.polarFade}, vUV.z);
     // Packed sand is darker and smoother. Loose grains catch light on the bank.
     vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*vPacking);
 
@@ -158,31 +167,48 @@ const FRAGMENT_SHADER = `
   }
 `;
 
-function surfaceMesh() {
-  const columns = 160, rows = 96;
-  const vertices = [], indices = [], samples = [];
+// Keep the spacing of adjacent samples comparable in both directions,
+// including at the polar caps where the parallels get shorter.
+function surfaceMesh(columns, rows) {
+  const samples = [], uv = [], indices = [];
+  const step = .003, norm = Math.hypot(1, step);
+  let previous = 0, previousCount = 0;
   for (let row = 0; row <= rows; row++) {
     const lat = (row / rows - .5) * Math.PI;
-    for (let column = 0; column <= columns; column++) {
-      const lon = (column / columns - .5) * 2 * Math.PI;
+    const cy = row === 0 || row === rows ? 0 : Math.cos(lat);
+    const sy = Math.sin(lat);
+    const count = cy ? Math.max(16, Math.round(columns * cy)) : 0;
+    const start = uv.length / 3;
+    for (let column = 0; column <= count; column++) {
+      const u = count ? column / count : .5;
+      const lon = (u - .5) * 2 * Math.PI;
       const sl = Math.sin(lon), cl = Math.cos(lon);
-      const cy = Math.cos(lat), sy = Math.sin(lat);
       const unit = [cy*sl, sy, cy*cl];
       const tangent = [cl, 0, -sl], bitangent = [-sy*sl, cy, -sy*cl];
-      const neighbour = (basis) => {
-        const v = unit.map((value, i) => value + .003*basis[i]);
-        const len = Math.hypot(...v);
-        return surfacePoint(v.map(value => value / len));
-      };
-      const point = surfacePoint(unit), along = neighbour(tangent), across = neighbour(bitangent);
-      samples.push(point, along, across);
-      vertices.push(...point, ...along, ...across, column / columns, row / rows);
-      if (!row || !column) continue;
-      const i = row * (columns + 1) + column;
-      indices.push(i - columns - 2, i - columns - 1, i - 1, i - 1, i - columns - 1, i);
+      // Tangent steps have the same physical length at every latitude.
+      const neighbour = basis => surfacePoint(unit.map((value, i) => (value + step*basis[i]) / norm));
+      samples.push(...surfacePoint(unit), ...neighbour(tangent), ...neighbour(bitangent));
+      // Weight longitude by the radius of the parallel so neither pole
+      // pulls the other texture coordinates towards its own meridian.
+      uv.push(u * cy, row / rows, cy);
     }
+    // Advance whichever edge has the earlier midpoint in longitude. At
+    // either pole the whole ring connects to one shared, smoothly lit vertex.
+    let i = 0, j = 0;
+    while (i < previousCount || j < count) {
+      const a = previous + i, b = start + j;
+      if (i < previousCount && (2*i + 1)*count <= (2*j + 1)*previousCount) {
+        indices.push(a, a + 1, b);
+        i++;
+      } else {
+        indices.push(b, a, b + 1);
+        j++;
+      }
+    }
+    previous = start;
+    previousCount = count;
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), samples };
+  return { points: new Float32Array(samples), uv: new Float32Array(uv), indices: new Uint16Array(indices) };
 }
 
 function createProgram(gl) {
@@ -209,20 +235,24 @@ function createGlobeGL(gl, canvas, image) {
   const program = createProgram(gl);
   if (!program) return null;
   gl.useProgram(program);
-  const { vertices, indices, samples } = surfaceMesh();
+  // The shorter polar rings keep this mesh within WebGL 1's 16-bit indices.
+  const { points, uv, indices } = surfaceMesh(384, 240);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+  for (const [i, name] of ['aPoint', 'aAlong', 'aAcross'].entries()) {
+    const attr = gl.getAttribLocation(program, name);
+    gl.vertexAttribPointer(attr, 3, gl.FLOAT, false, 36, i * 12);
+    gl.enableVertexAttribArray(attr);
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+  const texCoord = gl.getAttribLocation(program, 'aUV');
+  gl.vertexAttribPointer(texCoord, 3, gl.FLOAT, false, 0, 0);
+  gl.enableVertexAttribArray(texCoord);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-  let offset = 0;
-  for (const [name, components] of [['aPoint', 3], ['aAlong', 3], ['aAcross', 3], ['aUV', 2]]) {
-    const attr = gl.getAttribLocation(program, name);
-    gl.vertexAttribPointer(attr, components, gl.FLOAT, false, 44, offset);
-    gl.enableVertexAttribArray(attr);
-    offset += 4*components;
-  }
   // One packing value for the vertex and each neighbour used for its normal.
-  const sample = createSandField(samples);
+  const sample = createSandField(points);
   const field = gl.createBuffer();
   const packingAttr = gl.getAttribLocation(program, 'aPacking');
   gl.bindBuffer(gl.ARRAY_BUFFER, field);
@@ -293,7 +323,8 @@ export function initGlobeMaterial(planet, schedule) {
       canvas = replacement;
       usingGL = false;
     }
-    renderer = createGlobeFallback(canvas, image, createGlobeProjection, SAND);
+    const { points, uv, indices } = surfaceMesh(160, 96);
+    renderer = createGlobeFallback(canvas, image, { uv, indices, project: createProjection(points) }, SAND);
   }
   return (rotate, imprints, cssSize, frameMs = 0) => {
     if (!image.complete || !image.naturalWidth) return false;
