@@ -2773,6 +2773,8 @@ async def test_unallocated_oidc_successor_uses_its_own_admission_worker(
         monkeypatch.setattr(client, "_transport", httpx.MockTransport(finish_during_failed_read))
 
     async def cleanup_only(app):
+        # The shared worker schedules VM teardown before the cleanup worker runs.
+        await local_tick(app)
         await run_once(app, phase="cleanup")
 
     await chain.pump(0, reconcile_ci=cleanup_only)
@@ -2907,6 +2909,7 @@ async def test_released_vm_wakes_same_attempt_successor_before_deadline(
             return
         assert waiting.isolate_id is None and waiting.next_check == waiting.deadline
         chain.clock.now += timedelta(seconds=1)
+        await local_tick(chain.app)
         await chain.deliver_tasks()
         assert await run_once(chain.app, phase=admission)
         await chain.deliver_tasks()
@@ -3386,6 +3389,7 @@ async def test_first_exact_job_check_can_run_after_controller_downtime(chain, po
     chain.clock.now = running.expires_at + timedelta(
         seconds=ci_controller.OUTCOME_LOOKUP_SECONDS + 1
     )
+    await local_tick(chain.app)
     assert await run_once(chain.app, phase="cleanup")
     outcome = await chain.state("job:700")
     assert outcome.reason == "github_success" and outcome.finished_at == completed_at
@@ -3516,6 +3520,7 @@ async def test_already_accepted_runner_gets_a_last_preparation_check(
     else:
         chain.clock.now = issued.deadline
         await schedule(chain.app, chain.clock)
+        await local_tick(chain.app)
     if delivery == "webhook":
         await chain.webhook("workflow_job", "in_progress", job)
     else:
@@ -3940,6 +3945,7 @@ async def test_exact_result_lookup_survives_temporary_repository_removal(
     if restored_by == "expired":
         chain.clock.now = waiting.github_outcome_deadline
         await repository_access_event(chain, "added")
+        await local_tick(chain.app)
         assert not await run_once(chain.app, phase="cleanup")
     else:
         if restored_by == "event":

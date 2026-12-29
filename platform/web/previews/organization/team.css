@@ -108,7 +108,7 @@
 .team-widget[data-navigation="top"] .section-tabs { justify-content: start; }
 .team-widget[data-navigation="header"] .section-tabs { padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
 .team-widget[data-navigation="header"] .section-tabs button { min-height: 28px; padding: 4px 7px; text-align: start; }
-.team-widget .team-navigation-rail { display: grid; grid-template-columns: minmax(112px, .33fr) minmax(0, 1fr); gap: 9px; }
+.team-widget .team-navigation-rail { display: grid; grid-template-columns: minmax(max-content, .33fr) minmax(0, 1fr); gap: 9px; }
 .team-navigation-rail .section-tabs { align-self: start; padding-inline-end: 7px; border-inline-end: 1px solid var(--line); }
 .team-navigation-rail .section-tabs button { min-height: 39px; text-align: start; }
 .team-navigation-rail .team-invite > summary { grid-template-columns: minmax(0, 1fr) 16px; grid-template-areas: "identity identity" "role disclosure"; }
@@ -252,7 +252,7 @@
 .team-leader .team-person-summary { min-height: 78px; padding: 10px; }
 .team-leader .team-person-name strong { font-size: 17px; }
 .team-leader .team-avatar { width: 47px; height: 47px; border-radius: 13px; font-size: 17px; }
-.team-widget[data-roster="table"] { --team-role-column: minmax(93px, 27%); }
+.team-widget[data-roster="table"] { --team-role-column: minmax(104px, 27%); }
 .team-table-head { display: grid; grid-template-columns: minmax(0, 1fr) var(--team-role-column) 16px; gap: 6px; padding: 6px 7px; border-bottom: 1px solid var(--line); color: var(--ink-muted); font: 580 10px/1.3 var(--mono); }
 .team-widget[data-roster="table"] .team-person-summary { grid-template-columns: auto minmax(0, 1fr) var(--team-role-column) 16px; gap: 6px; padding: 7px; }
 .team-widget[data-roster="table"] .team-person:nth-child(odd) { background: var(--surface); }
@@ -318,6 +318,9 @@
 .team-drawer-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .team-invite-drawer { margin-bottom: 9px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-raised); }
 
+@container team-widget (max-width: 380px) {
+  .team-navigation-rail .team-person-summary { grid-template-columns: auto minmax(0, 1fr) 16px; grid-template-areas: "avatar identity disclosure" "role role role"; padding: 7px 5px; }
+}
 @container team-widget (max-width: 365px) {
   .team-title-row h2 { font-size: 20px; }
   .team-title-row h2 .team-widget-icon { width: 31px; height: 31px; }
@@ -325,20 +328,23 @@
   .team-section-columns section + section { padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
   .team-profiles[data-layout="master"] { grid-template-columns: minmax(0, 1fr); }
   .team-profiles[data-layout="master"] .team-profile-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .team-navigation-rail .team-person-summary { grid-template-columns: auto minmax(0, 1fr) 16px; grid-template-areas: "avatar identity disclosure" "role role role"; padding: 7px 5px; }
 }
-@container team-widget (max-width: 320px) {
+@container team-widget (max-width: 336px) {
   .team-invite > summary { grid-template-columns: minmax(0, 1fr) 17px; grid-template-areas: "identity disclosure" "role disclosure"; }
-}
-@container team-widget (max-width: 285px) {
   .team-widget .team-navigation-rail { grid-template-columns: minmax(0, 1fr); }
   .team-navigation-rail .section-tabs { padding: 0 0 5px; border: 0; border-bottom: 1px solid var(--line); }
+}
+@container team-widget (max-width: 285px) {
   .team-person-summary { grid-template-columns: auto minmax(0, 1fr) 17px; grid-template-areas: "avatar identity disclosure" "avatar role disclosure"; }
   .team-widget[data-roster="table"] .team-person-summary { grid-template-areas: "avatar identity role disclosure"; }
-  .team-widget[data-roster="table"] .team-person-summary .team-role { padding-inline: 3px; }
 }
-@container team-widget (max-width: 240px) {
+@container team-widget (max-width: 266px) {
+  .team-widget .section-tabs button { padding-inline: 3px; }
   .team-group-columns, .team-widget:is([data-roster="portraits"],[data-roster="profiles"]) .team-roster { grid-template-columns: minmax(0, 1fr); }
+}
+@container team-widget (max-width: 253px) {
+  .team-table-head { display: none; }
+  .team-widget[data-roster="table"] .team-person-summary { grid-template-columns: auto minmax(0, 1fr) 16px; grid-template-areas: "avatar identity disclosure" "avatar role disclosure"; }
 }
 
 @media (max-width: 1320px) {

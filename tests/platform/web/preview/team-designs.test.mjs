@@ -246,7 +246,7 @@ for (const engine of ["chromium", "firefox", "webkit"]) {
         [63, ".team-widget [role=tab]"],
         [68, ".team-person-name strong, .team-person .team-role"],
         [71, ".team-person .team-role"],
-        [72, ".team-person .team-role"],
+        [72, ".team-person-name strong, .team-person .team-role"],
       ]) {
         await choose(page, number);
         await page.evaluate(() => document.fonts.ready);
@@ -257,7 +257,7 @@ for (const engine of ["chromium", "firefox", "webkit"]) {
       await page.getByRole("link", { name: "Все 20" }).click();
       await page.locator(".team-gallery-card").last().waitFor();
       const labels = page.locator(".team-gallery-sample :is(.section-tabs button, .team-person-name strong, .team-role)");
-      for (const width of [320, 1140, 1280, 1440]) {
+      for (const width of [280, 320, 365, 1140, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         for (const pane of ["Участники", "Приглашения"]) {
           const switcher = page.getByRole("button", { name: pane, exact: true });
