@@ -4166,12 +4166,29 @@ main:has(> .author-profile) + .site-footer {
     position: static;
   }
 
+  /* Match the compact header's glass without filtering the tooltip text. */
+  .post__meta .meta-tooltip {
+    border-color: color-mix(in srgb, var(--line) 88%, var(--tmc-dropdown-surface));
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .post__meta .meta-tooltip::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 17px;
+    pointer-events: none;
+    background: var(--tmc-dropdown-surface);
+    backdrop-filter: var(--tmc-dropdown-backdrop);
+  }
+
   .post__meta .author-status--post .meta-tooltip {
     right: 0;
     left: 0;
     width: auto;
     max-width: none;
-    background: color-mix(in srgb, var(--bg) 93%, transparent);
   }
 
   .post__meta .post-reading-time .meta-tooltip {
@@ -4179,7 +4196,6 @@ main:has(> .author-profile) + .site-footer {
     left: 0;
     width: max-content;
     max-width: min(340px, 100%);
-    background: color-mix(in srgb, var(--bg) 93%, transparent);
   }
 
   .post__nav {

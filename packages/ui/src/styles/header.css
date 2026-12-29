@@ -43,8 +43,39 @@
   border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
   border-radius: 18px;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(20px) saturate(1.35);
   box-shadow: 0 8px 30px color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.tmc-header-shell .tmc-square-button {
+  position: relative;
+  backdrop-filter: none;
+}
+
+/* A moving page can invalidate the blur every frame. Keep the tint and
+   controls out of that render pass. The sticky shell stacks the backdrops
+   below the controls. Stay inside the border to avoid scroll overflow. */
+.tmc-header::before,
+.tmc-header-shell .tmc-square-button::before,
+.tmc-header-shell::before,
+.tmc-header-shell::after {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 17px; /* 18px outer radius minus the 1px border. */
+  pointer-events: none;
+}
+
+.tmc-header::before,
+.tmc-header-shell .tmc-square-button::before,
+.tmc-header-shell::before {
+  backdrop-filter: var(--tmc-dropdown-backdrop);
+}
+
+@media (width > 1120px) {
+  .tmc-header::before,
+  .tmc-header-shell .tmc-square-button::before {
+    content: "";
+  }
 }
 
 .tmc-header {
@@ -381,6 +412,21 @@
   overscroll-behavior: contain;
 }
 
+/* Keep the open language choices out of the filtered layer as well. */
+.tmc-header .tmc-language-switcher__list {
+  backdrop-filter: none;
+}
+
+.tmc-header .tmc-language-switcher:not(.tmc-language-switcher--mobile) > .tmc-language-switcher__list::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: var(--tmc-language-switcher-list-backdrop);
+}
+
 .tmc-language-switcher > .tmc-language-switcher__list[data-tmc-scrollable="false"] {
   overflow: visible;
 }
@@ -686,18 +732,27 @@
   .tmc-header-shell {
     align-items: center;
     gap: 0;
-    border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+    border: 1px solid color-mix(in srgb, var(--line) 88%, var(--tmc-dropdown-surface));
     border-radius: 18px;
-    background: color-mix(in srgb, var(--bg) 93%, transparent);
-    backdrop-filter: blur(20px) saturate(1.35);
     box-shadow: 0 8px 30px color-mix(in srgb, var(--ink) 5%, transparent);
+  }
+
+  /* The compact shell is itself a stacking context. Paint its single
+     tinted surface above the blur and below both sets of controls. */
+  .tmc-header-shell::before {
+    content: "";
+    z-index: -2;
+  }
+
+  .tmc-header-shell::after {
+    content: "";
+    background: var(--tmc-dropdown-surface);
   }
 
   .tmc-header,
   .tmc-header-shell .tmc-square-button {
     border: 0;
     background: transparent;
-    backdrop-filter: none;
     box-shadow: none;
   }
 
