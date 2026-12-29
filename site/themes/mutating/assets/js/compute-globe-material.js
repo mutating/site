@@ -10,20 +10,40 @@ function surfacePoint([x, y, z]) {
   return [x * radius, y * radius, z * radius];
 }
 
-// This view-space deformation is also evaluated for the material vertices below.
-// Shear has opposite signs on the near and far sides. Pressure leaves a local
-// depression under the fingertip and raises the surrounding surface.
-export function projectGlobePoint(unit, rotate, shape) {
-  const [x, y, z] = rotate(surfacePoint(unit));
-  const [cx, cy, cz] = shape.contact;
-  const facing = Math.max(0, x*cx + y*cy + z*cz);
-  const dent = facing ** 12;
-  const spread = 3.4 * shape.press * dent * (1 - dent);
-  const lag = .80*z + .46*(y*y - x*x) + .18*x*y;
-  const pressure = shape.press * dent;
-  return [x + (x - cx*facing)*spread - cx*pressure + shape.x*lag,
-    y + (y - cy*facing)*spread - cy*pressure + shape.y*lag,
-    z + (z - cz*facing)*spread - (cz + .4)*pressure];
+export const MAX_IMPRINTS = 8;
+const PRINT_RADIUS = .245;
+const PRINT_DEPTH = .068;
+
+// A shallow rounded hollow surrounded by a low bank of displaced grains.
+// The strongest impression wins at each point, so taps cannot dig through
+// the globe. Keep this profile in sync with packedSand in the vertex shader.
+function packedSand([x, y, z], imprints) {
+  let hollow = 0, bank = 0;
+  for (const { center, trail, amount } of imprints) {
+    let dx = x - center[0], dy = y - center[1], dz = z - center[2];
+    // Distance to the closest point along the short drag groove.
+    const t = Math.max(0, Math.min(1, (dx*trail[0] + dy*trail[1] + dz*trail[2]) * trail[3]));
+    dx -= t * trail[0];
+    dy -= t * trail[1];
+    dz -= t * trail[2];
+    let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS);
+    if (q >= 1.1) continue;
+    const clumps = Math.sin(39*x - 31*z) * Math.sin(45*y + 17*z);
+    q *= 1 + .11 * clumps;
+    const bed = Math.max(0, 1 - q / .54);
+    const lip = Math.max(0, 1 - 7.2 * (q - .52) ** 2);
+    hollow = Math.max(hollow, amount * bed*bed * (2.4 - 1.4*bed));
+    bank = Math.max(bank, amount * lip*lip * (.21 + .07*clumps));
+  }
+  return hollow - bank * (1 - hollow);
+}
+
+export function projectGlobePoint(unit, rotate, imprints) {
+  const point = surfacePoint(unit);
+  const packed = packedSand(point, imprints);
+  const scale = 1 - PRINT_DEPTH * packed;
+  const [x, y, z] = rotate(point);
+  return [x * scale, y * scale, z * scale, packed];
 }
 
 // Luminance stores grain sampled from the computer cases and the relief shadows.
@@ -32,6 +52,7 @@ const SAND = {
   key: [-.405, -.828, .388],
   base: [.857, .713, .580],
   grain: [.47, .69, .79],
+  damp: [.165, .19, .21],
   reliefTint: [.88, 1, 1.04],
   shadow: [.695, .646, .606],
   bounce: [.158, .081, .068],
@@ -45,46 +66,48 @@ const VERTEX_SHADER = `
   attribute vec3 aPoint, aAlong, aAcross;
   attribute vec2 aUV;
   uniform mat3 uOrientation;
-  uniform vec2 uShear;
-  uniform vec3 uContact;
-  uniform float uPress;
+  uniform vec4 uImprints[${MAX_IMPRINTS}];
+  uniform vec4 uTrails[${MAX_IMPRINTS}];
+  uniform int uCount;
   varying vec3 vUV;
   varying vec3 vNormal;
   varying vec2 vLightUV;
-  varying float vPressLight;
+  varying float vPacking;
   const vec3 key = vec3(${SAND.key});
 
-  float pressureWeight(float facing) {
-    float cube = facing*facing*facing;
-    float sixth = cube*cube;
-    return sixth*sixth;
+  float packedSand(vec3 p) {
+    float hollow = 0., bank = 0.;
+    for (int i = 0; i < ${MAX_IMPRINTS}; i++) {
+      if (i >= uCount) break;
+      vec4 mark = uImprints[i];
+      vec4 trail = uTrails[i];
+      vec3 delta = p - mark.xyz;
+      delta -= trail.xyz * clamp(dot(delta, trail.xyz) * trail.w, 0., 1.);
+      float q = dot(delta * delta, vec3(1.16, .88, 1.)) / ${PRINT_RADIUS * PRINT_RADIUS};
+      if (q >= 1.1) continue;
+      float clumps = sin(39.*p.x - 31.*p.z) * sin(45.*p.y + 17.*p.z);
+      q *= 1. + .11 * clumps;
+      float bed = max(0., 1. - q / .54);
+      float lip = max(0., 1. - 7.2 * (q - .52) * (q - .52));
+      hollow = max(hollow, mark.w * bed*bed * (2.4 - 1.4*bed));
+      bank = max(bank, mark.w * lip*lip * (.21 + .07*clumps));
+    }
+    return hollow - bank * (1. - hollow);
   }
 
-  vec3 deform(vec3 p, float facing, float dent) {
-    float spread = 3.4 * uPress * dent * (1.0 - dent);
-    float lag = .80*p.z + .46*(p.y*p.y - p.x*p.x) + .18*p.x*p.y;
-    return p + (p - uContact*facing) * spread
-      - (uContact + vec3(0., 0., .4)) * (uPress * dent) + vec3(uShear * lag, 0.);
-  }
-
-  vec3 neighbour(vec3 source) {
-    vec3 p = uOrientation * source;
-    float facing = max(dot(p, uContact), 0.);
-    return deform(p, facing, pressureWeight(facing));
+  vec3 deform(vec3 p, float packing) {
+    return uOrientation * (p * (1. - ${PRINT_DEPTH} * packing));
   }
 
   void main() {
-    vec3 rest = uOrientation * aPoint;
-    float facing = max(dot(rest, uContact), 0.);
-    float dent = pressureWeight(facing);
-    vec3 point = deform(rest, facing, dent);
-    vec3 tangent = normalize(neighbour(aAlong) - point);
-    vec3 bitangent = normalize(neighbour(aAcross) - point);
+    float packing = packedSand(aPoint);
+    vec3 point = deform(aPoint, packing);
+    vec3 tangent = normalize(deform(aAlong, packedSand(aAlong)) - point);
+    vec3 bitangent = normalize(deform(aAcross, packedSand(aAcross)) - point);
     vNormal = normalize(cross(tangent, bitangent));
     // Resolve the fixed light along the turning meridians and parallels.
     vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
-    vec3 across = rest - facing * uContact;
-    vPressLight = uPress * dent * (30. * (1. - dent) * dot(across, vec3(.71, .70, -.04)) - 2.8 * dent);
+    vPacking = packing;
     // Weight longitude by the radius of the parallel. A pole vertex has
     // no longitude and must not pull all the meridians to one side.
     float radius = length(aPoint.xz);
@@ -99,7 +122,7 @@ const FRAGMENT_SHADER = `
   varying vec3 vUV;
   varying vec2 vLightUV;
   varying vec3 vNormal;
-  varying float vPressLight;
+  varying float vPacking;
 
   void main() {
     vec2 uv = vec2(vUV.x / max(vUV.z, .00001), vUV.y);
@@ -108,7 +131,8 @@ const FRAGMENT_SHADER = `
     vec3 texel = texture2D(uAtlas, uv, bias).rgb;
     float sand = dot(texel, vec3(.299, .587, .114));
     vec2 slope = texel.rb - sand;
-    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5);
+    // Packed sand is darker and smoother. Loose grains catch light on the bank.
+    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*vPacking);
 
     // Broad diffuse key, warm bounced light below and a soft grazing edge.
     vec3 n = normalize(vNormal);
@@ -121,14 +145,13 @@ const FRAGMENT_SHADER = `
     fill += vec3(${SAND.softLight}) * sheen * sheen;
     vec3 color = pigment * mix(vec3(${SAND.shadow}), vec3(1.), light) + fill;
     color += vec3(${SAND.reliefTint}) * dot(slope, vLightUV) * (.56 + .19*light);
-    color *= 1. + min(vPressLight, 0.);
-    color = mix(color, vec3(1., .89, .8), max(vPressLight, 0.));
+    color *= 1. - vec3(${SAND.damp}) * vPacking;
     gl_FragColor = vec4(color, 1.);
   }
 `;
 
 function surfaceMesh() {
-  const columns = 80, rows = 48;
+  const columns = 160, rows = 96;
   const vertices = [], indices = [];
   for (let row = 0; row <= rows; row++) {
     const lat = (row / rows - .5) * Math.PI;
@@ -206,11 +229,13 @@ function createGlobeGL(gl, canvas, image) {
   gl.frontFace(gl.CW); // The projection points the Y axis down the page.
   gl.enable(gl.CULL_FACE);
   const matrix = gl.getUniformLocation(program, 'uOrientation');
-  const shear = gl.getUniformLocation(program, 'uShear');
-  const contact = gl.getUniformLocation(program, 'uContact');
-  const press = gl.getUniformLocation(program, 'uPress');
+  const marks = gl.getUniformLocation(program, 'uImprints[0]');
+  const trails = gl.getUniformLocation(program, 'uTrails[0]');
+  const count = gl.getUniformLocation(program, 'uCount');
+  const data = new Float32Array(MAX_IMPRINTS * 4);
+  const trailData = new Float32Array(MAX_IMPRINTS * 4);
   const basis = new Float32Array(9);
-  return (rotate, shape, size) => {
+  return (rotate, imprints, size) => {
     if (gl.isContextLost()) return false;
     if (canvas.width !== size || canvas.height !== size) {
       canvas.width = canvas.height = size;
@@ -220,9 +245,16 @@ function createGlobeGL(gl, canvas, image) {
     basis.set(rotate([0, 1, 0]), 3);
     basis.set(rotate([0, 0, 1]), 6);
     gl.uniformMatrix3fv(matrix, false, basis);
-    gl.uniform2f(shear, shape.x, shape.y);
-    gl.uniform3fv(contact, shape.contact);
-    gl.uniform1f(press, shape.press);
+    gl.uniform1i(count, imprints.length);
+    if (imprints.length) {
+      for (let i = 0; i < imprints.length; i++) {
+        data.set(imprints[i].center, 4*i);
+        data[4*i + 3] = imprints[i].amount;
+        trailData.set(imprints[i].trail, 4*i);
+      }
+      gl.uniform4fv(marks, data);
+      gl.uniform4fv(trails, trailData);
+    }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
     return true;
@@ -253,7 +285,7 @@ export function initGlobeMaterial(planet, schedule) {
     }
     renderer = createGlobeFallback(canvas, image, projectGlobePoint, SAND);
   }
-  return (rotate, shape, cssSize, frameMs = 0) => {
+  return (rotate, imprints, cssSize, frameMs = 0) => {
     if (!image.complete || !image.naturalWidth) return false;
     if (renderer === undefined) {
       // Software WebGL can stall input while compositing. The scanline renderer
@@ -281,9 +313,9 @@ export function initGlobeMaterial(planet, schedule) {
       pixelLimit = Math.max(MIN_LIMIT, Math.round(Math.min(pixelLimit, nativeSize) * .75));
       slowFrames = 0;
     }
-    if (renderer?.(rotate, shape, Math.min(pixelLimit, nativeSize))) return true;
+    if (renderer?.(rotate, imprints, Math.min(pixelLimit, nativeSize))) return true;
     if (!usingGL) return false;
     useFallback();
-    return renderer?.(rotate, shape, Math.min(pixelLimit, nativeSize)) ?? false;
+    return renderer?.(rotate, imprints, Math.min(pixelLimit, nativeSize)) ?? false;
   };
 }

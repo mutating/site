@@ -275,7 +275,7 @@ def test_compute_globe_surface_matches_poster_and_rotates_with_the_map(driver: D
 
 
 @pytest.mark.parametrize("has_touch", [False, True])
-def test_compute_globe_rebounds_after_a_press_between_frames(driver: DriverFactory, has_touch: bool) -> None:
+def test_compute_globe_keeps_an_imprint_after_a_tap_between_frames(driver: DriverFactory, has_touch: bool) -> None:
     page = driver(
         initial_path="/products/compute/", viewport=(1440, 1000),
         reduced_motion="reduce", has_touch=has_touch,
@@ -288,8 +288,8 @@ def test_compute_globe_rebounds_after_a_press_between_frames(driver: DriverFacto
     page.clock.run_for(32)
     before = pin.bounding_box()
     assert before
-    # The clock stays paused through both pointer events. This land marker
-    # below the equator visibly follows the indentation, then springs back.
+    # Even when both events happen between frames, the marker below the
+    # equator should stay pressed into the sand as the globe starts to turn.
     x = before["x"] + before["width"] / 2
     y = before["y"] + before["height"] / 2
     if has_touch:
@@ -299,10 +299,49 @@ def test_compute_globe_rebounds_after_a_press_between_frames(driver: DriverFacto
     page.clock.run_for(64)
     pressed = pin.bounding_box()
     page.clock.run_for(144)
-    rebound = pin.bounding_box()
-    assert pressed and rebound
+    released = pin.bounding_box()
+    assert pressed and released
     assert pressed["y"] < before["y"] - 2
-    assert rebound["y"] > before["y"] + .3
+    assert released["y"] == pytest.approx(pressed["y"], abs=.5)
+
+
+def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
+    expect(page.locator("[data-globe-rendered]")).to_be_visible()
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
+    page.emulate_media(reduced_motion="no-preference")
+    page.clock.run_for(32)
+
+    def center(key: str) -> tuple[float, float]:
+        box = page.locator(f'[data-hero-pin="{key}"]').bounding_box()
+        assert box
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    first, other = center("A"), center("E")
+    page.mouse.move(*first)
+    page.mouse.down()
+    page.clock.run_for(64)
+    shallow = center("A")[1]
+    page.clock.run_for(448)
+    deep = center("A")[1]
+    assert shallow < first[1] - 2
+    assert deep < shallow - 1
+    assert center("E") == pytest.approx(other, abs=.1)
+
+    # Start a second press before the next frame so the globe stays still.
+    page.mouse.up()
+    page.mouse.move(*other)
+    page.mouse.down()
+    page.clock.run_for(160)
+    assert center("A")[1] == pytest.approx(deep, abs=.2)
+    assert center("E")[1] > other[1] + 2
+    page.clock.fast_forward(4500)
+    assert deep < center("A")[1] < first[1]
+    page.clock.fast_forward(4000)
+    assert center("A") == pytest.approx(first, abs=.1)
+    assert center("E")[1] > other[1] + 2
+    page.mouse.up()
 
 
 def test_compute_globe_keeps_a_vertical_touch_drag_from_scrolling_the_page(driver: DriverFactory) -> None:
