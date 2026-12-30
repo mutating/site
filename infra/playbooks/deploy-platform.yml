@@ -109,6 +109,39 @@
       loop: [intra_server/app.py, dist/index.html]
       when: intra_service.stat.exists
 
+    - name: Read the staged Intra entry point
+      ansible.builtin.slurp:
+        src: "{{ release_root }}/{{ release_id }}/platform/intra/dist/index.html"
+      register: intra_staged_page
+      when: intra_service.stat.exists
+
+    - name: Check the staged Intra bundles before activation
+      ansible.builtin.include_tasks: tasks/verify-intra-assets.yml
+      vars:
+        intra_index_html: "{{ intra_staged_page.content | b64decode }}"
+        intra_staged_dist: "{{ release_root }}/{{ release_id }}/platform/intra/dist"
+      when: intra_service.stat.exists
+
+    - name: Load the staged Intra factory as the runtime user before stopping the platform
+      ansible.builtin.command:
+        chdir: "{{ release_root }}/{{ release_id }}/platform/intra"
+        argv:
+          - runuser
+          - -u
+          - throng
+          - --
+          - "{{ release_root }}/{{ release_id }}/platform/api/.venv/bin/python"
+          - -I
+          - -B
+          - -c
+          - |
+            import sys
+            sys.path.insert(0, ".")
+            from uvicorn.importer import import_from_string
+            import_from_string("intra_server.app:create_app")()
+      changed_when: false
+      when: intra_service.stat.exists
+
     - name: Activate with SQLite backup and a concurrent-deployment guard
       ansible.builtin.command:
         argv: [/usr/local/sbin/mutating-activate, "{{ release_id }}"]

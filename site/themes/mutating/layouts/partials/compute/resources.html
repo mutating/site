@@ -5,36 +5,26 @@
       <h2 class="section-heading" id="control-title">{{ .heading }} <em>{{ .emphasis }}</em></h2>
       <p>{{ .description }}</p>
       <p>{{ .options }}</p>
-      <button class="compute-control__swap" type="button" data-demo-controls aria-controls="control-example" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 8h16m-5-5 5 5-5 5m5 3H4m5 5-5-5 5-5"/>
-        </svg>
-        <span data-away>{{ .show_return }}</span>
-        <span data-return>{{ .show_idle }}</span>
-      </button>
     </div>
-    <div class="compute-control__example" id="control-example" aria-live="polite" aria-atomic="true" aria-describedby="control-caption">
-      <figure>
-        <img src="{{ "compute-desk-work.webp" | relURL }}" width="1060" height="972" loading="lazy" decoding="async" alt="">
-        <figcaption><span data-away>{{ .active }}</span><span data-return>{{ .returned }}</span><b>{{ .active_limit }}</b></figcaption>
-      </figure>
-      <div class="compute-control__transition" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
-          <g data-away><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></g>
-          <g data-return><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></g>
-        </svg>
-        <svg viewBox="0 0 66 26" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 13H62M50 2L62 13 50 24"/>
-        </svg>
+    <div class="compute-control__example" id="control-example"
+      data-active="{{ .active }}" data-waiting="{{ .waiting }}" data-idle="{{ .idle }}"
+      data-low="{{ .active_limit }}" data-high="{{ .idle_limit }}">
+      <button class="compute-control__stage" data-studio="{{ "compute-studio/" | relURL }}"
+        type="button" disabled aria-label="{{ .switch_desk }}">
+        <img src="{{ "compute-studio/poster.webp" | relURL }}" width="1740" height="834" loading="lazy" decoding="async" alt="{{ .scene }}">
+        <canvas width="1740" height="834" hidden aria-hidden="true"></canvas>
+      </button>
+      <div class="compute-control__limits" aria-live="polite" aria-atomic="true">
+        <figure>
+          <figcaption data-state="active"><span>{{ .active }}</span><b>{{ .active_limit }}</b></figcaption>
+        </figure>
+        <figure>
+          <figcaption data-state="idle"><span>{{ .idle }}</span><b>{{ .idle_limit }}</b></figcaption>
+        </figure>
       </div>
-      <figure class="compute-control__idle">
-        <img src="{{ "compute-desk-idle.webp" | relURL }}" width="1060" height="972" loading="lazy" decoding="async" alt="">
-        <figcaption><span>{{ .idle }}</span><b>{{ .idle_limit }}</b></figcaption>
-      </figure>
     </div>
   </div>
   <div class="compute-control__footer">
-    <span id="control-caption">{{ .caption }}</span>
     <button type="button" aria-haspopup="dialog" aria-controls="control-guide" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
         <circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.3"/>

@@ -51,3 +51,33 @@ def test_server_rejects_unverified_client_step(tmp_path):
     assert not result.stdout and not result.stderr
     with auth.Store(db).connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM admins").fetchone()[0] == 0
+
+
+def test_server_utility_enrolls_and_revokes_in_the_configured_store(tmp_path):
+    path = tmp_path / "private/auth.db"
+    seed = secrets.token_bytes(20)
+    now = int(auth.time.time())
+    payload = {
+        "hash": auth.PASSWORDS.hash(secrets.token_urlsafe()),
+        "seed": base64.b64encode(seed).decode(),
+        "code": auth.authenticator(seed).generate(now).decode(),
+    }
+
+    def invoke(action, stdin):
+        result = subprocess.run(
+            [sys.executable, "-I", auth.__file__, action, "owner"],
+            env={**os.environ, "INTRA_AUTH_DB": str(path)},
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert not result.stdout and not result.stderr
+
+    invoke("set", json.dumps(payload))
+    store = auth.Store(path)
+    with store.connection() as db:
+        assert db.execute("SELECT login, last_step FROM admins").fetchone() == ("owner", now // 30)
+    invoke("revoke", "")
+    with store.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM admins").fetchone()[0] == 0

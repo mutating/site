@@ -204,6 +204,9 @@ jobs:
       - name: Intra with SQLite
         env:
           PYTHONPATH: platform/intra
+          # Use the same branch coverage policy and interpreter as the API suite.
+          PYTEST_ADDOPTS: >-
+            ${{ matrix.python == '3.12' && '--cov=platform/intra --cov-config=platform/api/pyproject.toml --cov-report=term-missing --cov-fail-under=100' || '' }}
         run: uv run --project platform/api --python "${{ matrix.python }}" pytest -c platform/api/pyproject.toml tests/platform/intra -q
       # Python 3.11's coroutine/greenlet tracing loses executed lines and branches.
       # Run every test on every supported version; measure coverage on Python 3.12.

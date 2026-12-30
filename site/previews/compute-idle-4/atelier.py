@@ -605,7 +605,6 @@ def chair(taken, alt=0):
 def worker(alt=0, reading=False, standing=False):
     tone = [skin, tan, skin][alt]
     shirt = [sweater, wool, plum][alt]
-    color = [hair, hair, hazel][alt]
     for k in [-1, 1]:
         if standing:
             sweep(
@@ -666,12 +665,18 @@ def worker(alt=0, reading=False, standing=False):
         rod(shirt, (k * 0.41, -0.326, 1.521), (k * 0.368, -0.197, 1.568), 0.137)
         ball(tone, k * 0.343, -0.067, 1.613, 0.124, 0.193, 0.094, 14 * k)
         ball(tone, k * 0.241, -0.043, 1.599, 0.055, 0.094, 0.053)
-    # Rounded head with a distinct profile, glasses, ears and tied hair.
+    worker_head(alt, reading)
+
+
+def worker_head(alt=0, reading=False):
+    # Also rendered separately for the interactive workstation's gaze.
+    tone = [skin, tan, skin][alt]
+    color = [hair, hair, hazel][alt]
     base = begin()
     x, y, z = 0, -1.047, 2.346
     ball(tone, x, y, z, 0.503, 0.488, 0.539)
     ball(tone, 0, y + 0.466, z - 0.024, 0.086, 0.088, 0.068)
-    ball(color, x, y - 0.123, z + 0.124, 0.558, 0.53, 0.553)
+    crown = ball(color, x, y - 0.123, z + 0.124, 0.558, 0.53, 0.553)
     ball(color, x, y - 0.048, z + 0.365, 0.531, 0.505, 0.334)
     for k in [-1, 1]:
         ball(tone, 0.484 * k, y + 0.012, z - 0.025, 0.096, 0.088, 0.135)
@@ -699,10 +704,13 @@ def worker(alt=0, reading=False, standing=False):
             )
     if alt != 1:
         rod(metal, (-0.06, y + 0.546, z + 0.08), (0.06, y + 0.546, z + 0.08), 0.016)
+    bun = []
     if alt == 0:
-        ball(berry, 0, y - 0.435, z + 0.495, 0.224, 0.177, 0.13)
-        ball(color, 0, y - 0.573, z + 0.625, 0.334, 0.322, 0.346)
-        ball(color, 0, y - 0.61, z + 0.722, 0.301, 0.292, 0.266)
+        bun = [
+            ball(color, 0, y - 0.573, z + 0.625, 0.334, 0.322, 0.346),
+            ball(color, 0, y - 0.61, z + 0.722, 0.301, 0.292, 0.266),
+            ball(berry, 0, y - 0.435, z + 0.495, 0.224, 0.177, 0.13),
+        ]
         for k in [-1, 1]:
             ball(gold, k * 0.549, y + 0.02, z - 0.106, 0.041, 0.043, 0.049)
     elif alt == 1:
@@ -742,6 +750,7 @@ def worker(alt=0, reading=False, standing=False):
             0.01,
         )
         rotate(base, (0, -1.125, 1.928), -17, "X")
+    return crown, bun
 
 
 def typing(x, y, z, k, wide=False):

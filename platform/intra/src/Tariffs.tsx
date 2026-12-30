@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button } from "@mutating/ui/react";
-import { request } from "./api";
+import { ApiError, request } from "./api";
 import { Icon } from "./icons";
-import { display, kinds, publication, type Catalogue, type Editor, type Group, type Plan } from "./tariff";
+import { display, fieldLabels, kinds, labelCatalogue, publication, visibleName, type Catalogue, type Editor, type Group, type Plan } from "./tariff";
 import { TariffDialog } from "./TariffDialog";
 import "./tariffs.css";
 
 type Open = (editor: Editor) => void;
 
 function Actions({ group, plan, open }: { group: Group; plan?: Plan; open: Open }) {
-  const label = plan ? "тариф «" + plan.name + "»" : "тип «" + group.name + "»";
+  const label = plan ? "тариф «" + visibleName(plan) + "»" : "тип «" + group.label + "»";
   return <div className="actions">
     <button className="icon-button" title="Изменить" aria-label={"Изменить " + label}
       onClick={() => open(plan ? { kind: "plan", group, plan } : { kind: "type", group })}>
@@ -23,17 +23,18 @@ function Actions({ group, plan, open }: { group: Group; plan?: Plan; open: Open 
 }
 
 function Detail({ group, open }: { group: Group; open: Open }) {
+  const labels = fieldLabels(group.fields);
   return <section className="detail stack" aria-label="Тарифы выбранного типа">
     <div className="tmc-surface block stack">
       <div className="row">
         <div>
           <p className="tmc-eyebrow">Тип тарифа</p>
-          <h2>{group.name}</h2>
+          <h2>{group.label}</h2>
         </div>
         <Actions group={group} open={open} />
       </div>
       {group.fields.length ? <dl className="values">
-        {group.fields.map(field => <div key={field.name}><dt>{field.name}</dt><dd>{kinds[field.kind]}</dd></div>)}
+        {group.fields.map((field, i) => <div key={field.name}><dt>{labels[i]}</dt><dd>{kinds[field.kind]}</dd></div>)}
       </dl> : <p className="muted">Нет дополнительных полей</p>}
     </div>
     <div className="row toolbar">
@@ -44,14 +45,14 @@ function Detail({ group, open }: { group: Group; open: Open }) {
     {group.plans.map(plan => <article key={plan.id} className="tmc-surface block stack">
       <div className="row">
         <div>
-          <h3>{plan.name}</h3>
+          <h3>{visibleName(plan)}</h3>
           <p className="muted">Публикация <time dateTime={plan.published_at}>{publication(plan.published_at)}</time></p>
         </div>
         <Actions group={group} plan={plan} open={open} />
       </div>
       {group.fields.length > 0 && <dl className="values">
-        {group.fields.map(field => <div key={field.name}>
-          <dt>{field.name}</dt><dd>{display(plan.values[field.name])}</dd>
+        {group.fields.map((field, i) => <div key={field.name}>
+          <dt>{labels[i]}</dt><dd>{display(plan.values[field.name])}</dd>
         </div>)}
       </dl>}
       <div className="usage muted"><span>Счетов · {plan.accounts}</span><span>Пользователей · {plan.users}</span></div>
@@ -60,19 +61,28 @@ function Detail({ group, open }: { group: Group; open: Open }) {
 }
 
 export function Tariffs() {
-  const [data, setData] = useState<Catalogue>();
+  const [data, setData] = useState<ReturnType<typeof labelCatalogue>>();
   const [id, setId] = useState(new URLSearchParams(location.search).get("type"));
   const [editor, setEditor] = useState<Editor>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error>();
   const [message, setMessage] = useState("");
 
   function load() {
-    setError("");
+    setError(undefined);
     setData(undefined);
-    request<Catalogue>("tariffs").then(setData).catch(error => setError(error.message));
+    request<Catalogue>("tariffs").then(labelCatalogue).then(setData).catch(setError);
+  }
+  function retry() {
+    // A different administrator may now own this browser's session.
+    if (error instanceof ApiError && error.status === 412) location.reload();
+    else load();
   }
   useEffect(load, []);
-  const group = data?.types.find(item => item.id === id) ?? data?.types[0];
+  const group = id ? data?.types.find(item => item.id === id) : data?.types[0];
+  const missing = Boolean(id && data && !group);
+  useEffect(() => {
+    if (missing) history.replaceState(null, "", "/tariffs");
+  }, [missing]);
 
   function select(key: string) {
     setId(key);
@@ -85,31 +95,38 @@ export function Tariffs() {
     setMessage(note);
     load();
   }
+  function open(next: Editor) {
+    // Keep the identity even if the initially selected type is deleted elsewhere.
+    if (next.group && !id) select(next.group.id);
+    setEditor(next);
+  }
   const add = <Button size="compact" onClick={() => setEditor({ kind: "type" })}>
     <Icon name="plus" />Новый тип
   </Button>;
   return <>
     <div className="heading"><h1>Тарифы</h1>{!!data?.types.length && add}</div>
     {error && <div className="stack">
-      <p className="error" role="alert">{error}</p>
-      <div><Button size="compact" onClick={load}>Обновить</Button></div>
+      <p className="error" role="alert">{error.message}</p>
+      <div><Button size="compact" onClick={retry}>Обновить</Button></div>
     </div>}
     {message && <p className="notice" role="status">{message}</p>}
     {!data && !error && <p className="muted">Загрузка…</p>}
-    {data && (group ? <div className="catalogue">
+    {missing && <p role="alert" className="error">Тип тарифа больше недоступен. Выберите другой тип или создайте новый.</p>}
+    {data && (data.types.length ? <div className="catalogue">
       <nav className="groups" aria-label="Типы тарифов">
         <p className="tmc-eyebrow">Типы тарифов</p>
-        {data.types.map(item => <button key={item.id} aria-pressed={item.id === group.id}
+        {data.types.map(item => <button key={item.id} aria-pressed={item.id === group?.id}
           onClick={() => select(item.id)}>
-          <span>{item.name}</span><span className="count">{item.plans.length}</span>
+          <span>{item.label}</span><span className="count">{item.plans.length}</span>
         </button>)}
       </nav>
       <label className="mobile-groups">Тип тарифа
-        <select value={group.id} onChange={event => select(event.target.value)}>
-          {data.types.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <select value={group?.id ?? ""} onChange={event => select(event.target.value)}>
+          {!group && <option value="" disabled>Выберите тип</option>}
+          {data.types.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </label>
-      <Detail group={group} open={setEditor} />
+      {group && <Detail group={group} open={open} />}
     </div> : <section className="start tmc-surface stack">
       <Icon name="tariffs" size={35} />
       <h2>Создайте первый тип тарифа</h2>

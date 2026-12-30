@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Рабочее место · Mutating Compute</title>
+<style>/* LANDING */
+/* GALLERY */</style>
+</head>
+<body class="compute-page">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="heart" viewBox="0 0 24 24"><path d="M20.8 4.9a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 21.4l8.8-8.7a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+  <symbol id="forward" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+</svg>
+<header class="toolbar">
+  <nav class="wrap" aria-label="Галерея">
+    <div class="word"><span aria-hidden="true"><!-- MARK --></span>Mutating Compute</div>
+    <div class="switch">
+      <button id="first" aria-pressed="false" aria-label="Первая серия, с 1 по 20">01–20</button>
+      <button id="second" aria-pressed="true" aria-label="Новая серия, с 21 по 40">21–40</button>
+      <button id="picks" aria-pressed="false"><svg><use href="#heart"/></svg>Избранное <b>0</b></button>
+      <button id="live" aria-pressed="false">На странице</button>
+    </div>
+    <div class="side">
+      <button class="circle" id="theme" title="Сменить тему" aria-label="Сменить тему"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path fill="currentColor" stroke="none" d="M12 3a9 9 0 0 1 0 18Z"/></svg></button>
+    </div>
+  </nav>
+  <div id="controls" class="wrap" hidden>
+    <div class="row">
+      <button id="prev" class="circle" aria-label="Предыдущая пара"><svg class="back"><use href="#forward"/></svg></button>
+      <select id="choice" aria-label="Вариант"></select>
+      <button id="next" class="circle" aria-label="Следующая пара"><svg><use href="#forward"/></svg></button>
+      <button id="save" class="circle fave" aria-label="В избранное"><svg><use href="#heart"/></svg></button>
+    </div>
+    <div class="row mode">
+      <button id="original" aria-pressed="false">Исходник</button>
+      <button id="phone" aria-pressed="false">Телефон</button>
+      <button id="zoom" aria-pressed="false"><svg><use href="#expand"/></svg>Крупно</button>
+    </div>
+  </div>
+</header>
+<main>
+  <section id="gallery" class="wrap" aria-labelledby="heading">
+    <div class="intro">
+      <div>
+        <div class="kicker">03 / Нагрузка и простой</div>
+        <h1 id="heading">Рабочее место</h1>
+      </div>
+      <p>Откройте пару, чтобы посмотреть её на лендинге. Отметьте сердечком варианты из обеих серий, чтобы сравнить их в избранном.</p>
+    </div>
+    <div class="cards"></div>
+    <div id="empty" hidden>
+      <h2>Какие пары вам понравились?</h2>
+      <p>Отметьте их сердечком, чтобы сравнить рядом.</p>
+      <button id="go">К вариантам</button>
+    </div>
+  </section>
+  <section id="preview" hidden aria-label="Пример на лендинге">
+    <div id="landing" class="compute"><!-- SECTION --></div>
+    <div id="full" class="wrap" hidden>
+      <figure><img data-state="work" alt="Девушка за компьютером"><figcaption>Вы работаете <b>1 ядро</b></figcaption></figure>
+      <figure><img data-state="idle" alt="Тот же компьютер и пустое кресло"><figcaption>После 5 минут простоя <b>4 ядра</b></figcaption></figure>
+    </div>
+    <div class="wrap">
+      <div id="numbers" aria-label="Номер варианта"></div>
+      <details class="refs">
+        <summary>Сравнить с другими иллюстрациями лендинга</summary>
+        <div><img data-ref="network-tree" alt="Дерево устройств"><img data-ref="rooms" alt="Две комнаты"><img data-ref="security-network" alt="Сеть компьютеров"></div>
+      </details>
+    </div>
+  </section>
+</main>
+<script type="application/json" id="images">/* ART */</script>
+<script>
+/* CONTROLS */</script>
+</body>
+</html>

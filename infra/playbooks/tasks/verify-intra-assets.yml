@@ -1,0 +1,34 @@
+---
+- name: Collect script and stylesheet paths from the Vite entry point
+  ansible.builtin.set_fact:
+    intra_bundles: >-
+      {{ intra_index_html | regex_findall('(?:src|href)="(/assets/[A-Za-z0-9_.-]+[.](?:css|js))"') | unique | list }}
+
+- name: Require an application script and a stylesheet
+  ansible.builtin.assert:
+    that:
+      - intra_bundles | reject('equalto', '/assets/theme-bootstrap.js') | select('search', '[.]js$') | list | length > 0
+      - intra_bundles | select('search', '[.]css$') | list | length > 0
+
+- name: Require each staged bundle to be a nonempty file
+  ansible.builtin.stat:
+    path: "{{ intra_staged_dist }}{{ item }}"
+    get_checksum: false
+    get_mime: false
+  loop: "{{ intra_bundles }}"
+  register: intra_file
+  failed_when: not (intra_file.stat.isreg | default(false)) or intra_file.stat.size | int == 0
+  when: intra_staged_dist is defined
+
+- name: Verify each served bundle through the Intra virtual host
+  ansible.builtin.uri:
+    url: "https://intra.mutating.tech{{ item }}"
+    follow_redirects: none
+    status_code: 200
+  loop: "{{ intra_bundles }}"
+  register: intra_asset
+  failed_when: >-
+    intra_asset.status | default(-1) != 200 or
+    intra_asset.content_length | default(1) | int == 0 or
+    ('text/css' if item.endswith('.css') else 'javascript') not in (intra_asset.content_type | default(''))
+  when: intra_staged_dist is not defined

@@ -267,54 +267,40 @@
   touch-action: manipulation;
 }
 .compute-control button svg { width: 1.29em; height: 1.29em; }
-.compute-control .compute-control__swap {
-  min-height: 46px;
-  padding: 1em 1.4em;
-  border-radius: 99px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: clamp(14px, 1.15cqw, 17px);
-  line-height: 1.2;
-  letter-spacing: -.024em;
-  transition: background .2s, color .2s;
-}
-.compute-control__swap svg { transition: transform .45s; }
-.compute-control .compute-control__swap:hover { background: var(--hot); color: #210c17; }
-.compute-control__swap:hover svg { transform: rotate(180deg); }
-.compute-control:not([data-returning]) [data-return],
-.compute-control[data-returning] [data-away] { display: none; }
 .compute-control__example {
   container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 10.8% minmax(0, 1fr);
   text-align: center;
-  border-radius: clamp(18px, 2.38cqw, 40px);
-  padding: 4.3% 3.1%;
-  color: #3a1823;
-  background: #ffb6ae radial-gradient(ellipse at 72% 30%, #fff1ce 9%, #ffdcba 46%, #ffb6ae 89%);
-}
-.compute-control__example figure {
-  display: flex;
-  flex-direction: column;
-  gap: 3.36cqw;
   min-width: 0;
-  margin: 0;
 }
-.compute-control__example img {
+.compute-control .compute-control__stage {
+  display: block;
+  width: 100%;
+  border-radius: clamp(18px, 2.38cqw, 40px);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  filter: drop-shadow(0 1.6cqw 1.2cqw #69132e22);
+}
+.compute-control__stage:disabled { cursor: default; }
+.compute-control__stage :is(img, canvas) {
+  display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 1.082;
-  object-fit: contain;
-  object-position: 50% 100%;
-  filter: drop-shadow(0 2.2cqw 1.64cqw #69132e2b);
+  pointer-events: none;
 }
+.compute-control__limits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  padding: 0 2%;
+  margin-top: 1.8cqw;
+}
+.compute-control__example figure { margin: 0; display: flex; }
 .compute-control__example figcaption {
   display: flex;
   flex: 1;
   flex-direction: column;
   justify-content: space-between;
   gap: 1.3cqw;
-  color: #713242;
+  color: light-dark(#713242, var(--ink-muted));
   font-size: clamp(12px, 1.97cqw, 18px);
   font-weight: 575;
   letter-spacing: -.022em;
@@ -322,35 +308,22 @@
   text-wrap: balance;
 }
 .compute-control__example b {
-  color: #3a1823;
+  color: light-dark(#3a1823, var(--ink));
   font-size: clamp(20px, 4.24cqw, 46px);
   font-weight: 740;
   line-height: 1.095;
   letter-spacing: -.056em;
 }
-.compute-control__idle b { color: #9e0640; }
-.compute-control__transition {
-  display: grid;
-  justify-items: center;
-  align-self: center;
-  gap: .9cqw;
-  padding-bottom: 9cqw;
-  color: #bc0052;
-}
-.compute-control__transition svg:first-child { width: 4cqw; height: 4cqw; }
-.compute-control__transition svg:last-child { width: 78%; height: auto; }
+.compute-control__limits [data-state="idle"] b { color: light-dark(#9e0640, var(--compute-accent)); }
 .compute-control__footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 7px 15px;
+  justify-content: flex-end;
   margin-top: clamp(15px, 1.65cqw, 26px);
-  color: var(--ink-muted);
   font-size: clamp(13px, 1.05cqw, 16px);
   line-height: 1.4;
   letter-spacing: -.012em;
 }
+.compute-control__footer:has(> button:only-child[hidden]) { display: none; }
 .compute-control__footer button { padding: 8px 0; color: var(--ink); }
 .compute-control__footer svg { color: var(--compute-accent); }
 .compute-control__footer button:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -378,15 +351,19 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-control__intro { gap: clamp(16px, 2.98cqw, 23px); }
   .compute-control__intro h2.section-heading { font-size: clamp(25px, 8.11cqw, 47px); }
   .compute-control__intro p { max-width: 63ch; font-size: clamp(16px, 2.68cqw, 19px); }
+  /* Keep the focused scene below the sticky header in landscape. */
+  .compute-control__example:has([data-studio]) {
+    justify-self: center;
+    width: min(100%, max(320px, (100svh - var(--tmc-header-clearance, 0px) - 16px) * 1740 / 834));
+  }
   .compute-control__example figcaption { gap: 1.71cqw; font-size: clamp(12px, 2.25cqw, 17px); }
   .compute-control__example b { font-size: clamp(20px, 4.77cqw, 41px); }
 }
 @container (max-width: 570px) {
+  .compute-control__footer { justify-content: flex-start; }
   .compute-control__example figcaption { font-size: clamp(12px, 3.51cqw, 15px); letter-spacing: -.033em; }
   .compute-control__example figcaption span { display: grid; align-items: center; min-height: 2.31em; }
   .compute-control__example b { font-size: clamp(17px, 5.18cqw, 25px); }
-  .compute-control__transition { padding-bottom: 18cqw; }
-  .compute-control__transition svg:first-child { width: 5.2cqw; height: 5.2cqw; }
 }
 
 .compute-network { container: network / inline-size; }

@@ -956,7 +956,8 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
     expect(page.locator("h1")).to_contain_text(
         "суперкомпьютер" if language == "ru" else "supercomputer"
     )
-    expect(page.locator('[data-demo-controls]')).to_be_visible()
+    expect(page.locator("#resources .compute-control__intro button")).to_have_count(0)
+    expect(page.locator("[data-studio]")).to_be_enabled()
     expect(page.locator('.compute-download__button')).to_have_count(len(DOWNLOAD_BUNDLES))
     expect(page.locator('a.compute-download__button').first).to_be_visible()
     assert not page.locator(".compute-download__button .compute-release-status:empty").count()
@@ -1069,26 +1070,37 @@ def test_compute_shows_job_limits_when_you_leave_and_return(
     active, idle = ("1 ядро", "4 ядра") if ru else ("1 core", "4 cores")
     example = section.locator("#control-example")
     limits = example.locator("figcaption b")
-    images = example.locator("img")
-    switch = section.locator("[data-demo-controls]")
+    stage = example.locator("[data-studio]")
+    expect(stage).to_have_accessible_name(
+        "Переключиться между компьютером и ноутбуком" if ru else "Switch between the desktop and laptop"
+    )
+    expect(stage).to_have_attribute("data-action", "still")
+    expect(stage).to_have_attribute("data-seat", "desktop")
+    expect(stage.locator("canvas")).to_be_visible()
+    expect(stage.locator("img")).to_be_hidden()
     expect(limits).to_have_text([active, idle])
-    labels = example.locator("figcaption span:visible")
+    labels = example.locator("figcaption span")
     working = "Вы работаете" if ru else "You’re working"
-    away = "После 5 минут простоя" if ru else "After 5 idle minutes"
-    returned = "Вы вернулись" if ru else "You’re back"
+    away = "В простое" if ru else "Idle"
+    waiting = "Ожидание простоя" if ru else "Waiting for idle"
     expect(labels).to_have_text([working, away])
-    expect(images).to_have_count(2)
-    images.evaluate_all("imgs => Promise.all(imgs.map(img => img.decode()))")
-    sources = images.evaluate_all("imgs => imgs.map(img => img.src)")
-    assert sources[0] != sources[1]
 
-    switch.click()
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
+    stage.dispatch_event("click")
+    page.clock.run_for(2900)
+    expect(stage).to_have_attribute("data-seat", "laptop")
+    expect(labels).to_have_text([waiting, working])
+    expect(limits).to_have_text([active, active])
+    page.clock.run_for(160)
     expect(limits).to_have_text([idle, active])
-    expect(labels).to_have_text([away, returned])
-    assert images.evaluate_all("imgs => imgs.map(img => img.src)") == sources[::-1]
-    switch.click()
+    expect(labels).to_have_text([away, working])
+    stage.dispatch_event("click")
+    page.clock.run_for(3060)
+    expect(stage).to_have_attribute("data-seat", "desktop")
     expect(limits).to_have_text([active, idle])
     expect(labels).to_have_text([working, away])
+    page.clock.resume()
 
     help_button = section.locator('[aria-haspopup="dialog"]')
     help_button.click()
@@ -1100,15 +1112,99 @@ def test_compute_shows_job_limits_when_you_leave_and_return(
     expect(help_button).to_be_focused()
 
 
+def test_compute_studio_pauses_typing_and_finishes_one_walk_per_trip(driver: DriverFactory) -> None:
+    page = driver(initial_path="/products/compute/#resources", viewport=(1440, 900), reduced_motion="reduce")
+    stage = page.locator("[data-studio]")
+    expect(stage).to_have_attribute("data-action", "still")
+    expect(stage).to_be_in_viewport()
+    page.clock.install(time=0)
+    # The browser delivers media changes independently of the simulated clock.
+    page.emulate_media(reduced_motion="no-preference")
+    expect(stage).to_have_attribute("data-action", "typing")
+    page.clock.pause_at(5)  # Absolute time in seconds. Frame steps below are milliseconds.
+
+    def sample(x: int, y: int) -> str:
+        return stage.locator("canvas").evaluate("""(canvas, [x, y]) => {
+          const sample = document.createElement("canvas");
+          sample.width = 150;
+          sample.height = 96;
+          sample.getContext("2d").drawImage(canvas, x, y, 150, 96, 0, 0, 150, 96);
+          return sample.toDataURL();
+        }""", [x, y])
+
+    def screen() -> str:
+        # Sample just the glass, so head or chair movement cannot pass as typing.
+        return sample(268, 180)
+
+    def point(x: int, y: int) -> None:
+        stage.evaluate("""(el, [x, y]) => {
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(new PointerEvent("pointermove", {
+            pointerType: "mouse", clientX: r.left + r.width * x / 1160, clientY: r.top + r.height * y / 556
+          }));
+        }""", [x, y])
+        page.clock.run_for(96)
+
+    point(299, 233)
+    expect(stage).to_have_attribute("data-action", "looking")
+    paused = screen()
+    page.clock.run_for(720)
+    assert screen() == paused
+    # A vertical sweep after a stationary hover should keep moving between
+    # adjacent display frames, even when the typing cycle is paused.
+    point(315, 135)
+    portraits = [sample(477, 205)]
+    for _ in range(3):
+        page.clock.run_for(16)
+        portraits.append(sample(477, 205))
+    assert len(set(portraits)) == len(portraits)
+    assert screen() == paused
+    point(110, 240)
+    expect(stage).to_have_attribute("data-action", "typing")
+    page.clock.run_for(480)
+    assert screen() != paused
+
+    limits = page.locator("#control-example figcaption b")
+    stopped = screen()
+    stage.dispatch_event("click")
+    page.clock.run_for(400)
+    for _ in range(3):
+        stage.dispatch_event("click")
+    page.clock.run_for(2500)
+    expect(stage).to_have_attribute("data-action", "moving")
+    expect(limits).to_have_text(["1 core", "4 cores"])
+    assert screen() == stopped
+    page.clock.run_for(320)
+    expect(limits).to_have_text(["4 cores", "1 core"])
+    assert screen() != stopped
+    page.clock.run_for(400)
+    expect(stage).to_have_attribute("data-seat", "laptop")
+    expect(stage).to_have_attribute("data-action", "typing")
+    point(866, 176)
+    expect(stage).to_have_attribute("data-action", "looking")
+    point(800, 203)
+    expect(stage).to_have_attribute("data-action", "typing")
+    stage.dispatch_event("click")
+    page.clock.run_for(3600)
+    expect(stage).to_have_attribute("data-seat", "desktop")
+    expect(stage).to_have_attribute("data-action", "typing")
+    expect(limits).to_have_text(["1 core", "4 cores"])
+
+
 def test_compute_keyboard_focus_survives_short_landscape_and_late_images(driver: DriverFactory) -> None:
     page = driver(initial_path="/products/compute/#resources", viewport=(844, 390), reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     page.locator("#resources .section-index").focus()
     page.keyboard.press("Tab")
-    swap = page.locator("[data-demo-controls]")
-    expect(swap).to_be_focused()
+    stage = page.locator("[data-studio]")
+    expect(stage).to_be_focused()
     page.evaluate("window.dispatchEvent(new Event('load'))")
-    expect(swap).to_be_in_viewport(ratio=1)
+    expect(stage).to_be_in_viewport(ratio=1)
+    page.keyboard.press("Enter")
+    expect(stage).to_have_attribute("data-seat", "laptop")
+    page.keyboard.press("Space")
+    expect(stage).to_have_attribute("data-seat", "desktop")
+    expect(stage).to_be_focused()
 
     toggle = page.locator('[aria-controls="network-pytest"]')
     toggle.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
@@ -1793,7 +1889,8 @@ def test_compute_content_and_all_prices_work_without_javascript(
             "", "or $10 / year", "or $39 / year", "or $75 / year",
         ])
         expect(page.locator('#control-example figcaption b')).to_have_text(["1 core", "4 cores"])
-        expect(page.locator('[data-demo-controls]')).to_be_hidden()
+        expect(page.locator('[data-studio]')).to_be_disabled()
+        expect(page.locator('[data-studio] img')).to_be_visible()
         expect(page.locator('[data-pricing-controls]')).to_be_hidden()
         expect(page.locator('#applications, #pool, #economics, #electricity')).to_have_count(0)
         expect(page.locator('.compute-branch + #download')).to_be_visible()

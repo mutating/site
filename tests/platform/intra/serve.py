@@ -63,10 +63,38 @@ def main():
         asyncio.run(seed_users(settings))
         auth_db = directory / "auth.db"
         store = Store(auth_db)
-        for name in ("chromium", "firefox", "webkit"):
-            password_hash = PASSWORDS.hash(os.environ["INTRA_TEST_PASSWORD"])
-            store.set_admin(name, password_hash, seed, -1)
-            store.set_admin(name + "-users", password_hash, seed, -1)
+        # Independent identities let browser scenarios run within the same TOTP interval.
+        password_hash = PASSWORDS.hash(os.environ["INTRA_TEST_PASSWORD"])
+        for browser in ("chromium", "firefox", "webkit"):
+            for suffix in (
+                "",
+                "-users",
+                "-login",
+                "-directory",
+                "-history",
+                "-previous",
+                "-next",
+                "-conflict",
+                "-retry",
+                "-plan-retry",
+                "-billing",
+                "-clock",
+                "-overlap",
+                "-switched",
+                "-original",
+                "-replacement",
+                "-boundary",
+                "-leaving",
+                "-concurrent",
+                "-removed",
+                "-saving",
+                "-labels",
+                "-zero-width",
+                "-same-type",
+                "-unnamed",
+                "-multiline",
+            ):
+                store.set_admin(browser + suffix, password_hash, seed, -1)
         app = create_app(settings=settings, origin="http://127.0.0.1:18129", auth_db=auth_db)
 
         # Only mounted by this disposable test process.

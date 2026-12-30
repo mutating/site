@@ -52,7 +52,8 @@ if [[ "$phase" == all || "$phase" == upload ]]; then
     --exclude='.env*' --exclude='data/' --exclude='.runtime/' --exclude='/dist/' \
     --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='.ruff_cache/' \
     --exclude='tests/' --exclude='test-results/' --exclude='playwright-report/' \
-    --exclude='.coverage*' --exclude='htmlcov/' --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
+    --exclude='.coverage*' --exclude='htmlcov/' --exclude='*.key' \
+    --exclude='*.db' --exclude='*.db-journal' --exclude='*.db-wal' --exclude='*.db-shm' \
     --include='/site/' --include='/site/public/***' --exclude='/site/***' \
     -e "$rsync_shell" ./ "$target:$staging/"
   deploy_stage 'Finalize uploaded release (deadline 60s)' \

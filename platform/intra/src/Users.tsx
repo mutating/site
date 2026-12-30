@@ -48,7 +48,7 @@ function Directory({ data, onPageChange }: { data: UserPage; onPageChange: ((pag
   return <div className="user-directory tmc-surface">
     <table aria-label="Пользователи платформы" aria-busy={!onPageChange}>
       <thead><tr><th scope="col">Пользователь</th><th scope="col">Почта</th><th scope="col">Регистрация</th></tr></thead>
-      <tbody>{data.items.map(user => <UserRow key={user.id} user={user} />)}</tbody>
+      <tbody>{data.items.map(user => <UserRow key={user.email} user={user} />)}</tbody>
     </table>
     <Pagination page={data.page} pages={Math.ceil(data.total / data.page_size)}
       onPageChange={onPageChange} formatNumber={number}
