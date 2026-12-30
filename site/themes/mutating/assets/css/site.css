@@ -837,6 +837,7 @@ html:lang(ru) .hero h1 {
 .feedback__copy > p:not(.section-index),
 .distribution__copy > p:not(.section-index),
 .containment__copy > p:not(.section-index),
+.compute-faq__answer p,
 .section-lede {
   color: var(--ink-muted);
   font-size: 17px;

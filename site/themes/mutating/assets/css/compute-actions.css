@@ -316,9 +316,7 @@ html:has(.compute-actions-dialog[open]) { overflow: hidden; }
 .compute-actions__end button { padding: 9px 1px; }
 .compute-actions__end [data-reset] { margin-left: auto; color: var(--ci-muted); }
 .compute-actions__tariff { background: #ffebf3; border-radius: 16px; padding: clamp(14px, 4cqw, 20px); margin: 6px 0 18px; }
-.compute-actions__tariff h5 { margin: 0; }
-.compute-actions__tariff p { margin: 10px 0 14px; line-height: 1.4; color: var(--ci-text); }
-.compute-actions__rate { display: grid; gap: 3px; border-top: 1px solid var(--ci-line); padding-top: 12px; }
+.compute-actions__rate { display: grid; gap: 3px; }
 .compute-actions__rate > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
 .compute-actions__rate b { color: var(--ci-accent); font-size: clamp(19px, 4.5cqw, 24px); line-height: 1.2; letter-spacing: -.04em; }
 .compute-actions__rate > span { font-size: 14px; text-wrap: balance; }

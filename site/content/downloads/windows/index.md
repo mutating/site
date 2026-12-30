@@ -5,7 +5,7 @@
   "bodyClass": "compute-page",
   "name": "Windows",
   "icon": "windows",
-  "weight": 20,
+  "weight": 30,
   "status": "Alpha",
   "stores": [],
   "detail": "x64 · ARM64",

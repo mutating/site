@@ -58,8 +58,7 @@ function actionFormatter(locale, copy, rates) {
       idleHours: num(m.idleHours), pcKwh: num(m.pcKwh), pcPower: cash(m.pcPower),
       bundle: subscription(m), monthly: cash(m.monthly), bonaire: unit(rates.kwh),
       comparison: comparison(state, m),
-      powerRule: state.off ? copy.full :
-        copy.extra + ' ' + num(state.watts) + ' − ' + num(state.idle) + ' = ' + num(m.extra) + ' ' + copy.watt + '.',
+      powerRule: state.off ? copy.full : copy.extra,
       status: [minutes + ' ' + copy.min + ' CI', runners, pool, cash(m.cost.compute)].join(' · '),
     };
     for (const key of Object.keys(m.cost)) {
@@ -170,6 +169,7 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
   const modes = all('[data-mode]');
   const offers = dialog.querySelectorAll('[data-offer]');
   const restore = dialog.querySelector('[data-restore-rate]');
+  const idleSubtraction = dialog.querySelector('[data-idle-subtraction]');
   const rates = JSON.parse(card.dataset.rates);
   const defaults = { pool: 'personal', plan: 'free', months: 24 };
   for (const field of fields) {
@@ -202,6 +202,7 @@ export function initComputeActions(root, motion, locale, updateRangeProgress) {
     }
     for (const offer of offers) offer.hidden = offer.dataset.offer !== state.pool;
     restore.hidden = state.kwh === rates.kwh;
+    idleSubtraction.hidden = state.off;
     for (const field of fields) {
       const key = field.dataset.input;
       if (key === 'idle') field.max = state.watts;

@@ -5,7 +5,7 @@
   "bodyClass": "compute-page",
   "name": "Android",
   "icon": "android",
-  "weight": 30,
+  "weight": 20,
   "status": "",
   "stores": [],
   "detail": "Phones and tablets",

@@ -1585,10 +1585,20 @@ def test_compute_actions_cost_breakdown_and_shared_power_price(driver: DriverFac
     card.locator('[data-open="all"]').click()
     dialog.locator('[data-view="all"] [data-open="energy"]').click()
     energy = dialog.locator('[data-view="energy"]')
+    expect(energy.locator("h4 + p")).to_contain_text("Бонайре")
+    expect(energy.locator(".compute-actions__line ~ .compute-actions__input")).to_have_count(0)
     expect(energy.locator('[data-result="power"]')).to_have_text("$16,30")
     expect(energy.locator('[data-result="comparison"]')).to_contain_text("$486,10")
     expect(energy.locator('a[href*="webbonaire.com"]')).to_be_visible()
     expect(energy).to_contain_text("с 1 января по 30 июня 2027")
+    subtraction = energy.locator("[data-idle-subtraction]")
+    off = energy.locator('[data-input="off"]')
+    expect(subtraction).to_be_visible()
+    off.check()
+    expect(subtraction).to_be_hidden()
+    expect(energy.locator('[data-result="power"]')).to_have_text("$19,74")
+    off.uncheck()
+    expect(subtraction).to_be_visible()
     watts = energy.locator('[data-input="watts"]')
     idle = energy.locator('[data-input="idle"]')
     watts.select_text()
@@ -1997,7 +2007,13 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     last = page.locator(".compute-faq__item").last
     expect(last.locator(".compute-faq__number")).to_have_text("10")
     last.locator("summary").click()
-    expect(last.locator(".compute-faq__answer")).to_be_visible()
+    answer = last.locator(".compute-faq__answer p").first
+    expect(answer).to_be_visible()
+    body_size = page.locator("#download .section-lede").evaluate("el => getComputedStyle(el).fontSize")
+    expect(answer).to_have_css("font-size", body_size)
+    assert answer.evaluate("el => el.getBoundingClientRect().right") == pytest.approx(
+        last.evaluate("el => el.getBoundingClientRect().right"), abs=1,
+    )
 
 
 def position_choice_bottom(page: Page, top: int) -> None:
@@ -2111,7 +2127,7 @@ def test_compute_pool_choice_separates_examples_and_rejoins_at_download(
         else:
             expect(page.locator(".compute-branch__outline")).to_be_hidden()
             expect(page.locator(".compute-wire__line")).to_be_hidden()
-        expect(page.locator(".compute-faq__item")).to_have_count(10)
+        expect(page.locator(".compute-faq__number")).to_have_text([f"{i:02d}" for i in range(1, 11)])
         expect(page.locator(".compute-download__button")).to_have_count(len(DOWNLOAD_BUNDLES))
 
     assert_path()

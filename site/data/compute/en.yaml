@@ -205,7 +205,7 @@ pricing:
   billing_monthly: Monthly billing
   billing_yearly: Billed for the full year
   free: Always free
-  action: Connect your devices
+  action: Sign up on the platform
   extra: 'Extra devices: $1/month or $10/year each. The 2 free devices do not apply to organizations.'
   yearly_hint: or $%s / year
   yearly_savings: Save %s per year
@@ -241,15 +241,26 @@ faq:
   index: QUESTIONS & ANSWERS
   heading: Frequently asked questions.
   items:
+  - question: Can I rent out my computers or rent someone else’s? What if we pay in crypto?
+    answer:
+    - No. We decided against building an open marketplace for computing power. Paying in cryptocurrency doesn’t make a stranger’s code any safer to run.
+    - Mutating Compute is a general-purpose platform. You can run almost any code on your devices.
+      Imagine giving that same freedom to a stranger who paid to use your laptop for an hour.
+    - Security flaws turn up in software and even in the processors themselves. In
+      [tests by OpenAI](https://openai.com/index/path-to-astra/), a large language model (LLM) found several
+      previously unknown vulnerabilities in an operating system and used them to gain administrator privileges.
+    - We run each job in a separate virtual machine (VM) and destroy it when the job finishes.
+      But an attacker could use a previously unknown vulnerability to
+      [escape the VM](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-125.pdf#page=19)
+      and reach your computer before the job ends.
+    - Some computing grids run a predefined program on every participating computer. For example,
+      [Folding@home](https://foldingathome.org/faq/how-it-works/) distributes simulations of protein motion across volunteers’ computers.
+      You can’t send them arbitrary commands. That restriction would prevent you from running your own scripts, builds and tests on Compute.
+    - We won’t hide the risk of a VM escape or promise perfect isolation. We only run commands that you or your organization approve,
+      and we isolate even those commands from the host system.
   - question: Whose machines run my jobs?
     answer:
     - Your personal devices and computers in organizations you have access to. There is no public compute exchange.
-  - question: What can I run today?
-    answer:
-    - Currently, only GitHub Actions CI is available. Jobs run in Linux ARM64 VMs on connected devices. Runs start
-      on a push or manually for the selected branch.
-    - 'Not yet supported: macOS/Xcode jobs, pull request triggers, reusable workflows, Docker container actions
-      or service containers.'
   - question: What if my computers are busy or offline?
     answer:
     - The computer must be on and awake, with the agent running, internet access and available resources.
@@ -266,7 +277,6 @@ faq:
   - question: Why can it cost so little?
     answer:
     - You already own the processors and memory. The agent puts spare capacity to work, so you don’t have to rent it by the minute.
-    - We plan to use the same Rust core across macOS, Windows, Linux, Android and 64-bit Android TV boxes.
   - question: Could my bill go up unexpectedly?
     answer:
     - Running more jobs doesn’t change your subscription price. Using only your devices incurs no cloud charges. We plan to offer optional cloud capacity billed separately. You’ll be able to leave it off.
@@ -275,7 +285,7 @@ faq:
     - For example, you can cut spending on rented CI runners. An available computer automatically picks up your GitHub Actions job. For long Python test runs, try [throngtest](https://github.com/mutating/throngtest) to distribute tests across workers.
   - question: Do I need a subscription for development?
     answer:
-    - No. With [throng](https://github.com/mutating/throng), you can debug commands locally in copies of your project directory. The [mutacomp](https://github.com/mutating/mutacomp) plugin connects to Compute. Use pools for batch processing and [benchset](https://github.com/mutating/benchset) results from the API to account for differences in device performance.
+    - No. The [mutacomp](https://github.com/mutating/mutacomp) plugin connects to Compute. Use pools for batch processing and [benchset](https://github.com/mutating/benchset) results from the API to account for differences in device performance.
   - question: Am I paying to rent out my computer?
     answer:
     - No. You pay to pool your own devices. We don’t rent them out to strangers, and we only accept jobs from trusted sources. Isolation can fail, so even your own jobs run in disposable VMs isolated from the host. Each VM is destroyed after its job finishes.
