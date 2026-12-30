@@ -305,29 +305,34 @@ def test_compute_globe_keeps_an_imprint_after_a_tap_between_frames(driver: Drive
     assert released["y"] == pytest.approx(pressed["y"], abs=.5)
 
 
-def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: DriverFactory) -> None:
+def _globe_with_manual_clock(driver: DriverFactory) -> Page:
     page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
     expect(page.locator("[data-globe-rendered]")).to_be_visible()
     page.clock.install(time=0)
     page.clock.pause_at(1000)
     page.emulate_media(reduced_motion="no-preference")
     page.clock.run_for(32)
+    return page
 
-    def center(key: str) -> tuple[float, float]:
-        box = page.locator(f'[data-hero-pin="{key}"]').bounding_box()
-        assert box
-        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
-    first, other = center("A"), center("E")
+def _pin_center(page: Page, key: str) -> tuple[float, float]:
+    box = page.locator(f'[data-hero-pin="{key}"]').bounding_box()
+    assert box
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    first, other = _pin_center(page, "A"), _pin_center(page, "E")
     page.mouse.move(*first)
     page.mouse.down()
     page.clock.run_for(64)
-    shallow = center("A")[1]
+    shallow = _pin_center(page, "A")[1]
     page.clock.run_for(448)
-    deep = center("A")[1]
+    deep = _pin_center(page, "A")[1]
     assert shallow < first[1] - 2
     assert deep < shallow - 1
-    assert center("E") == pytest.approx(other, abs=.1)
+    assert _pin_center(page, "E") == pytest.approx(other, abs=.1)
 
     # Keep the globe still between frames. A burst of taps on the other
     # side must not evict the first imprint before it has faded.
@@ -344,13 +349,40 @@ def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: Dr
     page.mouse.down()
     # The imprint holds for two seconds, then heals over the next eighteen.
     page.clock.fast_forward(2000)
-    assert center("A")[1] == pytest.approx(deep, abs=.2)
-    assert center("E")[1] > other[1] + 2
+    assert _pin_center(page, "A")[1] == pytest.approx(deep, abs=.2)
+    assert _pin_center(page, "E")[1] > other[1] + 2
     page.clock.fast_forward(9000)
-    assert center("A")[1] == pytest.approx((deep + first[1]) / 2, abs=.2)
+    assert _pin_center(page, "A")[1] == pytest.approx((deep + first[1]) / 2, abs=.2)
     page.clock.fast_forward(9000)
-    assert center("A") == pytest.approx(first, abs=.1)
-    assert center("E")[1] > other[1] + 2
+    assert _pin_center(page, "A") == pytest.approx(first, abs=.1)
+    assert _pin_center(page, "E")[1] > other[1] + 2
+    page.mouse.up()
+
+
+def test_compute_globe_repeated_presses_deepen_the_same_imprint(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "A")
+    depths = []
+    for i in range(4):
+        # Try both a stationary pointer and following the bottom of the dent.
+        page.mouse.move(*(original if i < 2 else _pin_center(page, "A")))
+        page.mouse.down()
+        page.clock.fast_forward(1500)
+        depths.append(original[1] - _pin_center(page, "A")[1])
+        page.mouse.up()
+
+    assert all(later > earlier + .5 for earlier, later in zip(depths, depths[1:]))
+    # Extra taps approach six full presses without moving the globe between frames.
+    page.mouse.click(*original, click_count=80)
+    page.mouse.move(*_pin_center(page, "E"))
+    page.mouse.down()
+    page.clock.fast_forward(2000)
+    limit = original[1] - _pin_center(page, "A")[1]
+    assert limit == pytest.approx(6 * depths[0], rel=.01)
+    page.clock.fast_forward(9000)
+    assert original[1] - _pin_center(page, "A")[1] == pytest.approx(limit / 2, abs=.2)
+    page.clock.fast_forward(9000)
+    assert _pin_center(page, "A") == pytest.approx(original, abs=.1)
     page.mouse.up()
 
 

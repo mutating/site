@@ -1,4 +1,4 @@
-import { createGlobeProjection, initGlobeMaterial } from './compute-globe-material.js';
+import { createGlobeProjection, initGlobeMaterial, MAX_COMPACTION, PRINT_DEPTH } from './compute-globe-material.js';
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
@@ -235,33 +235,46 @@ export function initComputeGlobe(root, motion) {
     return rotation([-x, -y, -z, w])(point);
   }
 
-  function pressSand(point) {
-    // Keep contact points in globe coordinates, even after the grip is released.
+  function imprintAt([x, y]) {
+    // Away from the middle of the globe the bottom moves inwards on screen.
+    // Accept both the original contact and the visible bottom of the dent.
+    const rotate = rotation(orientation);
+    let nearest, distance = .06 ** 2;
+    for (const mark of imprints) {
+      const [u, v, z] = rotate(mark.center);
+      if (z < 0) continue;
+      const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount, 1);
+      const d = (x - scale*u)**2 + (y - scale*v)**2;
+      if (d < distance) {
+        nearest = mark;
+        distance = d;
+      }
+    }
+    return nearest;
+  }
+
+  function pressSand(point, center) {
     const now = performance.now();
     updateSand(now);
-    const center = toSurface(point);
-    let mark = imprints.find(({ center: c }) =>
-      center[0]*c[0] + center[1]*c[1] + center[2]*c[2] > .998);
+    let mark = imprintAt(point);
     if (!mark) {
       mark = { center, amount: 0, trail: [0, 0, 0, 0] };
       imprints.push(mark);
     }
-    // Even a tap between frames packs some sand. Sustained pressure compacts
-    // the remaining loose grains progressively more slowly.
-    mark.initial = mark.amount + .42 * (1 - mark.amount);
+    mark.initial = mark.amount;
     mark.start = now;
     mark.released = undefined;
     return mark;
   }
 
-  function dragSand(mark, anchor) {
+  function dragSand({ mark, anchor, contact }) {
     // A short groove forms before the grip catches. Reversing the drag
     // rotates the groove with the globe without stretching it back.
     const limit = .12;
     const [x, y, z] = mark.trail;
     const length = Math.hypot(x, y, z);
     if (length >= limit - .0001) return;
-    const delta = toSurface(anchor).map((v, i) => v - mark.center[i]);
+    const delta = toSurface(anchor).map((v, i) => v - contact[i]);
     const distance = Math.hypot(...delta);
     const reach = Math.min(limit, distance * .24);
     if (reach <= length + .001) return;
@@ -270,7 +283,10 @@ export function initComputeGlobe(root, motion) {
   }
 
   function compaction(mark, now) {
-    return 1 - (1 - mark.initial) * Math.exp(-Math.max(0, now - mark.start) / 185);
+    // A tap supplies 42% of one press. Holding completes that press, leaving
+    // some loose sand for the next one even after a long hold.
+    const pressure = 1 - .58 * Math.exp(-Math.max(0, now - mark.start) / 185);
+    return mark.initial + pressure * (1 - mark.initial / MAX_COMPACTION);
   }
 
   function updateSand(now) {
@@ -345,8 +361,9 @@ export function initComputeGlobe(root, motion) {
     momentum = [0, 0, 0];
     const rect = grip.getBoundingClientRect();
     const anchor = pointerVector(event, rect, true);
+    const contact = toSurface(anchor);
     drag = { id: event.pointerId, rect, point: pointerVector(event, rect), time: event.timeStamp,
-      anchor, mark: motion.matches ? null : pressSand(anchor) };
+      anchor, contact, mark: motion.matches ? null : pressSand(anchor, contact) };
     grip.setPointerCapture(event.pointerId);
     grip.dataset.dragging = '';
     schedule();
@@ -356,7 +373,7 @@ export function initComputeGlobe(root, motion) {
     const point = pointerVector(event, drag.rect);
     const turn = trackballRotation(drag.point, point);
     orientation = multiply(turn, orientation);
-    if (drag.mark) dragSand(drag.mark, drag.anchor);
+    if (drag.mark) dragSand(drag);
     const length = Math.hypot(...turn.slice(0, 3));
     const elapsed = Math.max((event.timeStamp - drag.time) / 1000, .008);
     const speed = Math.min(2 * Math.atan2(length, turn[3]) / elapsed, 4.5);

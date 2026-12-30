@@ -42,7 +42,7 @@ function sampleChannel(data, i, stride, u, v) {
   return (top + v * (bottom - top)) / 255;
 }
 
-function paintTriangle(a, b, c, pixels, size, levels, material) {
+function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
   const bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y;
   const area = bx * cy - cx * by;
   if (area <= .0001) return;
@@ -63,9 +63,10 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
   const footprint = levels[0].width * levels[0].height * uvArea / area;
   const level = Math.max(0, Math.min(levels.length - 1, Math.round(.5 * Math.log2(footprint))));
   const { data, width, height } = levels[level];
-  const { base, grain, reliefTint, shadow, damp } = material;
+  const { base, grain, reliefTint, shadow, damp, saturation, occlusion } = material;
   // Texture coordinates, lighting coordinates, and compaction vary linearly within a triangle.
   const bStep = cy / area, cStep = -by / area;
+  const zStep = (b.z - a.z) * bStep + (c.z - a.z) * cStep;
   const radiusStep = (b.radius - a.radius) * bStep + (c.radius - a.radius) * cStep;
   const uStep = ((b.u - a.u) * bStep + (c.u - a.u) * cStep) * (width - 1);
   const vStep = ((b.v - a.v) * bStep + (c.v - a.v) * cStep) * (height - 1);
@@ -85,6 +86,7 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
     const x2 = Math.min(size - 1, Math.floor(Math.max(edgeA, edgeB) - .5));
     const dx = x1 + .5 - a.x, dy = py - a.y;
     const wB = (dx * cy - dy * cx) / area, wC = (dy * bx - dx * by) / area;
+    let z = a.z + (b.z - a.z) * wB + (c.z - a.z) * wC;
     let radius = a.radius + (b.radius - a.radius) * wB + (c.radius - a.radius) * wC;
     let u = (a.u + (b.u - a.u) * wB + (c.u - a.u) * wC) * (width - 1);
     let v = (a.v + (b.v - a.v) * wB + (c.v - a.v) * wC) * (height - 1);
@@ -95,27 +97,33 @@ function paintTriangle(a, b, c, pixels, size, levels, material) {
     let green = a.green + (b.green - a.green) * wB + (c.green - a.green) * wC;
     let blue = a.blue + (b.blue - a.blue) * wB + (c.blue - a.blue) * wC;
     let packing = a.packing + (b.packing - a.packing) * wB + (c.packing - a.packing) * wC;
-    for (let x = x1; x <= x2; x++, u += uStep, v += vStep, radius += radiusStep, light += lightStep,
+    for (let x = x1; x <= x2; x++, z += zStep, u += uStep, v += vStep, radius += radiusStep, light += lightStep,
       lightU += lightUStep, lightV += lightVStep, packing += packingStep,
       red += redStep, green += greenStep, blue += blueStep) {
+      // The near wall can hide the floor of a deep print as the globe turns.
+      const pixel = y * size + x;
+      if (z <= depth[pixel]) continue;
+      depth[pixel] = z;
       const longitude = u / Math.max(.00001, radius);
       const ix = Math.min(width - 2, Math.max(0, Math.floor(longitude)));
       const iy = Math.min(height - 2, Math.max(0, Math.floor(v)));
       const s = longitude - ix, t = v - iy;
       const src = (iy * width + ix) * 4;
-      const dst = (y * size + x) * 4;
+      const dst = pixel * 4;
       const texR = sampleChannel(data, src, width*4, s, t);
       const texG = sampleChannel(data, src + 1, width*4, s, t);
       const texB = sampleChannel(data, src + 2, width*4, s, t);
       const sand = .299*texR + .587*texG + .114*texB;
-      const variation = (sand - .5) * (1 - .48*packing);
+      const packedSand = Math.min(packing, saturation);
+      const brightness = 255 / (1 + occlusion * (packing - packedSand));
+      const variation = (sand - .5) * (1 - .48*packedSand);
       const slope = (texR - sand)*lightU + (texB - sand)*lightV;
       const pigmentR = (base[0] + grain[0]*variation) * (light + shadow[0]*(1 - light));
       const pigmentG = (base[1] + grain[1]*variation) * (light + shadow[1]*(1 - light));
       const pigmentB = (base[2] + grain[2]*variation) * (light + shadow[2]*(1 - light));
-      pixels[dst] = 255 * (1 - damp[0]*packing) * (pigmentR + red + reliefTint[0]*slope);
-      pixels[dst + 1] = 255 * (1 - damp[1]*packing) * (pigmentG + green + reliefTint[1]*slope);
-      pixels[dst + 2] = 255 * (1 - damp[2]*packing) * (pigmentB + blue + reliefTint[2]*slope);
+      pixels[dst] = brightness * (1 - damp[0]*packedSand) * (pigmentR + red + reliefTint[0]*slope);
+      pixels[dst + 1] = brightness * (1 - damp[1]*packedSand) * (pigmentG + green + reliefTint[1]*slope);
+      pixels[dst + 2] = brightness * (1 - damp[2]*packedSand) * (pigmentB + blue + reliefTint[2]*slope);
       pixels[dst + 3] = 255;
     }
   }
@@ -139,14 +147,16 @@ export function createGlobeFallback(canvas, image, { uv, indices, project }, mat
   for (let i = 0; i < uv.length; i += 3) {
     vertices.push({ u: uv[i], v: uv[i + 1], radius: uv[i + 2] });
   }
-  let frame;
+  let frame, depth;
 
   return (rotate, imprints, size) => {
     if (!frame || frame.width !== size) {
       canvas.width = canvas.height = size;
       frame = ctx.createImageData(size, size);
+      depth = new Float32Array(size * size);
     }
     frame.data.fill(0);
+    depth.fill(-Infinity);
     const pointAt = project(rotate, imprints);
     for (let i = 0; i < vertices.length; i++) {
       const vertex = vertices[i];
@@ -154,11 +164,12 @@ export function createGlobeFallback(canvas, image, { uv, indices, project }, mat
       vertex.packing = point[3];
       vertex.x = size * (.5 + .42 * point[0]);
       vertex.y = size * (.5 + .42 * point[1]);
+      vertex.z = point[2];
       lightVertex(vertex, point, pointAt(3*i + 1), pointAt(3*i + 2), material);
     }
     for (let i = 0; i < indices.length; i += 3) {
       paintTriangle(vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]],
-        frame.data, size, levels, material);
+        frame.data, depth, size, levels, material);
     }
     ctx.putImageData(frame, 0, 0);
     return true;

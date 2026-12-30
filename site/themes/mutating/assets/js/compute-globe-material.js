@@ -11,7 +11,9 @@ function surfacePoint([x, y, z]) {
 }
 
 const PRINT_RADIUS = .245;
-const PRINT_DEPTH = .068;
+// Depth is measured in full presses on untouched sand.
+export const PRINT_DEPTH = .068;
+export const MAX_COMPACTION = 6;
 
 // A print stays in the same place on the turning mesh. Only store the
 // affected samples and their hollow and bank weights at full pressure.
@@ -56,15 +58,18 @@ function createSandField(points) {
         samples = imprintProfile(points, mark);
         profiles.set(mark.trail, samples);
       }
+      // Repeated presses can deepen the bed after the rim has formed.
+      const pressure = mark.amount / MAX_COMPACTION;
+      const rim = Math.min(1, mark.amount);
       for (let j = 0; j < samples.length; j += 4) {
         const i = samples[j];
         // Compact only the remaining loose sand, blending intersecting
         // prints without a sharp crease where their heights match.
-        packing[i] += (1 - packing[i]) * mark.amount * samples[j + 1];
-        banks[i] += (samples[j + 3] - banks[i]) * mark.amount * samples[j + 2];
+        packing[i] += (MAX_COMPACTION - packing[i]) * pressure * samples[j + 1];
+        banks[i] += (samples[j + 3] - banks[i]) * rim * samples[j + 2];
       }
     }
-    for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * (1 - packing[i]);
+    for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * Math.max(0, 1 - packing[i]);
     return packing;
   };
 }
@@ -91,6 +96,8 @@ function createProjection(points) {
 // R-Y and B-Y encode the local slopes so lighting follows the turning map.
 const SAND = {
   polarFade: .042,
+  saturation: 2,
+  occlusion: .3,
   key: [-.405, -.828, .388],
   base: [.857, .713, .580],
   grain: [.47, .69, .79],
@@ -148,8 +155,11 @@ const FRAGMENT_SHADER = `
     // The atlas has no unique tangent direction at a pole. Keep the grain
     // and the imprint normal there, fading only the atlas relief.
     vec2 slope = (texel.rb - sand) * smoothstep(0., ${SAND.polarFade}, vUV.z);
-    // Packed sand is darker and smoother. Loose grains catch light on the bank.
-    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*vPacking);
+    // Once the grains are packed, deeper walls block more light without
+    // changing the grain contrast or the colour of wet sand any further.
+    float packedSand = min(vPacking, float(${SAND.saturation}));
+    float visibility = 1. / (1. + ${SAND.occlusion} * (vPacking - packedSand));
+    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*packedSand);
 
     // Broad diffuse key, warm bounced light below and a soft grazing edge.
     vec3 n = normalize(vNormal);
@@ -162,7 +172,7 @@ const FRAGMENT_SHADER = `
     fill += vec3(${SAND.softLight}) * sheen * sheen;
     vec3 color = pigment * mix(vec3(${SAND.shadow}), vec3(1.), light) + fill;
     color += vec3(${SAND.reliefTint}) * dot(slope, vLightUV) * (.56 + .19*light);
-    color *= 1. - vec3(${SAND.damp}) * vPacking;
+    color *= (1. - vec3(${SAND.damp}) * packedSand) * visibility;
     gl_FragColor = vec4(color, 1.);
   }
 `;
