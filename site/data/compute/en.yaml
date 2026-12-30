@@ -124,13 +124,12 @@ control:
   description: Compute gives jobs more resources only after your computer has been idle for five minutes. Move your mouse or press a key and the agent immediately scales back.
   options: You can set separate limits for each mode or run jobs only when your computer is idle.
   active: You’re working
-  idle: After 5 idle minutes
-  returned: You’re back
+  waiting: Waiting for idle
+  idle: Idle
   active_limit: 1 core
   idle_limit: 4 cores
-  show_return: Get back to work
-  show_idle: Step away for 5 minutes
-  caption: Default limits on an eight-core computer.
+  switch_desk: Switch between the desktop and laptop
+  scene: A woman works at the desktop while the laptop is idle.
   help: How to configure the agent
   close: Close
   guide: How resource limits work

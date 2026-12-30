@@ -1,0 +1,22 @@
+<button class="compute-control__swap" type="button" data-demo-controls aria-controls="control-example" hidden>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 8h16m-5-5 5 5-5 5m5 3H4m5 5-5-5 5-5"/>
+  </svg>
+  <span data-away>Показать возвращение</span>
+  <span data-return>Показать переход в простой</span>
+</button></div>
+<div class="compute-control__example" id="control-example" aria-live="polite" aria-atomic="true" aria-describedby="control-caption">
+  <figure>
+    <img data-state="work" width="1060" height="972" alt="">
+    <figcaption><span data-away>Вы работаете</span><span data-return>Вы вернулись</span><b>1 ядро</b></figcaption>
+  </figure>
+  <svg class="compute-control__transition" aria-hidden="true" viewBox="0 0 66 26" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 13H62M50 2 62 13 50 24"/>
+  </svg>
+  <figure class="compute-control__idle">
+    <img data-state="idle" width="1060" height="972" alt="">
+    <figcaption><span>После 5 минут простоя</span><b>4 ядра</b></figcaption>
+  </figure>
+</div></div>
+<div class="compute-control__footer">
+<span id="control-caption">Лимиты по умолчанию на компьютере с 8 ядрами.</span>
