@@ -6,7 +6,7 @@
   "name": "Windows",
   "icon": "windows",
   "weight": 20,
-  "status": "",
+  "status": "Alpha",
   "stores": [],
   "detail": "x64 · ARM64",
   "meta": [

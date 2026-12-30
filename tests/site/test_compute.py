@@ -956,7 +956,9 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
     expect(page.locator("h1")).to_contain_text(
         "суперкомпьютер" if language == "ru" else "supercomputer"
     )
-    expect(page.locator("#resources .compute-control__intro button")).to_have_count(0)
+    intro = page.locator("#resources .compute-control__intro")
+    expect(intro.locator("button")).to_have_count(1)
+    expect(intro.locator('p:last-of-type + [aria-controls="control-guide"]')).to_be_visible()
     expect(page.locator("[data-studio]")).to_be_enabled()
     expect(page.locator('.compute-download__button')).to_have_count(len(DOWNLOAD_BUNDLES))
     expect(page.locator('a.compute-download__button').first).to_be_visible()
@@ -1195,6 +1197,8 @@ def test_compute_keyboard_focus_survives_short_landscape_and_late_images(driver:
     page = driver(initial_path="/products/compute/#resources", viewport=(844, 390), reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     page.locator("#resources .section-index").focus()
+    page.keyboard.press("Tab")
+    expect(page.locator('[aria-controls="control-guide"]')).to_be_focused()
     page.keyboard.press("Tab")
     stage = page.locator("[data-studio]")
     expect(stage).to_be_focused()
@@ -1925,9 +1929,26 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     total = page.locator("[data-fee-total]")
     page.locator('[data-pick="personal"]').click()
     expect(total).to_have_text(f"$7{separator}50")
+    devices = page.locator(".compute-ledger__seeds")
+    devices.scroll_into_view_if_needed()
+    expect(devices.locator(".is-lit img")).to_have_count(12)
+    assert devices.locator("img").evaluate_all("""async images => {
+        await Promise.all(images.map(image => image.decode()));
+        return new Set(images.map(image => image.currentSrc)).size;
+    }""") == 6
+    # Read the bars from the rendered shape, independently of SVG path minification.
+    widths = page.locator(".compute-receipt__barcode path").evaluate("""path => {
+        const { width, height } = path.ownerSVGElement.viewBox.baseVal;
+        const row = Array.from({ length: width }, (_, x) =>
+            path.isPointInFill(new DOMPoint(x + 0.5, height / 2)) ? "1" : "0"
+        ).join("");
+        return row.match(/1+/g).map(bar => bar.length);
+    }""")
+    assert widths == [5 if bit == "1" else 2 for byte in b"i love you" for bit in f"{byte:08b}"]
     for count, fee in [(2, "$0"), (7, "$4")]:
         page.locator(f'[data-devices="{count}"]').click()
-        expect(page.locator(".compute-ledger__seeds .is-lit")).to_have_count(count)
+        expect(devices.locator(".is-lit img")).to_have_count(count)
+        expect(devices.locator("span:not(.is-lit) img")).to_have_count(12 - count)
         expect(page.locator(".compute-receipt h3")).to_contain_text(str(count))
         expect(total).to_have_text(fee)
 

@@ -7,7 +7,7 @@
   "icon": "tv",
   "weight": 40,
   "channel": "android",
-  "status": "",
+  "status": "Alpha",
   "stores": [],
   "detail": "TVs and media players",
   "meta": [

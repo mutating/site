@@ -1,7 +1,19 @@
 html { scroll-behavior: auto; }
 body { --line: color-mix(in srgb,var(--ink) 13%, transparent); --accent: light-dark(#bc0a59, #ff71af); }
 [hidden] { display:none !important; }
-.compute-control__footer { align-items:center; justify-content:space-between; flex-wrap:wrap; gap:7px 15px; color:var(--ink-muted); }
+.compute-control__footer {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:7px 15px;
+  margin-top:clamp(15px,1.65cqw,26px);
+  color:var(--ink-muted);
+  font-size:clamp(13px,1.05cqw,16px);
+  line-height:1.4;
+  letter-spacing:-.012em;
+}
+.compute-control__footer .compute-control__help { margin:0; }
 .wrap { width:min(1440px, 100% - 64px); margin:auto; }
 .toolbar {
   position:sticky;

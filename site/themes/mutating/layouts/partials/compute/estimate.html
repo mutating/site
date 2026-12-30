@@ -1,5 +1,9 @@
 {{- $plans := where .pricing.plans "devices" "ne" nil -}}
 {{- $unit := index (where .pricing.plans "devices" "eq" nil) 0 -}}
+{{- $devices := slice
+  "desktop" "laptop" "phone" "monitor" "mini" "tv"
+  "monitor" "mini" "laptop" "tv" "desktop" "phone"
+-}}
 {{- with .estimate }}
 <section class="compute-section section-shell compute-example compute-example__pair compute-ledger" id="calculator" aria-labelledby="calculator-title" data-unit="{{ $unit.monthly }}" hidden>
   <div>
@@ -12,7 +16,9 @@
       {{ end }}
     </div>
     <div class="compute-ledger__seeds" aria-hidden="true">
-      {{ range seq 12 }}<span></span>{{ end }}
+      {{ range $devices }}
+        <span><img src="{{ printf "compute-ledger/%s.webp" . | relURL }}" alt="" width="320" height="320" loading="lazy" decoding="async" draggable="false"></span>
+      {{ end }}
     </div>
     <p class="compute-example__text">{{ .note }}</p>
   </div>
@@ -27,6 +33,7 @@
     </dl>
     <p class="eyebrow">{{ .due }}</p>
     <strong data-fee-total></strong>
+    {{ partial "compute/receipt-barcode.html" "i love you" }}
   </div>
 </section>
 {{ end }}

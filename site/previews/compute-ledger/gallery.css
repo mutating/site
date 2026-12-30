@@ -1,0 +1,93 @@
+html { scroll-behavior: auto; }
+.gallery-tools {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.gallery-tools [hidden], [data-theme="dark"] .moon, [data-theme="light"] .sun { display: none; }
+.controls, .controls > div, .controls button, .controls nav, .tile-label {
+  display: flex;
+  align-items: center;
+}
+.controls { min-height: 72px; gap: 16px; font-weight: 650; font-size: 14px; }
+.brand { gap: 9px; margin-right: auto; font-size: 19px; letter-spacing: -.045em; }
+.brand svg { color: var(--hot); width: 31px; height: 31px; }
+.controls button, .controls select {
+  color: var(--ink);
+  background: none;
+  font: inherit;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+}
+.controls button { justify-content: center; min-width: 36px; min-height: 36px; border-radius: 40px; gap: 7px; }
+.controls button svg, .tile-label svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.controls button:hover, .controls select:hover { color: var(--hot); }
+.controls :is(button, select):focus-visible, .tile:focus-visible { outline: 2px solid var(--hot); outline-offset: 3px; }
+.controls button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.mode, .counts, .pager, #theme { padding: 3px; border: 1px solid var(--line); border-radius: 40px; gap: 3px; }
+.mode button { padding: 0 15px; letter-spacing: -.015em; }
+.counts span { padding: 0 10px 0 14px; color: var(--ink-muted); }
+.pager select { min-width: 0; padding-inline: 6px; font-size: 14px; height: 36px; }
+.pager option { color: var(--ink); background: var(--bg); }
+#theme { width: 44px; height: 44px; }
+#theme svg { width: 22px; height: 22px; }
+#stage { padding: 22px 0 50px; }
+#stage .compute-ledger { margin-top: 0; }
+#overview { padding: 35px 0 42px; }
+.caption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 25px; }
+.caption h1 { font-weight: 770; font-size: clamp(26px, 3vw, 46px); letter-spacing: -.055em; line-height: 1.04; margin: 0; }
+.caption p { margin: 0; color: var(--ink-muted); letter-spacing: -.02em; font-size: 16px; }
+#tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.tile {
+  display: block;
+  min-width: 0;
+  padding: clamp(18px, 2vw, 32px);
+  border-radius: 26px;
+  border: 1px solid var(--compute-border);
+  background: var(--compute-tint);
+  scroll-margin-top: 94px;
+  transition: border-color .18s;
+}
+.tile:hover { border-color: var(--hot); }
+.tile-label { font-size: clamp(20px, 1.65vw, 26px); font-weight: 740; letter-spacing: -.038em; gap: 12px; margin-bottom: clamp(14px, 1.65vw, 26px); }
+.tile-label small { font: 650 14px var(--compute-mono); color: var(--compute-accent); letter-spacing: 0; }
+.tile-label svg { margin-left: auto; color: var(--ink-muted); width: 19px; height: 19px; }
+.tile:hover svg { color: var(--hot); }
+@media (max-width: 900px) {
+  .brand b, .counts span { display: none; }
+  .controls { gap: 10px; }
+}
+@media (max-width: 760px) {
+  #tiles { grid-template-columns: 1fr; gap: 12px; }
+  .tile { border-radius: 20px; }
+  .controls { min-height: 62px; font-size: 13px; gap: 7px; }
+  .caption { display: block; margin-bottom: 18px; }
+  .caption p { font-size: 15px; margin-top: 8px; }
+  #overview { padding-block: 22px; }
+  #stage { padding-top: 12px; }
+  .controls .brand { display: none; }
+  .mode { margin-right: auto; }
+  .mode button { padding: 0 10px; }
+  .pager { min-width: 0; }
+  .pager select { width: 185px; font-size: 13px; }
+}
+@media (max-width: 565px) {
+  .controls { padding-block: 8px; justify-content: center; }
+  .controls:has(.pager:not([hidden])) { flex-wrap: wrap; }
+  .controls .pager { order: 1; width: 100%; }
+  .pager select { flex-grow: 1; text-align: center; }
+  .controls button { min-width: 32px; min-height: 34px; }
+  .mode, .counts { gap: 0; }
+  #theme { width: 42px; height: 42px; }
+  .controls .mode svg { display: none; }
+  .tile-label { font-size: 19px; }
+}
+@media (max-width: 374px) {
+  .mode button { padding-inline: 6px; }
+  .controls { font-size: 12px; gap: 4px; }
+  .counts button { min-width: 28px; }
+  .tile { padding: 14px; }
+}
