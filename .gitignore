@@ -34,7 +34,9 @@ __pycache__/
 .coverage.*
 coverage.xml
 *.profraw
+*.key
 *.db
+*.db-journal
 *.db-shm
 *.db-wal
 !**/.env.example

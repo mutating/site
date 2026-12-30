@@ -40,7 +40,7 @@ def credentials(intra):
 
 
 @pytest.fixture
-async def client(anonymous, credentials):
+async def admin_client(anonymous, credentials):
     response = await anonymous.post("/api/login", json=credentials)
     assert response.status_code == 200
     return anonymous

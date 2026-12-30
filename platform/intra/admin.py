@@ -83,6 +83,11 @@ def main():
                 ],
                 check=True,
             )
+            # Ansible also exits with status 0 when no host matched the play.
+            if not payload.with_suffix(".json.applied").is_file():
+                raise SystemExit(
+                    "Ansible не подтвердил изменение учётной записи. Проверьте инвентарь и параметры запуска."
+                )
     if data:
         print("Для входа дождитесь следующего кода в приложении.")
 

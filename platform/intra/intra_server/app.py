@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
@@ -27,6 +27,13 @@ class Login(BaseModel):
     login: str = Field(min_length=1, max_length=100)
     password: SecretStr = Field(min_length=1, max_length=256)
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+    @field_validator("password")
+    @classmethod
+    def encodable_password(cls, value):
+        # JSON escapes may contain an unpaired surrogate that Argon2 cannot encode.
+        value.get_secret_value().encode("utf-8")
+        return value
 
 
 def create_app(*, settings=None, origin=None, auth_db=None, dist=DIST):
@@ -89,8 +96,16 @@ def create_app(*, settings=None, origin=None, auth_db=None, dist=DIST):
             {"detail": "Проверьте связи и уникальность времени публикации внутри типа."}, 409
         )
 
-    def authenticated(request: Request):
+    def current_login(request: Request):
         login = request.app.state.auth.lookup(request.cookies.get(cookie))
+        # A tab can miss a session change while its editor is open. The
+        # cookie alone identifies the admin, the header is a precondition.
+        if login and request.headers.get("x-intra-login", login) != login:
+            raise HTTPException(412, "Вошёл другой администратор. Обновите страницу.")
+        return login
+
+    def authenticated(request: Request):
+        login = current_login(request)
         if not login:
             raise HTTPException(401, "Войдите в Intra.")
         request.state.login = login
@@ -113,6 +128,7 @@ def create_app(*, settings=None, origin=None, auth_db=None, dist=DIST):
 
     @app.delete("/api/session")
     def logout(request: Request, response: Response):
+        current_login(request)
         app.state.auth.logout(request.cookies.get(cookie, ""))
         response.delete_cookie(cookie, secure=secure, httponly=True, samesite="strict")
         return {"ok": True}

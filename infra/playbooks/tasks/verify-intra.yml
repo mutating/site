@@ -4,12 +4,24 @@
     url: "https://intra.mutating.tech{{ item.path }}"
     status_code: "{{ item.status }}"
     follow_redirects: none
+    return_content: "{{ item.path == '/' }}"
   loop:
     - { path: /health/ready, status: 200 }
+    - { path: /, status: 200 }
+    - { path: /users, status: 200 }
     - { path: /tariffs, status: 200 }
+    - { path: /api/session, status: 401 }
     - { path: /api/dashboard, status: 401 }
+    - { path: /api/users, status: 401 }
     - { path: /api/tariffs, status: 401 }
   register: intra_probe
   until: intra_probe is succeeded
   retries: 5
   delay: 2
+
+- name: Check the JavaScript and stylesheets referenced by the served page
+  ansible.builtin.include_tasks: verify-intra-assets.yml
+  # In check mode uri is skipped and has no HTML body.
+  when: not ansible_check_mode
+  vars:
+    intra_index_html: "{{ (intra_probe.results | selectattr('item.path', 'equalto', '/') | first).content }}"

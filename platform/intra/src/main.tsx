@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Header, SquareButton, ThemeProvider } from "@mutating/ui/react";
 import "@mutating/ui/styles.css";
 import "./shell.css";
-import { ApiError, request } from "./api";
+import { ApiError, request, trackLogin } from "./api";
 import { Failure } from "./Failure";
 import { Icon } from "./icons";
 import { Tariffs } from "./Tariffs";
@@ -44,9 +44,13 @@ function Dashboard() {
 }
 
 function App() {
-  const [login, setLogin] = useState<string | null>();
+  const [login, showLogin] = useState<string | null>();
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
+  function setLogin(name: string | null, notify = false) {
+    trackLogin(name, notify);
+    showLogin(name);
+  }
   useEffect(() => {
     request<{ login: string }>("session").then(data => setLogin(data.login)).catch(error => {
       if (error instanceof ApiError && error.status === 401) setLogin(null);
@@ -66,7 +70,7 @@ function App() {
     setLeaving(true);
     try {
       await request("session", "DELETE");
-      setLogin(null);
+      setLogin(null, true);
       setError("");
     } catch (error) {
       setError((error as Error).message);
@@ -82,9 +86,10 @@ function App() {
       adjacent={login ? <SquareButton aria-label="Выйти" title="Выйти" onClick={logout} disabled={leaving}>
         <Icon name="logout" size={22} />
       </SquareButton> : undefined} />
-    {login === undefined ? <main className="login tmc-surface">
+    {leaving ? <main className="login tmc-surface"><p role="status">Выходим…</p></main> :
+      login === undefined ? <main className="login tmc-surface">
       {error ? <Failure message={error} /> : <p role="status">Загрузка…</p>}
-    </main> : !login ? <Login onLogin={name => { setLogin(name); setError(""); }} /> :
+    </main> : !login ? <Login onLogin={name => { setLogin(name, true); setError(""); }} /> :
       <div className="shell tmc-shell">
         <aside className="sidebar">
           <p className="tmc-eyebrow">Intra</p>

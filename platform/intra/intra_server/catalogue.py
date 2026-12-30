@@ -40,28 +40,48 @@ def related_count(column, key):
 # writes the platform coordinator is locked, so only read the affected record.
 TYPES = select(
     TariffPlanType,
-    related_count(TariffFieldDocumentation.tariff_plan_type_id, TariffPlanType.id),
     related_count(TariffPlan.tariff_plan_type_id, TariffPlanType.id),
 )
-PLANS = select(
-    TariffPlan,
-    related_count(UserTariffPlan.tariff_plan_id, TariffPlan.id),
-    related_count(PaymentAccountTariffPlan.tariff_plan_id, TariffPlan.id),
+PLANS = (
+    select(
+        TariffPlan,
+        TariffPlanType,
+        related_count(UserTariffPlan.tariff_plan_id, TariffPlan.id),
+        related_count(PaymentAccountTariffPlan.tariff_plan_id, TariffPlan.id),
+    )
+    .join(TariffPlan.plan_type)
+    .options(raiseload("*"))
 )
 ACCOUNT_COUNT = select(func.count()).select_from(PaymentAccount)
 
 
-def type_data(item, documents, count):
+async def document_versions(session, key=None):
+    # Deleting a type cascades to these documents. A changed description
+    # must invalidate the confirmation even when the number stays the same.
+    doc = TariffFieldDocumentation
+    query = select(doc.tariff_plan_type_id, doc.id, doc.field_name, doc.language_code, doc.comment)
+    if key is not None:
+        query = query.where(doc.tariff_plan_type_id == key)
+    versions = defaultdict(list)
+    for type_id, doc_id, field_name, language, comment in await session.execute(
+        query.order_by(doc.id)
+    ):
+        # A description may precede its field or survive its removal.
+        versions[type_id].append((field_name, version([doc_id, language, comment])))
+    return versions
+
+
+def type_data(item, count, versions):
     data = {
         "id": item.id,
         "name": item.name,
         "fields": [{"name": key, "kind": kind} for key, kind in item.field_types.items()],
-        "documents": documents,
+        "documents": len(versions[item.id]),
     }
-    return {**data, "version": version([data, count])}
+    return {**data, "version": version([data, count, versions[item.id]])}
 
 
-def plan_data(plan, users, accounts):
+def plan_data(plan, group, users, accounts):
     # JS cannot safely represent arbitrary integers or decimal amounts as numbers.
     data = {
         "id": plan.id,
@@ -71,21 +91,21 @@ def plan_data(plan, users, accounts):
         "users": users,
         "accounts": accounts,
     }
-    return {**data, "version": version([plan.tariff_plan_type_id, data])}
+    # The editor shows the type name and interprets numbers using its schema.
+    context = [group.id, group.name, list(group.field_types.items())]
+    return {**data, "version": version([context, data])}
 
 
 async def catalogue(session):
     types = await session.execute(TYPES.order_by(TariffPlanType.created_at, TariffPlanType.id))
-    plans = await session.execute(
-        PLANS.options(raiseload("*")).order_by(TariffPlan.published_at.desc(), TariffPlan.id)
-    )
+    versions = await document_versions(session)
+    plans = await session.execute(PLANS.order_by(TariffPlan.published_at.desc(), TariffPlan.id))
     groups = defaultdict(list)
-    for plan, users, accounts in plans:
-        groups[plan.tariff_plan_type_id].append(plan_data(plan, users, accounts))
+    for plan, group, users, accounts in plans:
+        groups[group.id].append(plan_data(plan, group, users, accounts))
     return {
         "types": [
-            {**type_data(item, documents, count), "plans": groups[item.id]}
-            for item, documents, count in types
+            {**type_data(item, count, versions), "plans": groups[item.id]} for item, count in types
         ],
         "accounts": await session.scalar(ACCOUNT_COUNT),
     }
