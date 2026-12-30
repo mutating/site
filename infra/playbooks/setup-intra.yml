@@ -1,0 +1,108 @@
+---
+# Can run before the first Intra release. The regular activation starts the unit.
+- name: Provision Intra on the platform origin
+  hosts: all
+  gather_facts: false
+  become: true
+  vars:
+    project_source: "{{ playbook_dir }}/../.."
+    certbot_email: contact@mutating.tech
+  handlers:
+    - name: Validate nginx
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      listen: apply intra routing
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded
+      listen: apply intra routing
+  tasks:
+    - name: Keep Intra authentication state outside releases
+      ansible.builtin.file:
+        path: /var/lib/throng/intra
+        state: directory
+        owner: throng
+        group: throng
+        mode: '0700'
+
+    - name: Install Intra as a separate service following platform activations
+      ansible.builtin.copy:
+        src: "{{ project_source }}/deploy/intra.service"
+        dest: /etc/systemd/system/intra.service
+        owner: root
+        mode: '0644'
+      register: intra_unit
+
+    - name: Check for an already deployed Intra build
+      ansible.builtin.stat:
+        path: /opt/mutating/current/platform/intra/dist/index.html
+      register: intra_build
+
+    - name: Enable Intra for every subsequent release
+      ansible.builtin.systemd_service:
+        name: intra.service
+        daemon_reload: true
+        enabled: true
+        state: "{{ ('restarted' if intra_unit.changed else 'started') if intra_build.stat.exists else omit }}"
+
+    - name: Check the separate Intra certificate
+      ansible.builtin.stat:
+        path: /etc/letsencrypt/live/intra.mutating.tech/fullchain.pem
+      register: intra_cert
+
+    - name: Route ACME challenges to the origin
+      ansible.builtin.template:
+        src: "{{ project_source }}/deploy/nginx-intra.conf.j2"
+        dest: /etc/nginx/sites-available/intra
+        owner: root
+        mode: '0644'
+      vars:
+        intra_tls: "{{ intra_cert.stat.exists }}"
+      notify: apply intra routing
+
+    - name: Enable the Intra virtual host
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/intra
+        dest: /etc/nginx/sites-enabled/intra
+        state: link
+      notify: apply intra routing
+
+    - name: Apply HTTP challenge routing
+      ansible.builtin.meta: flush_handlers
+
+    - name: Issue or retain the Intra certificate using the platform renewal hook
+      ansible.builtin.command:
+        argv:
+          - certbot
+          - certonly
+          - --non-interactive
+          - --agree-tos
+          - --webroot
+          - --webroot-path
+          - /var/www/letsencrypt
+          - --keep-until-expiring
+          - --email
+          - "{{ certbot_email }}"
+          - -d
+          - intra.mutating.tech
+      register: intra_issuance
+      changed_when: "'Successfully received certificate' in intra_issuance.stdout"
+      notify: apply intra routing
+
+    - name: Apply HTTPS routing
+      ansible.builtin.template:
+        src: "{{ project_source }}/deploy/nginx-intra.conf.j2"
+        dest: /etc/nginx/sites-available/intra
+        owner: root
+        mode: '0644'
+      vars:
+        intra_tls: true
+      notify: apply intra routing
+
+    - name: Apply TLS configuration
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify a release that already includes Intra
+      ansible.builtin.include_tasks: tasks/verify-intra.yml
+      when: intra_build.stat.exists

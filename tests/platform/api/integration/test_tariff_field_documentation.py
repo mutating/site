@@ -4840,7 +4840,8 @@ async def test_billing_upgrade_keeps_references_to_legacy_owner_schemas(
                 )
                 assert {column["name"] for column in shadow} == {"id"}
         async with AsyncSession(bind=connection) as session:
-            assert await session.get(User, owner_id) is not None
+            # At 0027 the users table has no avatar_file_id yet.
+            assert await session.get(User, owner_id, options=[load_only(User.id)]) is not None
             account = PaymentAccount(user_id=owner_id)
             session.add(account)
             await session.flush()

@@ -1,0 +1,38 @@
+# Installed independently of the public API and dashboard.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name intra.mutating.tech;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / { return 308 https://intra.mutating.tech$request_uri; }
+}
+{% if intra_tls %}
+limit_req_zone $binary_remote_addr zone=intra_login:1m rate=10r/m;
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name intra.mutating.tech;
+    ssl_certificate /etc/letsencrypt/live/intra.mutating.tech/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/intra.mutating.tech/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 1m;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+
+    location = /api/login {
+        limit_req zone=intra_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8002;
+    }
+    location / { proxy_pass http://127.0.0.1:8002; }
+}
+{% endif %}

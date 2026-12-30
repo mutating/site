@@ -5,7 +5,7 @@
   "type": "module",
   "exports": "./index.mjs",
   "scripts": {
-    "lint": "cd ../.. && eslint platform/web/src platform/web/public packages/ui/src packages/ui/demo site/themes/mutating/assets --max-warnings 0 --no-inline-config"
+    "lint": "cd ../.. && eslint platform/intra/src platform/web/src platform/web/public packages/ui/src packages/ui/demo site/themes/mutating/assets --max-warnings 0 --no-inline-config"
   },
   "devDependencies": {
     "eslint": "10.13.0",

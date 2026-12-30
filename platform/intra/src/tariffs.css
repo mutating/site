@@ -1,0 +1,91 @@
+.catalogue {
+  display: grid;
+  grid-template-columns: minmax(175px, 23%) minmax(0, 1fr);
+  gap: clamp(18px, 2.5vw, 36px);
+  align-items: start;
+}
+.groups { display: grid; gap: 6px; }
+.groups p { padding: 12px 12px 10px; }
+.groups button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  padding: 12px 14px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  background: none;
+  border: 1px solid transparent;
+}
+.groups button span { overflow-wrap: anywhere; }
+.groups button:hover { background: var(--surface-raised); }
+.groups button[aria-pressed=true] { background: var(--surface); border-color: var(--line); color: var(--accent); }
+.count { font-size: 14px; font-weight: 500; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+h2 .count { vertical-align: middle; margin-left: 4px; }
+.mobile-groups { display: none; }
+.block { padding: clamp(17px, 2vw, 26px); }
+.block .tmc-eyebrow { margin-bottom: 10px; }
+.block h3 + p { margin-top: 6px; font-size: 13px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.row > div { min-width: 0; }
+.row > .actions { display: flex; flex: none; margin-right: -7px; }
+.row.toolbar { margin-top: 14px; flex-wrap: wrap; }
+.remove:hover { color: var(--danger); }
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px,100%), 1fr));
+  column-gap: 20px;
+  row-gap: 15px;
+  border-top: 1px solid var(--line);
+  padding-top: 17px;
+}
+.values > div { min-width: 0; }
+.values dt { font-size: 13px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.values dd { margin-top: 4px; font-size: 15px; font-weight: 590; font-variant-numeric: tabular-nums; white-space: pre-wrap; }
+.usage { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; }
+.start { padding: clamp(28px, 6vw, 76px) 24px; justify-items: center; text-align: center; }
+.start > svg { color: var(--accent); }
+.start p { max-width: 400px; }
+.empty { padding: 32px 16px; text-align: center; font-size: 14px; color: var(--ink-muted); border: 1px dashed var(--line); border-radius: 16px; }
+.notice { font-size: 14px; font-weight: 550; margin: -10px 0 20px; color: var(--accent); }
+body:has(dialog[open]) { overflow: hidden; }
+dialog {
+  width: min(580px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  padding: clamp(18px, 4vw, 32px);
+}
+dialog::backdrop { background: rgba(12, 6, 11, .54); backdrop-filter: blur(5px); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.dialog-actions .danger { color: var(--surface); background: var(--danger); }
+.field-list { display: grid; gap: 17px; min-width: 0; margin-top: 6px; }
+.field-line { display: flex; gap: 10px; align-items: flex-end; }
+.field-line label { flex: 1; }
+.field-line label:nth-child(2) { flex: 0 1 212px; }
+.field-line button { margin-bottom: 4px; }
+dialog label small, dialog label .muted { color: var(--ink-muted); font-size: 13px; font-weight: 450; }
+dialog label small { margin-left: 5px; }
+.warning { padding: 16px; background: var(--surface-raised); border-radius: 12px; font-size: 14px; gap: 12px; }
+.check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.check input { width: 19px; height: 19px; margin: 0; padding: 0; accent-color: var(--hot); flex: none; }
+@media (max-width: 1080px) {
+  .catalogue { grid-template-columns: minmax(0, 1fr); }
+  .groups { display: none; }
+  .mobile-groups { display: grid; }
+}
+@media (max-width: 580px) {
+  .field-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-top: 12px; border-top: 1px solid var(--line); }
+  .field-line label:nth-child(2) { grid-column: 1; }
+  .field-line .remove { grid-area: 1 / 2; }
+  .row { gap: 6px; }
+  h2 { font-size: 22px; }
+  .block .row { align-items: flex-start; }
+  .block .row .actions { margin-top: -6px; }
+}

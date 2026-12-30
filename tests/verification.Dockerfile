@@ -18,6 +18,7 @@ RUN uv venv tests/site/.venv --python 3.11 \
     && PLAYWRIGHT_SKIP_BROWSER_GC=1 tests/site/.venv/bin/python -m playwright install chromium
 COPY site ./site
 COPY packages/ui ./packages/ui
+COPY platform/intra ./platform/intra
 RUN npm run build:ui
 COPY tests ./tests
 COPY deploy ./deploy

@@ -10,6 +10,7 @@ RUN uv sync --frozen --python 3.12
 WORKDIR /workspace
 COPY package.json package-lock.json ./
 COPY platform/web/package.json ./platform/web/package.json
+COPY platform/intra/package.json ./platform/intra/package.json
 COPY packages/ui/package.json ./packages/ui/package.json
 COPY tools/http-lint/package.json tools/http-lint/package-lock.json ./tools/http-lint/
 RUN npm ci

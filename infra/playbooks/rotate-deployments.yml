@@ -32,6 +32,15 @@
         status_code: 200
       loop: [https://mutating.tech/, https://pomponchik.org/]
 
+    - name: Check whether Intra has been provisioned
+      ansible.builtin.stat:
+        path: /etc/systemd/system/intra.service
+      register: intra_service
+
+    - name: Verify Intra before rotating previous releases
+      ansible.builtin.include_tasks: tasks/verify-intra.yml
+      when: intra_service.stat.exists
+
     - name: Invoke the installed rotation policy under the deployment lock
       become: '{{ rotation_run_as | length > 0 }}'
       become_user: '{{ rotation_run_as if rotation_run_as | length > 0 else "root" }}'
