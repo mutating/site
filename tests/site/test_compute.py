@@ -15,6 +15,9 @@ from conftest import PROJECT_ROOT, DriverFactory
 from controlled_content import copy_controlled_test_content
 
 DOWNLOAD_BUNDLES = sorted((PROJECT_ROOT / "content/downloads").glob("*/index.md"))
+IMPRINT_LIFETIME_MS = 120_000
+IMPRINT_HOLD_MS = 2_000
+HALF_FADE_MS = (IMPRINT_LIFETIME_MS - IMPRINT_HOLD_MS) // 2
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
@@ -305,43 +308,434 @@ def test_compute_globe_keeps_an_imprint_after_a_tap_between_frames(driver: Drive
     assert released["y"] == pytest.approx(pressed["y"], abs=.5)
 
 
-def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: DriverFactory) -> None:
+def _globe_with_manual_clock(driver: DriverFactory) -> Page:
     page = driver(initial_path="/products/compute/", viewport=(1440, 1000), reduced_motion="reduce")
+    _start_globe_clock(page)
+    return page
+
+
+def _start_globe_clock(page: Page) -> None:
     expect(page.locator("[data-globe-rendered]")).to_be_visible()
     page.clock.install(time=0)
     page.clock.pause_at(1000)
     page.emulate_media(reduced_motion="no-preference")
     page.clock.run_for(32)
 
-    def center(key: str) -> tuple[float, float]:
-        box = page.locator(f'[data-hero-pin="{key}"]').bounding_box()
-        assert box
-        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
-    first, other = center("A"), center("E")
+def _pin_center(page: Page, key: str) -> tuple[float, float]:
+    box = page.locator(f'[data-hero-pin="{key}"]').bounding_box()
+    assert box
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def test_compute_globe_mixed_sand_loses_the_map_even_when_lifted_back_up(browser: Browser, base_url: str) -> None:
+    # Change both the luminance and relief of the visible map, leaving the
+    # plain sand on the far side identical. Only untouched areas should differ.
+    def impressions(color: str) -> list[Image.Image]:
+        atlas = f"""<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="2048">
+            <rect width="4096" height="2048" fill="#747474"/>
+            <rect x="1024" width="2048" height="2048" fill="{color}"/>
+        </svg>"""
+        page = browser.new_page(viewport={"width": 1440, "height": 1000}, reduced_motion="reduce")
+        try:
+            page.route("**/compute-globe-*-surface.webp", lambda r: r.fulfill(content_type="image/svg+xml", body=atlas))
+            page.goto(f"{base_url}/products/compute/")
+            _start_globe_clock(page)
+            page.add_style_tag(content="[data-hero-pin], [data-hero-device] { visibility: hidden !important }")
+            grip = page.locator("[data-globe-grip]").bounding_box()
+            assert grip
+            x, y = grip["x"] + grip["width"] / 2, grip["y"] + grip["height"] / 2
+
+            def center() -> Image.Image:
+                frame = page.screenshot(clip={"x": x - 12, "y": y - 12, "width": 24, "height": 24})
+                return Image.open(BytesIO(frame)).convert("RGB")
+
+            frames = [center()]
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.clock.run_for(16)
+            frames.append(center())
+            page.clock.fast_forward(1200)
+            frames.append(center())
+            page.mouse.up()
+            # The pinch nearly cancels the original depth. It must not
+            # uncover the image that the first press already erased.
+            page.mouse.down(button="right")
+            page.clock.run_for(32)
+            frames.append(center())
+            page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+            assert ImageChops.difference(center(), frames[0]).getbbox() is None
+            return frames
+        finally:
+            page.close()
+
+    dark, light = impressions("#394f60"), impressions("#e2b48c")
+    before, tap, press, lifted = [
+        max(ImageStat.Stat(ImageChops.difference(a, b)).mean) for a, b in zip(dark, light)
+    ]
+    assert before > 30
+    assert tap < .15 * before
+    assert press < 1
+    assert lifted < 1
+
+
+def test_compute_globe_dampens_the_hollow_without_a_bright_rim(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]")
+    # Face the open Pacific and keep the light fixed while pressing.
+    for _ in range(9):
+        grip.press("ArrowRight")
+    page.clock.run_for(32)
+    page.add_style_tag(content="[data-hero-pin], [data-hero-device] { visibility: hidden !important }")
+    box = grip.bounding_box()
+    assert box
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def brightness() -> tuple[float, float]:
+        frame = page.screenshot(clip={"x": round(x) - 50, "y": round(y) - 50, "width": 100, "height": 100})
+        image = Image.open(BytesIO(frame)).convert("L")
+        center = ImageStat.Stat(image.crop((40, 40, 60, 60))).mean[0]
+        # Average all sides so a naturally lit slope can still catch light.
+        rim = (ImageStat.Stat(image).sum[0] - ImageStat.Stat(image.crop((20, 20, 80, 80))).sum[0]) / 6400
+        return center, rim
+
+    dry, outside = brightness()
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.clock.run_for(16)
+    tap, low_rim = brightness()
+    page.clock.fast_forward(1200)
+    held, high_rim = brightness()
+    page.mouse.up()
+    assert .8 * dry < held < tap < dry - 2
+    assert low_rim == pytest.approx(outside, abs=3)
+    assert high_rim == pytest.approx(outside, abs=4)
+
+
+def test_compute_globe_sand_edges_form_uneven_continuous_folds() -> None:
+    # Sample equal distances from each pole. Rebuild the projection in the
+    # opposite vertex order, as a renderer change can replace the whole mesh.
+    script = """
+        import { createGlobeProjection } from './themes/mutating/assets/js/compute-globe-material.js';
+        function sample(points, mark) {
+            const project = createGlobeProjection(points)(p => p, [mark]);
+            return points.map((_, i) => project(i)[3]);
+        }
+        const rings = [];
+        for (const pole of [-1, 1]) {
+            const points = Array.from({length: 48}, (_, i) => {
+                const angle = i * Math.PI / 24;
+                return [.12 * Math.cos(angle), pole * Math.sqrt(1 - .12**2), .12 * Math.sin(angle)];
+            });
+            for (const pinch of [false, true]) {
+                const mark = {pinch, center: [0, pole, 0], amount: 1, trail: [0,0,0,0], push: [0,0,0]};
+                rings.push([sample(points, mark), sample([...points].reverse(), mark).reverse()]);
+            }
+        }
+        console.log(JSON.stringify(rings));
+    """
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script], cwd=PROJECT_ROOT, check=True, capture_output=True, text=True,
+    )
+    for ring, rebuilt in json.loads(result.stdout):
+        assert ring == rebuilt
+        # A circle or ellipse would have matching heights on opposite sides.
+        differences = [abs(a - b) for a, b in zip(ring[:24], ring[24:])]
+        assert sum(differences) / len(differences) > .04
+        # A rise and fall costs twice its height. A ring of separate bumps
+        # accumulates much more variation than a few connected slopes.
+        variation = sum(abs(height - ring[i - 1]) for i, height in enumerate(ring))
+        assert variation < 5 * (max(ring) - min(ring))
+
+
+def test_compute_globe_compacts_locally_and_retains_separate_imprints(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    first, other = _pin_center(page, "A"), _pin_center(page, "E")
     page.mouse.move(*first)
     page.mouse.down()
     page.clock.run_for(64)
-    shallow = center("A")[1]
+    shallow = _pin_center(page, "A")[1]
     page.clock.run_for(448)
-    deep = center("A")[1]
+    deep = _pin_center(page, "A")[1]
     assert shallow < first[1] - 2
     assert deep < shallow - 1
-    assert center("E") == pytest.approx(other, abs=.1)
+    assert _pin_center(page, "E") == pytest.approx(other, abs=.1)
 
-    # Start a second press before the next frame so the globe stays still.
+    # Keep the globe still between frames. A burst of taps on the other
+    # side must not evict the first imprint before it has faded.
     page.mouse.up()
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    for i in range(16):
+        angle = math.tau * i / 16
+        page.mouse.click(
+            grip["x"] + grip["width"] * (.68 + .14 * math.cos(angle)),
+            grip["y"] + grip["height"] * (.53 + .14 * math.sin(angle)),
+        )
     page.mouse.move(*other)
     page.mouse.down()
-    page.clock.run_for(160)
-    assert center("A")[1] == pytest.approx(deep, abs=.2)
-    assert center("E")[1] > other[1] + 2
-    page.clock.fast_forward(4500)
-    assert deep < center("A")[1] < first[1]
-    page.clock.fast_forward(4000)
-    assert center("A") == pytest.approx(first, abs=.1)
-    assert center("E")[1] > other[1] + 2
+    # The two-minute lifetime includes the initial two-second hold.
+    page.clock.fast_forward(IMPRINT_HOLD_MS)
+    assert _pin_center(page, "A")[1] == pytest.approx(deep, abs=.2)
+    assert _pin_center(page, "E")[1] > other[1] + 2
+    page.clock.fast_forward(HALF_FADE_MS)
+    assert _pin_center(page, "A")[1] == pytest.approx((deep + first[1]) / 2, abs=.2)
+    page.clock.fast_forward(HALF_FADE_MS)
+    assert _pin_center(page, "A") == pytest.approx(first, abs=.1)
+    assert _pin_center(page, "E")[1] > other[1] + 2
     page.mouse.up()
+
+
+def test_compute_globe_repeated_presses_deepen_the_same_imprint(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "A")
+    depths = []
+    for i in range(4):
+        # Try both a stationary pointer and following the bottom of the dent.
+        page.mouse.move(*(original if i < 2 else _pin_center(page, "A")))
+        page.mouse.down()
+        page.clock.fast_forward(1500)
+        depths.append(original[1] - _pin_center(page, "A")[1])
+        page.mouse.up()
+
+    assert all(later > earlier + .5 for earlier, later in zip(depths, depths[1:]))
+    # Extra taps approach six full presses without moving the globe between frames.
+    page.mouse.click(*original, click_count=80)
+    page.mouse.move(*_pin_center(page, "E"))
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_HOLD_MS)
+    limit = original[1] - _pin_center(page, "A")[1]
+    assert limit == pytest.approx(6 * depths[0], rel=.01)
+    page.clock.fast_forward(HALF_FADE_MS)
+    assert original[1] - _pin_center(page, "A")[1] == pytest.approx(limit / 2, abs=.2)
+    page.clock.fast_forward(HALF_FADE_MS)
+    assert _pin_center(page, "A") == pytest.approx(original, abs=.1)
+    page.mouse.up()
+
+
+def test_compute_globe_sand_settles_under_a_stationary_press(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "A")
+    page.mouse.move(*original)
+    page.mouse.down()
+    page.clock.fast_forward(1500)
+    depth = original[1] - _pin_center(page, "A")[1]
+    page.clock.fast_forward(4500)
+    settled = original[1] - _pin_center(page, "A")[1]
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+    final = original[1] - _pin_center(page, "A")[1]
+    page.mouse.up()
+    assert 1.1 * depth < settled < final < 1.3 * depth
+
+
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_compute_globe_grazing_contact_moves_sand_along_the_surface(driver: DriverFactory, button: str) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    cx, cy = grip["x"] + radius, grip["y"] + radius
+    x, y = _pin_center(page, "C")
+    original = math.hypot(x - cx, y - cy)
+
+    # C is close to the horizon. Probe either side of a stationary contact
+    # with the same pin, keeping both the surface and camera angle fixed.
+    def displacement(offset: float) -> float:
+        scale = offset * radius / original
+        page.mouse.move(x + scale * (x - cx), y + scale * (y - cy))
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1000)
+        u, v = _pin_center(page, "C")
+        page.mouse.up(button=button)
+        return math.hypot(u - cx, v - cy) - original
+
+    far_side = displacement(-.04)
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+    page.mouse.up()
+    assert _pin_center(page, "C") == pytest.approx((x, y), abs=.1)
+    near_side = displacement(.04)
+    # A push carries sand towards the horizon. A pinch draws it back.
+    raised, lowered = (far_side, near_side) if button == "left" else (near_side, far_side)
+    assert raised > 2 and lowered < -2
+
+
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_compute_globe_can_press_down_a_shifted_ridge_after_turning(driver: DriverFactory, button: str) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]")
+    box = grip.bounding_box()
+    assert box
+    radius = box["width"] / 2
+    cx, cy = box["x"] + radius, box["y"] + radius
+
+    def pin_radius() -> float:
+        u, v = _pin_center(page, "C")
+        return math.hypot(u - cx, v - cy)
+
+    # Pile sand under C at the horizon, then turn the ridge towards us.
+    x, y = _pin_center(page, "C")
+    offset = (-.04 if button == "left" else .04) * radius / pin_radius()
+    page.mouse.move(x + offset * (x - cx), y + offset * (y - cy))
+    for _ in range(5):
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1100)
+        page.mouse.up(button=button)
+    for _ in range(4):
+        grip.press("ArrowDown")
+    page.clock.run_for(16)
+    raised = pin_radius()
+
+    def press(button: str) -> float:
+        page.mouse.move(*_pin_center(page, "C"))
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1100)
+        page.mouse.up(button=button)
+        return pin_radius()
+
+    pressed = press("left")
+    lifted = press("right")
+    pressed_again = press("left")
+    # Wait for the original surface at this angle without spinning the globe.
+    page.mouse.move(cx - .6 * radius, cy)
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+    original = pin_radius()
+    page.mouse.up()
+    assert raised > original + 3
+    assert pressed < original - 3
+    assert lifted > pressed + 3
+    assert pressed_again < pressed - 1
+
+
+def test_compute_globe_drag_piles_sand_ahead_of_the_finger(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    cx, cy = grip["x"] + radius, grip["y"] + radius
+
+    def pin_radius() -> float:
+        x, y = _pin_center(page, "E")
+        return math.hypot(x - cx, y - cy)
+
+    # Place E on the left bank. Retrace the same path so that only the
+    # direction and speed of the stroke change between measurements.
+    x, y = _pin_center(page, "E")
+    left, right = x - .165 * radius, x + .165 * radius
+
+    def sweep(start: float, end: float, intervals: list[int]) -> float:
+        for step, ms in enumerate(intervals, 1):
+            page.clock.fast_forward(ms)
+            page.mouse.move(start + (end - start) * step / len(intervals), y)
+        page.clock.run_for(32)
+        return pin_radius()
+
+    initial = pin_radius()
+    page.mouse.move(right, y)
+    page.mouse.down()
+    # Flick immediately, before the finger has pressed a full hollow.
+    fast = sweep(right, left, [12] * 6)
+    trailing = sweep(left, right, [12] * 6) / initial - 1
+    slow = sweep(right, left, [185] * 6)
+    sweep(left, right, [12] * 6)
+    slowing = sweep(right, left, [12, 12, 12, 56, 110, 150])
+    page.mouse.up()
+
+    # Stop the spin elsewhere and measure the unmarked surface at the new angle.
+    page.mouse.move(cx + .45 * radius, cy + .15 * radius)
+    page.mouse.down()
+    page.clock.fast_forward(1000)
+    assert pin_radius() == pytest.approx(slowing, abs=.15)
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS // 2 - 1000)
+    fading = pin_radius()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS // 2)
+    healed = pin_radius()
+    page.mouse.up()
+    assert healed < fading < slowing
+    assert trailing < slow / healed - 1
+    assert fast / healed - 1 > .05
+    assert fast - healed > 2.5 * (slow - healed)
+    assert slowing - healed > .6 * (fast - healed)
+
+
+def test_compute_globe_right_click_pinches_once_without_dragging(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    start, other = _pin_center(page, "A"), _pin_center(page, "E")
+    page.evaluate("""() => {
+        window.menus = [];
+        window.addEventListener("contextmenu", event => window.menus.push(event.defaultPrevented));
+    }""")
+    page.mouse.move(*start)
+    page.mouse.down(button="right")
+    page.clock.run_for(32)
+    peak = _pin_center(page, "A")
+    assert peak[1] > start[1] + 5
+    page.mouse.move(*other, steps=6)
+    page.clock.fast_forward(1200)
+    assert _pin_center(page, "A") == pytest.approx(peak, abs=.1)
+    assert _pin_center(page, "E") == pytest.approx(other, abs=.1)
+    page.mouse.up(button="right")
+
+    # Repeat at the original point and then at the visible summit.
+    for point in (start, None):
+        page.mouse.move(*(point or peak))
+        page.mouse.down(button="right")
+        page.clock.run_for(32)
+        higher = _pin_center(page, "A")
+        assert higher[1] > peak[1] + 1
+        peak = higher
+        page.mouse.up(button="right")
+    page.mouse.click(30, 30, button="right")
+    assert page.evaluate("window.menus") == [True, True, True, False]
+
+
+def test_compute_globe_pinches_draw_from_the_rim_and_combine(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    x, y = _pin_center(page, "E")
+
+    def pinch(offset: float) -> float:
+        page.mouse.move(x + offset * radius, y)
+        page.mouse.down(button="right")
+        page.clock.run_for(32)
+        page.mouse.up(button="right")
+        return _pin_center(page, "E")[1]
+
+    # E is above the equator. A dip on the rim moves it down on screen.
+    dip = pinch(.14)
+    assert dip > y + .7
+    page.mouse.move(*_pin_center(page, "A"))
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS // 2)
+    assert y < _pin_center(page, "E")[1] < dip
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS // 2)
+    page.mouse.up()
+    assert _pin_center(page, "E") == pytest.approx((x, y), abs=.1)
+    first = pinch(.045)
+    assert first < y - 2
+    assert pinch(-.045) < first - 1
+
+
+def test_compute_globe_pinches_the_visible_floor_of_a_dent(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "E")
+    page.mouse.move(*original)
+    for _ in range(3):
+        page.mouse.down()
+        page.clock.fast_forward(1450)
+        page.mouse.up()
+    floor = _pin_center(page, "E")
+    assert floor[1] > original[1] + 10
+    page.mouse.move(*floor)
+    page.mouse.down(button="right")
+    page.clock.run_for(32)
+    lifted = _pin_center(page, "E")
+    page.mouse.up(button="right")
+    assert original[1] < lifted[1] < floor[1] - 5
 
 
 def test_compute_globe_keeps_a_vertical_touch_drag_from_scrolling_the_page(driver: DriverFactory) -> None:

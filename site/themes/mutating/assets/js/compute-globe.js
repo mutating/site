@@ -1,7 +1,9 @@
-import { initGlobeMaterial, MAX_IMPRINTS, projectGlobePoint } from './compute-globe-material.js';
+import { createGlobeProjection, initGlobeMaterial, MAX_COMPACTION, PRINT_DEPTH } from './compute-globe-material.js';
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
+const IMPRINT_LIFETIME_MS = 2 * 60 * 1000;
+const IMPRINT_HOLD_MS = 2000;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;
 const pixel = (value) => value.toFixed(2);
@@ -71,9 +73,10 @@ export function initComputeGlobe(root, motion) {
     node.pin.style.top = "0";
   }
 
+  const projectPins = createGlobeProjection(nodes.map(node => node.surface));
   const eligible = nodes.filter((node) => node.route && node.job);
   const source = grid.querySelector('[data-hero-source]');
-  let frame, raf = 0, last = 0, time = 0, next = .22, flight, bag = [], drag, visible = true;
+  let frame, raf = 0, last = 0, time = 0, next = .22, flight, bag = [], drag, pinchPointer, visible = true;
   let momentum = [0, 0, 0];
   const imprints = [];
   let materialVisible;
@@ -112,9 +115,9 @@ export function initComputeGlobe(root, motion) {
       grip.hidden = !rendered;
     }
     // A static poster keeps its original pin positions until its material is ready.
-    const project = rendered ? point => projectGlobePoint(point, rotate, imprints) : restRotation;
-    for (const node of nodes) {
-      const [x, y, z] = project(node.surface);
+    const project = rendered ? projectPins(rotate, imprints) : null;
+    for (const [i, node] of nodes.entries()) {
+      const [x, y, z] = project ? project(i) : restRotation(node.surface);
       const pinX = .5 + x * GLOBE_RADIUS, pinY = .5 + y * GLOBE_RADIUS;
       node.x = globe.x + globe.w * pinX;
       node.y = globe.y + globe.h * pinY;
@@ -232,32 +235,131 @@ export function initComputeGlobe(root, motion) {
     return rotation([-x, -y, -z, w])(point);
   }
 
-  function pressSand(point) {
-    // Keep contact points in globe coordinates, even after the grip is released.
+  // Remember the viewing direction in the sand's frame at contact. A new
+  // stroke from another angle must not redirect the old one as it fades.
+  function sameView(a, b) {
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] > .998;
+  }
+
+  function imprintAt([x, y], view) {
+    // Only consecutive strokes can share a profile. Reusing an older
+    // one would put the new pressure underneath subsequently moved sand.
+    const mark = imprints.at(-1);
+    if (!mark || mark.pinch || !sameView(mark.view, view)) return;
+    // Away from the middle of the globe the bottom moves inwards on screen.
+    // Accept both the original contact and the visible bottom of the dent.
+    const [u, v, z] = rotation(orientation)(mark.center);
+    if (z < 0) return;
+    const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount * z, 1);
+    // Near the horizon a few pixels can span two distinct contacts.
+    // Account for foreshortening along the projected radius only.
+    const dx = x - scale*u, dy = y - scale*v;
+    const d = dx*dx + dy*dy + (dx*u + dy*v)**2 / Math.max(.04, z*z);
+    if (d < .06 ** 2) return mark;
+  }
+
+  function visibleSurface(x, y) {
+    const r = Math.hypot(x, y);
+    if (r < 1e-6) return toSurface([0, 0, 1]);
+    // Follow the meridian through the pointer from the front towards the
+    // back. Its first crossing of the cursor is the visible wall or floor.
+    const steps = 192;
+    const step = Math.PI / steps;
+    const front = toSurface([0, 0, 1]);
+    const side = toSurface([x / r, y / r, 0]);
+    const at = angle => {
+      const s = Math.sin(angle), c = Math.cos(angle);
+      return front.map((v, i) => v*c + side[i]*s);
+    };
+    const units = Array.from({ length: steps + 1 }, (_, i) => at(i * step));
+    const project = createGlobeProjection(units)(rotation(orientation), imprints);
+    let previous = 0;
+    for (let i = 1; i < units.length; i++) {
+      const [u, v] = project(i);
+      const reach = Math.hypot(u, v);
+      if (reach >= r) return at((i - 1 + (r - previous) / (reach - previous)) * step);
+      previous = reach;
+    }
+    return null;
+  }
+
+  function pinchSand(x, y) {
     const now = performance.now();
     updateSand(now);
-    const center = toSurface(point);
-    const previous = imprints.findIndex(({ center: c }) =>
-      center[0]*c[0] + center[1]*c[1] + center[2]*c[2] > .998);
-    const mark = previous < 0 ? { center, amount: 0, trail: [0, 0, 0, 0] } : imprints.splice(previous, 1)[0];
-    if (imprints.length === MAX_IMPRINTS) imprints.shift();
-    // Even a tap between frames packs some sand. Sustained pressure compacts
-    // the remaining loose grains progressively more slowly.
-    mark.initial = mark.amount + .42 * (1 - mark.amount);
+    const center = visibleSurface(x, y);
+    if (!center) return false;
+    const view = toSurface([0, 0, 1]);
+    // Stacking at the original click should keep lifting the same summit
+    // even as it moves outwards on screen near the limb of the globe.
+    const anchor = toSurface([x, y, Math.sqrt(Math.max(0, 1 - x*x - y*y))]);
+    const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .025;
+    const last = imprints.at(-1);
+    const repeat = last?.pinch && sameView(last.view, view)
+      && (close(anchor, last.anchor) || close(center, last.center));
+    const pinch = repeat ? last : { pinch: true, center, view, anchor, amount: 0 };
+    if (!repeat) imprints.push(pinch);
+    // Build up the whole hill with diminishing returns at the same point.
+    pinch.amount += 1 - pinch.amount / 3;
+    pinch.packed = pinch.amount;
+    pinch.released = now;
+    return true;
+  }
+
+  function pressSand(point, center) {
+    const now = performance.now();
+    updateSand(now);
+    const view = toSurface([0, 0, 1]);
+    let mark = imprintAt(point, view);
+    if (!mark) {
+      // A raised peak or a sideways bank can extend beyond its footprint.
+      if (imprints.length) center = visibleSurface(point[0], point[1]) ?? center;
+      mark = { center, view, amount: 0, trail: [0, 0, 0, 0], push: [0, 0, 0] };
+      imprints.push(mark);
+    }
+    mark.initial = mark.amount;
     mark.start = now;
+    mark.stillSince = now;
+    mark.settledMs = 0;
     mark.released = undefined;
-    imprints.push(mark);
     return mark;
   }
 
-  function dragSand(mark, anchor) {
+  function settlingTime(mark, now) {
+    return mark.settledMs + Math.max(0, now - mark.stillSince - 1500);
+  }
+
+  function dragSand(drag, point, speed) {
+    const { mark, anchor, contact } = drag;
+    // Accumulate small steps so finger jitter doesn't interrupt a hold.
+    const step = point.map((v, i) => v - drag.sandPoint[i]);
+    if (Math.hypot(...step) < .012) return;
+    drag.sandPoint = point;
+    const now = performance.now();
+    mark.settledMs = settlingTime(mark, now);
+    mark.stillSince = now;
+
+    // Sweep sand along the local tangent. Faster strokes displace more
+    // sand, while distance determines how quickly the ridge changes sides.
+    const local = toSurface(step);
+    const normal = local.reduce((sum, v, i) => sum + v * mark.center[i], 0);
+    const tangent = local.map((v, i) => v - normal * mark.center[i]);
+    const travel = Math.hypot(...tangent);
+    if (travel > 1e-6) {
+      const direction = tangent.map(v => v / travel);
+      // Keep the sand already swept ahead when the finger slows down.
+      const carried = direction.reduce((sum, v, i) => sum + v * mark.push[i], 0);
+      const strength = Math.max(carried, 1.2 - Math.exp(-speed / 1.4));
+      const gain = 1 - Math.exp(-travel / .075);
+      mark.push = mark.push.map((v, i) => mix(v, strength * direction[i], gain));
+    }
+
     // A short groove forms before the grip catches. Reversing the drag
     // rotates the groove with the globe without stretching it back.
     const limit = .12;
     const [x, y, z] = mark.trail;
     const length = Math.hypot(x, y, z);
     if (length >= limit - .0001) return;
-    const delta = toSurface(anchor).map((v, i) => v - mark.center[i]);
+    const delta = toSurface(anchor).map((v, i) => v - contact[i]);
     const distance = Math.hypot(...delta);
     const reach = Math.min(limit, distance * .24);
     if (reach <= length + .001) return;
@@ -266,7 +368,11 @@ export function initComputeGlobe(root, motion) {
   }
 
   function compaction(mark, now) {
-    return 1 - (1 - mark.initial) * Math.exp(-Math.max(0, now - mark.start) / 185);
+    // A tap supplies 42% of one press. Sand settles a little further under
+    // steady pressure, with diminishing returns as the bed gets denser.
+    const pressure = 1 - .58 * Math.exp(-Math.max(0, now - mark.start) / 185);
+    const extra = .24 * (1 - Math.exp(-settlingTime(mark, now) / 2400));
+    return mark.initial + (pressure + extra) * (1 - mark.initial / MAX_COMPACTION);
   }
 
   function updateSand(now) {
@@ -275,9 +381,9 @@ export function initComputeGlobe(root, motion) {
       if (mark.released === undefined) {
         mark.amount = compaction(mark, now);
       } else {
-        // Leave the print intact for two seconds, then let the banks slump
-        // back into the hollow without ever rising above the original surface.
-        const t = clamp((now - mark.released - 2000) / 6000, 0, 1);
+        // After the initial hold, let the banks slump back into the hollow.
+        const elapsed = now - mark.released;
+        const t = clamp((elapsed - IMPRINT_HOLD_MS) / (IMPRINT_LIFETIME_MS - IMPRINT_HOLD_MS), 0, 1);
         mark.amount = mark.packed * (1 - t*t*(3 - 2*t));
         if (t === 1) imprints.splice(i, 1);
       }
@@ -294,7 +400,7 @@ export function initComputeGlobe(root, motion) {
       const dt = frameMs / 1000;
       time += dt;
       updateSand(now);
-      if (!drag) {
+      if (!drag && pinchPointer === undefined) {
         const speed = Math.hypot(...momentum);
         const decay = Math.exp(-1.7 * dt);
         if (speed > .002) {
@@ -326,9 +432,13 @@ export function initComputeGlobe(root, motion) {
   function schedule() {
     if (!raf) raf = requestAnimationFrame(tick);
   }
-  function pointerVector(event, rect, onSurface = false) {
+  function pointerPosition(event, rect) {
     const x = (event.clientX - rect.left - rect.width / 2) / (rect.width / 2);
     const y = (event.clientY - rect.top - rect.height / 2) / (rect.height / 2);
+    return [x, y];
+  }
+  function pointerVector(event, rect, onSurface = false) {
+    const [x, y] = pointerPosition(event, rect);
     const r2 = x*x + y*y;
     // Join a sphere to a hyperbolic sheet with a continuous tangent.
     // This avoids a sudden acceleration when the cursor crosses its rim.
@@ -336,13 +446,32 @@ export function initComputeGlobe(root, motion) {
     const length = Math.hypot(x, y, z);
     return [x / length, y / length, z / length];
   }
+  // Raised sand can extend past the circular grip. Only take over the
+  // secondary button where the pointer actually hits the globe.
+  planet.addEventListener('pointerdown', (event) => {
+    if (event.button !== 2 || drag || pinchPointer !== undefined || grip.hidden || motion.matches) return;
+    if (!pinchSand(...pointerPosition(event, grip.getBoundingClientRect()))) return;
+    event.preventDefault();
+    momentum = [0, 0, 0];
+    pinchPointer = event.pointerId;
+    grip.setPointerCapture(event.pointerId);
+    schedule();
+  });
+  planet.addEventListener('contextmenu', (event) => {
+    if (event.button !== 2 || grip.hidden || motion.matches) return;
+    if (pinchPointer !== undefined || visibleSurface(...pointerPosition(event, grip.getBoundingClientRect()))) {
+      event.preventDefault();
+    }
+  });
   grip.addEventListener('pointerdown', (event) => {
-    if (drag || event.button !== 0) return;
+    if (drag || pinchPointer !== undefined || event.button !== 0) return;
     momentum = [0, 0, 0];
     const rect = grip.getBoundingClientRect();
     const anchor = pointerVector(event, rect, true);
-    drag = { id: event.pointerId, rect, point: pointerVector(event, rect), time: event.timeStamp,
-      anchor, mark: motion.matches ? null : pressSand(anchor) };
+    const contact = toSurface(anchor);
+    const point = pointerVector(event, rect);
+    drag = { id: event.pointerId, rect, point, sandPoint: point, time: event.timeStamp,
+      anchor, contact, mark: motion.matches ? null : pressSand(anchor, contact) };
     grip.setPointerCapture(event.pointerId);
     grip.dataset.dragging = '';
     schedule();
@@ -352,10 +481,10 @@ export function initComputeGlobe(root, motion) {
     const point = pointerVector(event, drag.rect);
     const turn = trackballRotation(drag.point, point);
     orientation = multiply(turn, orientation);
-    if (drag.mark) dragSand(drag.mark, drag.anchor);
     const length = Math.hypot(...turn.slice(0, 3));
     const elapsed = Math.max((event.timeStamp - drag.time) / 1000, .008);
     const speed = Math.min(2 * Math.atan2(length, turn[3]) / elapsed, 4.5);
+    if (drag.mark) dragSand(drag, point, speed);
     const blend = 1 - Math.exp(-30 * elapsed);
     momentum = momentum.map((v, i) => mix(v, length ? turn[i] / length * speed : 0, blend));
     drag.point = point;
@@ -363,6 +492,7 @@ export function initComputeGlobe(root, motion) {
     schedule();
   });
   function endDrag(event) {
+    if (pinchPointer === event.pointerId) pinchPointer = undefined;
     if (drag?.id !== event.pointerId) return;
     const decay = event.type === 'pointerup' && !motion.matches
       ? Math.exp(-8 * Math.max(0, event.timeStamp - drag.time) / 1000) : 0;
@@ -370,6 +500,7 @@ export function initComputeGlobe(root, motion) {
     if (drag.mark) {
       drag.mark.released = performance.now();
       drag.mark.packed = compaction(drag.mark, drag.mark.released);
+      drag.mark.peak = Math.max(drag.mark.peak ?? 0, drag.mark.packed);
     }
     drag = undefined;
     delete grip.dataset.dragging;
