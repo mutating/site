@@ -242,25 +242,20 @@ export function initComputeGlobe(root, motion) {
   }
 
   function imprintAt([x, y], view) {
+    // Only consecutive strokes can share a profile. Reusing an older
+    // one would put the new pressure underneath subsequently moved sand.
+    const mark = imprints.at(-1);
+    if (!mark || mark.pinch || !sameView(mark.view, view)) return;
     // Away from the middle of the globe the bottom moves inwards on screen.
     // Accept both the original contact and the visible bottom of the dent.
-    const rotate = rotation(orientation);
-    let nearest, distance = .06 ** 2;
-    for (const mark of imprints) {
-      if (mark.pinch || !sameView(mark.view, view)) continue;
-      const [u, v, z] = rotate(mark.center);
-      if (z < 0) continue;
-      const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount * z, 1);
-      // Near the horizon a few pixels can span two distinct contacts.
-      // Account for foreshortening along the projected radius only.
-      const dx = x - scale*u, dy = y - scale*v;
-      const d = dx*dx + dy*dy + (dx*u + dy*v)**2 / Math.max(.04, z*z);
-      if (d < distance) {
-        nearest = mark;
-        distance = d;
-      }
-    }
-    return nearest;
+    const [u, v, z] = rotation(orientation)(mark.center);
+    if (z < 0) return;
+    const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount * z, 1);
+    // Near the horizon a few pixels can span two distinct contacts.
+    // Account for foreshortening along the projected radius only.
+    const dx = x - scale*u, dy = y - scale*v;
+    const d = dx*dx + dy*dy + (dx*u + dy*v)**2 / Math.max(.04, z*z);
+    if (d < .06 ** 2) return mark;
   }
 
   function visibleSurface(x, y) {
@@ -298,12 +293,11 @@ export function initComputeGlobe(root, motion) {
     // even as it moves outwards on screen near the limb of the globe.
     const anchor = toSurface([x, y, Math.sqrt(Math.max(0, 1 - x*x - y*y))]);
     const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .025;
-    let pinch = imprints.find(mark => mark.pinch && sameView(mark.view, view)
-      && (close(anchor, mark.anchor) || close(center, mark.center)));
-    if (!pinch) {
-      pinch = { pinch: true, center, view, anchor, amount: 0 };
-      imprints.push(pinch);
-    }
+    const last = imprints.at(-1);
+    const repeat = last?.pinch && sameView(last.view, view)
+      && (close(anchor, last.anchor) || close(center, last.center));
+    const pinch = repeat ? last : { pinch: true, center, view, anchor, amount: 0 };
+    if (!repeat) imprints.push(pinch);
     // Build up the whole hill with diminishing returns at the same point.
     pinch.amount += 1 - pinch.amount / 3;
     pinch.packed = pinch.amount;
@@ -506,6 +500,7 @@ export function initComputeGlobe(root, motion) {
     if (drag.mark) {
       drag.mark.released = performance.now();
       drag.mark.packed = compaction(drag.mark, drag.mark.released);
+      drag.mark.peak = Math.max(drag.mark.peak ?? 0, drag.mark.packed);
     }
     drag = undefined;
     delete grip.dataset.dragging;

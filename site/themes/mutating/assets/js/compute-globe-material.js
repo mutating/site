@@ -225,6 +225,8 @@ function createSandField(points) {
       const { samples } = profile;
       // Repeated presses can deepen the bed after the rim has formed.
       const pressure = mark.amount / MAX_COMPACTION;
+      // Older ridges must stay flattened as this younger print fades.
+      const peak = Math.max(mark.amount, mark.peak ?? 0);
       const rim = Math.min(1, mark.amount * profile.rimGain);
       const disturbed = Math.min(MAX_MIX, mark.amount * profile.rimGain);
       for (let j = 0; j < samples.length; j += SAMPLE_STRIDE) {
@@ -233,6 +235,12 @@ function createSandField(points) {
         // prints without a sharp crease where their heights match.
         packing[i] += (MAX_COMPACTION - packing[i]) * pressure * samples[j + 1];
         banks[i] += (samples[j + 3] - banks[i]) * rim * samples[j + 2];
+        // Press down raised sand under the finger before depositing this
+        // stroke's own sideways ridge. Leave the hollows beside it intact.
+        if (lift[i] > 0) {
+          const loose = Math.max(0, 1 - peak * samples[j + 1]);
+          lift[i] *= loose * loose;
+        }
         lift[i] += mark.amount * samples[j + 7];
         // Mixing adds even when the heights of two gestures cancel out.
         if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 6], samples[j + 4] + .5);

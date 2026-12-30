@@ -561,6 +561,54 @@ def test_compute_globe_grazing_contact_moves_sand_along_the_surface(driver: Driv
     assert raised > 2 and lowered < -2
 
 
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_compute_globe_can_press_down_a_shifted_ridge_after_turning(driver: DriverFactory, button: str) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]")
+    box = grip.bounding_box()
+    assert box
+    radius = box["width"] / 2
+    cx, cy = box["x"] + radius, box["y"] + radius
+
+    def pin_radius() -> float:
+        u, v = _pin_center(page, "C")
+        return math.hypot(u - cx, v - cy)
+
+    # Pile sand under C at the horizon, then turn the ridge towards us.
+    x, y = _pin_center(page, "C")
+    offset = (-.04 if button == "left" else .04) * radius / pin_radius()
+    page.mouse.move(x + offset * (x - cx), y + offset * (y - cy))
+    for _ in range(5):
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1100)
+        page.mouse.up(button=button)
+    for _ in range(4):
+        grip.press("ArrowDown")
+    page.clock.run_for(16)
+    raised = pin_radius()
+
+    def press(button: str) -> float:
+        page.mouse.move(*_pin_center(page, "C"))
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1100)
+        page.mouse.up(button=button)
+        return pin_radius()
+
+    pressed = press("left")
+    lifted = press("right")
+    pressed_again = press("left")
+    # Wait for the original surface at this angle without spinning the globe.
+    page.mouse.move(cx - .6 * radius, cy)
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+    original = pin_radius()
+    page.mouse.up()
+    assert raised > original + 3
+    assert pressed < original - 3
+    assert lifted > pressed + 3
+    assert pressed_again < pressed - 1
+
+
 def test_compute_globe_drag_piles_sand_ahead_of_the_finger(driver: DriverFactory) -> None:
     page = _globe_with_manual_clock(driver)
     grip = page.locator("[data-globe-grip]").bounding_box()
