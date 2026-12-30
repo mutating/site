@@ -235,17 +235,26 @@ export function initComputeGlobe(root, motion) {
     return rotation([-x, -y, -z, w])(point);
   }
 
-  function imprintAt([x, y]) {
+  // Remember the viewing direction in the sand's frame at contact. A new
+  // stroke from another angle must not redirect the old one as it fades.
+  function sameView(a, b) {
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] > .998;
+  }
+
+  function imprintAt([x, y], view) {
     // Away from the middle of the globe the bottom moves inwards on screen.
     // Accept both the original contact and the visible bottom of the dent.
     const rotate = rotation(orientation);
     let nearest, distance = .06 ** 2;
     for (const mark of imprints) {
-      if (mark.pinch) continue;
+      if (mark.pinch || !sameView(mark.view, view)) continue;
       const [u, v, z] = rotate(mark.center);
       if (z < 0) continue;
-      const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount, 1);
-      const d = (x - scale*u)**2 + (y - scale*v)**2;
+      const scale = clamp((x*u + y*v) / (u*u + v*v || 1), 1 - PRINT_DEPTH * mark.amount * z, 1);
+      // Near the horizon a few pixels can span two distinct contacts.
+      // Account for foreshortening along the projected radius only.
+      const dx = x - scale*u, dy = y - scale*v;
+      const d = dx*dx + dy*dy + (dx*u + dy*v)**2 / Math.max(.04, z*z);
       if (d < distance) {
         nearest = mark;
         distance = d;
@@ -284,13 +293,15 @@ export function initComputeGlobe(root, motion) {
     updateSand(now);
     const center = visibleSurface(x, y);
     if (!center) return false;
+    const view = toSurface([0, 0, 1]);
     // Stacking at the original click should keep lifting the same summit
     // even as it moves outwards on screen near the limb of the globe.
     const anchor = toSurface([x, y, Math.sqrt(Math.max(0, 1 - x*x - y*y))]);
     const close = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .025;
-    let pinch = imprints.find(mark => mark.pinch && (close(anchor, mark.anchor) || close(center, mark.center)));
+    let pinch = imprints.find(mark => mark.pinch && sameView(mark.view, view)
+      && (close(anchor, mark.anchor) || close(center, mark.center)));
     if (!pinch) {
-      pinch = { pinch: true, center, anchor, amount: 0 };
+      pinch = { pinch: true, center, view, anchor, amount: 0 };
       imprints.push(pinch);
     }
     // Build up the whole hill with diminishing returns at the same point.
@@ -303,11 +314,12 @@ export function initComputeGlobe(root, motion) {
   function pressSand(point, center) {
     const now = performance.now();
     updateSand(now);
-    let mark = imprintAt(point);
+    const view = toSurface([0, 0, 1]);
+    let mark = imprintAt(point, view);
     if (!mark) {
-      // A raised peak can sit well outside its original footprint on screen.
-      if (imprints.some(other => other.pinch)) center = visibleSurface(point[0], point[1]) ?? center;
-      mark = { center, amount: 0, trail: [0, 0, 0, 0], push: [0, 0, 0] };
+      // A raised peak or a sideways bank can extend beyond its footprint.
+      if (imprints.length) center = visibleSurface(point[0], point[1]) ?? center;
+      mark = { center, view, amount: 0, trail: [0, 0, 0, 0], push: [0, 0, 0] };
       imprints.push(mark);
     }
     mark.initial = mark.amount;

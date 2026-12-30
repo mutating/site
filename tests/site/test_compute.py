@@ -528,6 +528,39 @@ def test_compute_globe_sand_settles_under_a_stationary_press(driver: DriverFacto
     assert 1.1 * depth < settled < final < 1.3 * depth
 
 
+@pytest.mark.parametrize("button", ["left", "right"])
+def test_compute_globe_grazing_contact_moves_sand_along_the_surface(driver: DriverFactory, button: str) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    cx, cy = grip["x"] + radius, grip["y"] + radius
+    x, y = _pin_center(page, "C")
+    original = math.hypot(x - cx, y - cy)
+
+    # C is close to the horizon. Probe either side of a stationary contact
+    # with the same pin, keeping both the surface and camera angle fixed.
+    def displacement(offset: float) -> float:
+        scale = offset * radius / original
+        page.mouse.move(x + scale * (x - cx), y + scale * (y - cy))
+        page.mouse.down(button=button)
+        page.clock.fast_forward(1000)
+        u, v = _pin_center(page, "C")
+        page.mouse.up(button=button)
+        return math.hypot(u - cx, v - cy) - original
+
+    far_side = displacement(-.04)
+    page.mouse.move(cx, cy)
+    page.mouse.down()
+    page.clock.fast_forward(IMPRINT_LIFETIME_MS)
+    page.mouse.up()
+    assert _pin_center(page, "C") == pytest.approx((x, y), abs=.1)
+    near_side = displacement(.04)
+    # A push carries sand towards the horizon. A pinch draws it back.
+    raised, lowered = (far_side, near_side) if button == "left" else (near_side, far_side)
+    assert raised > 2 and lowered < -2
+
+
 def test_compute_globe_drag_piles_sand_ahead_of_the_finger(driver: DriverFactory) -> None:
     page = _globe_with_manual_clock(driver)
     grip = page.locator("[data-globe-grip]").bounding_box()

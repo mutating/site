@@ -17,6 +17,26 @@ export const PRINT_DEPTH = .068;
 export const MAX_COMPACTION = 6;
 // Leave room for a hill at the silhouette inside the 84% diameter canvas.
 const MAX_RISE = 2.45;
+// A grazing footprint lengthens along the slide, not across it.
+const SLIDE_STRETCH = .28;
+
+// Resolve a push away from the camera into compression and sliding. Keep
+// the length of the tangent (sin of the angle), so a head-on tap has none.
+function contactForce({ center, view = center }, radius) {
+  const cosine = center[0]*view[0] + center[1]*view[1] + center[2]*view[2];
+  const [tx, ty, tz] = center.map((v, i) => (cosine*v - view[i]) / radius);
+  return {
+    normal: Math.max(0, Math.min(1, cosine)),
+    slide: (dx, dy, dz) => dx*tx + dy*ty + dz*tz,
+  };
+}
+
+// A sliding patch loses sand on the trailing side and deposits it ahead.
+// The two sides of a break move together but less sand crosses the crease.
+function transfer(slide, q, cut, fold) {
+  const core = Math.max(0, 1 - q);
+  return (3.25 - 1.15*cut - .82*fold) * slide * core * core;
+}
 
 // A rounded V keeps the slopes connected and the lighting smooth at the bend.
 function roundedEdge(distance, width) {
@@ -57,9 +77,11 @@ function sandBreaks([x, y, z], radius, reach) {
 }
 
 // Each affected point stores its index, bed weight, bank weight and height,
-// offset from the crest, undisturbed rim height and disturbed footprint.
-const SAMPLE_STRIDE = 7;
-function imprintProfile(points, { center, trail }) {
+// offset from the crest, rim height, disturbed footprint and lateral transfer.
+const SAMPLE_STRIDE = 8;
+function imprintProfile(points, mark) {
+  const { center, trail } = mark;
+  const { normal, slide } = contactForce(mark, PRINT_RADIUS);
   const samples = [];
   const breaks = sandBreaks(center, PRINT_RADIUS, .66);
   // The pushed bank can spread beyond the normal rim.
@@ -69,7 +91,8 @@ function imprintProfile(points, { center, trail }) {
     // Distance to the closest point along the short drag groove.
     const t = Math.max(0, Math.min(1, (x*trail[0] + y*trail[1] + z*trail[2]) * trail[3]));
     const dx = x - t*trail[0], dy = y - t*trail[1], dz = z - t*trail[2];
-    let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS);
+    const shift = slide(dx, dy, dz);
+    let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS) - SLIDE_STRETCH*shift*shift;
     if (q >= 1.3 * extent) continue;
     // Anchor the breaks in the sand as the groove lengthens.
     const { spread, cut, fold } = breaks(x, y, z);
@@ -77,19 +100,19 @@ function imprintProfile(points, { center, trail }) {
     if (q >= extent) continue;
     const bed = Math.max(0, 1 - q / .8);
     const rim = .22 + .08*spread - .12*cut - .075*fold;
-    samples.push(i / 3, bed**4 * (4 - 3*bed), 0, 0, q - .5, rim, 0);
+    samples.push(i / 3, normal * bed**4 * (4 - 3*bed), 0, 0, q - .5, rim, 0, transfer(shift, q, cut, fold));
   }
   // Measure the sweep from the middle of the whole groove so the bank
   // changes height smoothly even where the straight sides join the ends.
   const middle = center.map((v, i) => v + .5 * trail[i]);
   const radius = PRINT_RADIUS + .5 * Math.hypot(trail[0], trail[1], trail[2]);
-  return { samples: new Float32Array(samples), middle, radius };
+  return { samples: new Float32Array(samples), middle, radius, normal };
 }
 
 // Reuse the groove samples on direction changes. Pressure and healing
 // only scale the weights, so a resting bank needs no further shaping.
 function updateBank(points, profile, push) {
-  const { samples, middle, radius } = profile;
+  const { samples, middle, radius, normal } = profile;
   const [px, py, pz] = push;
   for (let j = 0; j < samples.length; j += SAMPLE_STRIDE) {
     const i = samples[j];
@@ -105,7 +128,7 @@ function updateBank(points, profile, push) {
     const lip = Math.max(0, 1 - slope*slope);
     samples[j + 2] = lip**4;
     const swept = .85 * (.7*forward + 10*lift);
-    samples[j + 3] = Math.min(MAX_RISE, samples[j + 5] * (1 + swept));
+    samples[j + 3] = Math.min(MAX_RISE, samples[j + 5] * Math.max(0, normal + swept));
     // The entire bed and both sides of the crest have moved. Turning the
     // stroke back cannot put the old pattern on the bank again.
     samples[j + 6] = Math.max(samples[j + 6], offset <= 0 ? 1 : lip*lip);
@@ -115,13 +138,16 @@ function updateBank(points, profile, push) {
   profile.push = push;
 }
 
-function pinchProfile(points, center) {
+function pinchProfile(points, mark) {
+  const { center } = mark;
+  const { normal, slide } = contactForce(mark, PINCH_RADIUS);
   const samples = [];
   const breaks = sandBreaks(center, PINCH_RADIUS, .24);
   for (let i = 0; i < points.length; i += 3) {
     const dx = points[i] - center[0], dy = points[i + 1] - center[1], dz = points[i + 2] - center[2];
-    let q = (dx*dx + dy*dy + dz*dz) / (PINCH_RADIUS * PINCH_RADIUS);
-    if (q >= 1.55) continue;
+    const shift = slide(dx, dy, dz);
+    let q = (dx*dx + dy*dy + dz*dz) / (PINCH_RADIUS * PINCH_RADIUS) - SLIDE_STRETCH*shift*shift;
+    if (q >= 1.8) continue;
     // The bent crest runs through the contact. Stretch it along the
     // break and draw more sand from the two creases below it.
     const { spread, cut, fold, ridge, along } = breaks(dx, dy, dz);
@@ -129,8 +155,9 @@ function pinchProfile(points, center) {
     q /= 1 + .5*spread;
     if (q >= 1) continue;
     const trough = 3.6 + 2*spread + 3*cut + 2*fold;
-    // Include the band where the rising tip meets the sinking trough.
-    samples.push(i / 3, (1 - q)**3 * (1 - trough*q), (1 - q*q)**2, q);
+    // A pinch pulls the same patch towards the viewer, reversing the slide.
+    const peak = normal * (1 - q)**3 * (1 - trough*q);
+    samples.push(i / 3, peak - transfer(shift, q, cut, fold), (1 - q*q)**2, q);
   }
   return new Float32Array(samples);
 }
@@ -146,25 +173,11 @@ function mixSand(mixing, i, strength, footprint, q) {
   mixing[j + 1] += strength * core * core * core;
 }
 
-function applyPinches(points, imprints, profiles, packing, lift, mixing) {
-  lift.fill(0);
-  for (const mark of imprints) {
-    if (!mark.pinch) continue;
-    let samples = profiles.get(mark.center);
-    if (!samples) {
-      samples = pinchProfile(points, mark.center);
-      profiles.set(mark.center, samples);
-    }
-    const disturbed = Math.min(MAX_MIX, mark.amount);
-    for (let j = 0; j < samples.length; j += 4) {
-      const i = samples[j] | 0;
-      lift[i] += mark.amount * samples[j + 1];
-      if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 2], samples[j + 3]);
-    }
-  }
-  // Sum neighbouring pinches before limiting the relief. A hollow has
-  // more room to rise, and the surrounding ring cannot dig indefinitely.
+function settleSand(packing, banks, lift) {
+  // Combine displaced sand before limiting the relief. A hollow has
+  // more room to rise, and a trailing trough cannot dig indefinitely.
   for (let i = 0; i < lift.length; i++) {
+    packing[i] -= banks[i] * Math.max(0, 1 - packing[i]);
     const delta = lift[i];
     if (!delta) continue;
     const room = delta > 0 ? MAX_RISE + packing[i] : Math.min(.85, MAX_COMPACTION - packing[i]);
@@ -178,6 +191,7 @@ function createSandField(points) {
   const profiles = new WeakMap();
   const packing = new Float32Array(points.length / 3);
   const banks = new Float32Array(points.length / 3);
+  const lift = new Float32Array(points.length / 3);
   // Renderers request mixing only for each vertex, skipping its two normal
   // samples. Hit testing and device projection only need the heights.
   return (imprints, mixing) => {
@@ -185,10 +199,20 @@ function createSandField(points) {
     if (!imprints.length) return null;
     packing.fill(0);
     banks.fill(0);
-    let hasPinches = false;
+    lift.fill(0);
     for (const mark of imprints) {
       if (mark.pinch) {
-        hasPinches = true;
+        let samples = profiles.get(mark);
+        if (!samples) {
+          samples = pinchProfile(points, mark);
+          profiles.set(mark, samples);
+        }
+        const disturbed = Math.min(MAX_MIX, mark.amount);
+        for (let j = 0; j < samples.length; j += 4) {
+          const i = samples[j] | 0;
+          lift[i] += mark.amount * samples[j + 1];
+          if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 2], samples[j + 3]);
+        }
         continue;
       }
       // Each print owns a unique trail, replaced only as its groove grows.
@@ -209,13 +233,12 @@ function createSandField(points) {
         // prints without a sharp crease where their heights match.
         packing[i] += (MAX_COMPACTION - packing[i]) * pressure * samples[j + 1];
         banks[i] += (samples[j + 3] - banks[i]) * rim * samples[j + 2];
+        lift[i] += mark.amount * samples[j + 7];
         // Mixing adds even when the heights of two gestures cancel out.
         if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 6], samples[j + 4] + .5);
       }
     }
-    for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * Math.max(0, 1 - packing[i]);
-    // Reuse the bank buffer once the ordinary prints are complete.
-    if (hasPinches) applyPinches(points, imprints, profiles, packing, banks, mixing);
+    settleSand(packing, banks, lift);
     return packing;
   };
 }
