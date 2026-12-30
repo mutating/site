@@ -290,8 +290,6 @@
   text-align: center;
   border-radius: clamp(18px, 2.38cqw, 40px);
   padding: 4.3% 3.1%;
-  color: #3a1823;
-  background: #ffb6ae radial-gradient(ellipse at 72% 30%, #fff1ce 9%, #ffdcba 46%, #ffb6ae 89%);
 }
 .compute-control__example figure {
   display: flex;
@@ -314,7 +312,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 1.3cqw;
-  color: #713242;
+  color: light-dark(#713242, var(--ink-muted));
   font-size: clamp(12px, 1.97cqw, 18px);
   font-weight: 575;
   letter-spacing: -.022em;
@@ -322,20 +320,20 @@
   text-wrap: balance;
 }
 .compute-control__example b {
-  color: #3a1823;
+  color: light-dark(#3a1823, var(--ink));
   font-size: clamp(20px, 4.24cqw, 46px);
   font-weight: 740;
   line-height: 1.095;
   letter-spacing: -.056em;
 }
-.compute-control__idle b { color: #9e0640; }
+.compute-control__idle b { color: light-dark(#9e0640, var(--compute-accent)); }
 .compute-control__transition {
   display: grid;
   justify-items: center;
   align-self: center;
   gap: .9cqw;
   padding-bottom: 9cqw;
-  color: #bc0052;
+  color: light-dark(#bc0052, var(--compute-accent));
 }
 .compute-control__transition svg:first-child { width: 4cqw; height: 4cqw; }
 .compute-control__transition svg:last-child { width: 78%; height: auto; }
