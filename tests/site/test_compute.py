@@ -1217,10 +1217,22 @@ def test_compute_network_switches_illustrations_only_on_activation(
     selected = network.locator('[aria-expanded="true"]')
     visible = network.locator(".compute-network__faces img:visible")
 
+    def expect_chevrons(active: int | None = None) -> None:
+        # Read the rendered tip relative to the two ends, including CSS rotations.
+        directions = network.locator(".compute-network__chevron path").evaluate_all("""paths => paths.map(path => {
+          const point = t => path.getPointAtLength(t * path.getTotalLength()).matrixTransform(path.getScreenCTM());
+          const dx = point(.5).x - (point(0).x + point(1).x) / 2;
+          const dy = point(.5).y - (point(0).y + point(1).y) / 2;
+          return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        })""")
+        closed, opened = ("up", "down") if width == 390 else ("left", "right")
+        assert directions == [opened if i == active else closed for i in range(3)]
+
     def expect_setup() -> None:
         expect(selected).to_have_count(0)
         expect(visible).to_have_attribute("src", "/compute-network-tree.webp")
         expect(network.get_by_role("link", name="Mutating Compute Agent")).to_be_visible()
+        expect_chevrons()
 
     expect_setup()
     buttons.first.hover()
@@ -1232,6 +1244,8 @@ def test_compute_network_switches_illustrations_only_on_activation(
         buttons.nth(i).click()
         expect(selected).to_have_count(1)
         expect(selected).to_have_attribute("aria-controls", f"network-{method}")
+        expect_chevrons(i)
+        assert network.locator(".compute-network__faces").evaluate("el => !el.getAnimations().length")
         expect(network.locator(f"#network-{method}")).to_be_in_viewport()
         expect(visible).to_have_count(0)
         if method == "github":
@@ -1267,6 +1281,39 @@ def test_compute_network_switches_illustrations_only_on_activation(
     expect(selected).to_have_attribute("aria-controls", "network-pytest")
     buttons.last.press("Escape")
     expect_setup()
+
+
+def test_compute_mobile_network_animates_the_boundary_even_when_interrupted(driver: DriverFactory) -> None:
+    page = driver(initial_path="/ru/products/compute/#network", stored_language="ru", viewport=(390, 844))
+    page.evaluate("() => document.fonts.ready")
+    # Measure relative to the panel so the simultaneous page scroll has no effect.
+    sizes = page.locator("#network").evaluate("""network => {
+      const faces = network.querySelector('.compute-network__faces');
+      const guide = network.querySelector('.compute-network__guide');
+      const boundary = () => guide.getBoundingClientRect().top - faces.getBoundingClientRect().top;
+      function switchTo(method) {
+        network.querySelector('[aria-controls="network-' + method + '"]').click();
+        const [resize] = faces.getAnimations();
+        resize.pause();
+        const duration = resize.effect.getTiming().duration;
+        const start = boundary();
+        resize.currentTime = duration / 2;
+        return {start, middle: boundary(), duration};
+      }
+      const initial = boundary();
+      const opening = switchTo('python');
+      const closing = switchTo('python');
+      faces.getAnimations()[0].finish();
+      return {initial, opening, closing, final: boundary()};
+    }""")
+    opening, closing = sizes["opening"], sizes["closing"]
+    assert 0 < opening["duration"] <= 300
+    assert 0 < closing["duration"] <= 300
+    assert opening["start"] == pytest.approx(sizes["initial"], abs=1)
+    assert opening["middle"] > opening["start"]
+    assert closing["start"] == pytest.approx(opening["middle"], abs=1)
+    assert sizes["final"] < closing["middle"] < closing["start"]
+    assert sizes["final"] == pytest.approx(sizes["initial"], abs=1)
 
 
 def test_compute_escape_when_pointer_does_not_focus_buttons(driver: DriverFactory) -> None:

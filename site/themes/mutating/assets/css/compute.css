@@ -553,16 +553,21 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   from { transform: perspective(1150px) rotateY(var(--flip-angle, -89deg)); }
   to { transform: perspective(1150px) rotateY(0deg); }
 }
+@keyframes network-fade {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .compute-network__faces[data-switched] > [inert] { transition: visibility 0s .55s; }
   .compute-network__faces[data-switched] > :not([inert]) { z-index: 1; }
+  .compute-network__faces[data-switched="fade"] > [inert] { transition: visibility 0s .18s; }
+  .compute-network__faces[data-switched="fade"] > :not([inert]) { animation: network-fade .18s ease-out; }
   /* Keep the fragment target stationary while its content flips. */
-  .compute-network__faces[data-switched] > .compute-network__setup:not([inert]),
-  .compute-network__faces[data-switched] > .compute-network__detail:not([inert]) > * {
+  .compute-network__faces[data-switched="flip"] > [inert] { transition: visibility 0s .55s; }
+  .compute-network__faces[data-switched="flip"] > .compute-network__setup:not([inert]),
+  .compute-network__faces[data-switched="flip"] > .compute-network__detail:not([inert]) > * {
     transform-origin: left center;
     animation: network-flip .55s cubic-bezier(.21, .78, .2, 1);
   }
-  .compute-network__faces[data-switched] > .compute-network__setup:not([inert]) {
+  .compute-network__faces[data-switched="flip"] > .compute-network__setup:not([inert]) {
     --flip-angle: 75deg;
     transform-origin: center;
     animation-duration: .48s;
@@ -612,8 +617,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 
 @container (max-width: 680px) {
   .compute-network__panel { grid-template-columns: 1fr; }
-  /* In a single column only the open face determines the height. Keep
-     the outgoing face in place until the flip finishes. */
+  /* Only the open face sets the height. Keep the previous one behind it during the fade. */
   .compute-network__faces > [inert] { position: absolute; inset: 0; }
   .compute-network .compute-network__panel h2 { margin: 0; font-size: clamp(32px, 8.58cqw, 49px); }
   .compute-network__setup, .compute-network__guide { padding: 6.7cqw 6cqw; }
@@ -622,6 +626,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-network__setup p { margin-top: 1em; font-size: clamp(15px, 3.4cqw, 17px); }
   .compute-network__illustration { width: 107%; margin-block: 2cqw 0; }
   .compute-network__methods { margin-top: 1.73em; gap: 2em; }
+  .compute-network__methods .compute-network__chevron { rotate: 90deg; }
   .compute-network__methods article { gap: 2.48cqw; padding-right: .35em; }
   .compute-network__toggle:enabled::after, .compute-network__methods article::before { inset: -8px -2.8cqw; }
   .compute-network__methods img { height: min(16cqw, 85px); }
