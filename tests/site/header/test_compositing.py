@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Callable
 
 import pytest
-from playwright.sync_api import Browser, Page, expect
-
 from conftest import DriverFactory
+from playwright.sync_api import Browser, Page, Route, expect
 
 
 def _motion_samples(page: Page, marker: str, count: int) -> int:
@@ -27,13 +27,13 @@ def _motion_samples(page: Page, marker: str, count: int) -> int:
 
 
 def _compositor_frames(
-    browser: Browser, page: Page, marker: str,
+    browser: Browser, page: Page, sample: Callable[[], int],
 ) -> tuple[int, list[list[dict]]]:
     # A dropped surface can leave DOM visibility unchanged. Inspect the
     # passes submitted by Chromium without waiting for a random GPU glitch.
     browser.start_tracing(page=page, categories=["disabled-by-default-viz.quads"])
     try:
-        positions = _motion_samples(page, marker, 12)
+        positions = sample()
     finally:
         trace = browser.stop_tracing()
 
@@ -95,6 +95,11 @@ def _updated_backdrops(passes: list[dict], surfaces: dict[str, list[float]]) -> 
     return updated
 
 
+def _repeated_updates(frames: list[list[dict]], surfaces: dict[str, list[float]]) -> dict[str, int]:
+    updates = Counter(name for frame in frames for name in _updated_backdrops(frame, surfaces))
+    return {name: n for name, n in sorted(updates.items()) if n >= 3}
+
+
 @pytest.mark.parametrize(
     ("path", "background", "marker"),
     [
@@ -140,16 +145,82 @@ def test_sticky_header_controls_avoid_repeated_backdrop_updates(
         }""", selector), f"{background} does not overlap {selector}"
 
     surfaces = _header_surfaces(page)
-    positions, frames = _compositor_frames(browser, page, marker)
+    positions, frames = _compositor_frames(browser, page, lambda: _motion_samples(page, marker, 12))
     if positions < 3:
         return
     assert len(frames) >= 4, "Insufficient compositor frames for a moving background"
     # Starting a trace can force a full redraw. A single refresh is benign.
-    updates = Counter(
-        name for frame in frames[1:] for name in _updated_backdrops(frame, surfaces)
-    )
-    repeated = {name: n for name, n in sorted(updates.items()) if n >= 3}
+    repeated = _repeated_updates(frames[1:], surfaces)
     assert not repeated, (
         f"{path} stationary header controls share backdrop-filter passes repeatedly "
         f"invalidated by {background} in {len(frames) - 1} sampled frames: {repeated}"
     )
+
+
+def _sweep_globe(page: Page) -> int:
+    # Step through the same path as the display test, independent of wall-clock speed.
+    return page.evaluate("""async () => {
+      const globe = document.querySelector('.compute-hero__planet');
+      const motion = globe.animate([{translate: '-50px 0'}, {translate: '50px 0'}],
+                                   {duration: 840, fill: 'both'});
+      motion.pause();
+      await motion.ready;
+      const positions = new Set();
+      for (const tick of [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0]) {
+        motion.currentTime = tick * 140;
+        await new Promise(requestAnimationFrame);
+        positions.add(globe.getBoundingClientRect().left);
+      }
+      await new Promise(requestAnimationFrame);
+      return positions.size;
+    }""")
+
+
+def test_globe_motion_does_not_repeatedly_invalidate_backdrops_under_header(
+    browser: Browser, base_url: str,
+) -> None:
+    """Keep a moving globe from repeatedly refreshing a blur under stationary controls.
+
+    Even a separate pseudo-element behind either part of the header triggered
+    visible dropouts on macOS. Headless Chromium exposes the triggering updates
+    in its render passes, but cannot tell us which frames vanished on screen.
+    """
+    def isolate(route: Route) -> None:
+        # Stop page scripts (including the animated eye) while keeping rAF for the probe.
+        response = route.fetch()
+        route.fulfill(response=response, headers={
+            **response.headers, "content-security-policy": "script-src 'none'",
+        })
+
+    with browser.new_page(viewport={"width": 1745, "height": 960}, color_scheme="light") as page:
+        url = base_url + "/products/compute/"
+        page.route(url, isolate)
+        page.goto(url)
+        controls = page.evaluate("""async () => {
+          await document.fonts.ready;
+          await document.querySelector('.compute-globe__poster').decode();
+          scrollTo({top: 275, behavior: 'instant'});
+          await new Promise(requestAnimationFrame);
+          const globe = document.querySelector('.compute-hero__planet').getBoundingClientRect();
+          const header = document.querySelector('.tmc-header-shell').getBoundingClientRect();
+          if (globe.top >= header.bottom || globe.bottom <= header.top ||
+              globe.left >= header.right || globe.right <= header.left)
+            throw Error('Globe does not overlap the header');
+          const selectors = ['.tmc-brand__wordmark', '.tmc-nav',
+                             '.tmc-theme-toggle', '.tmc-platform-link svg'];
+          return Object.fromEntries(selectors.map(selector => {
+            const rect = document.querySelector(selector).getBoundingClientRect();
+            if (!rect.width || !rect.height) throw Error('Hidden control ' + selector);
+            return [selector, [rect.left / innerWidth, rect.top / innerHeight,
+                               rect.right / innerWidth, rect.bottom / innerHeight]];
+          }));
+        }""")
+
+        positions, frames = _compositor_frames(browser, page, lambda: _sweep_globe(page))
+
+    assert positions == 7, "The globe did not complete the prescribed sweep"
+    # A full initial redraw can touch unrelated parts of the viewport.
+    partial = [f for f in frames[1:] if f[-1]["damage_rect"] != f[-1]["output_rect"]]
+    assert len(partial) >= 3, "Insufficient partial redraws during globe motion"
+    repeated = _repeated_updates(partial, controls)
+    assert not repeated, f"Globe motion repeatedly updated a backdrop under header controls: {repeated}"

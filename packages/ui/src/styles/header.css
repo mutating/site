@@ -1,6 +1,16 @@
 @import "./square-button.css";
 @import "./dropdown.css";
 
+/* Chrome on macOS can present the blur before drawing the header controls.
+   An identity filter gives the page an intermediate surface. Apply it at the
+   root so the blur still samples the page and fixed elements stay anchored
+   to the viewport. Leave print unfiltered to keep text and links intact. */
+@media screen {
+  :where(html:has(.tmc-header-shell)) {
+    filter: opacity(1);
+  }
+}
+
 /* Shared header geometry for the Hugo and React adapters. */
 .tmc-header-shell:where(:not([data-tmc-inherit-typography])) { color: var(--ink); font-family: var(--font-geist-sans), Arial, sans-serif; line-height: normal; }
 .tmc-header-shell, .tmc-header-shell * { box-sizing: border-box; }
