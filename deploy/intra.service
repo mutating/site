@@ -1,0 +1,25 @@
+[Unit]
+Description=Mutating Intra administration
+After=throng.service
+PartOf=throng.service
+ConditionPathExists=/opt/mutating/current/platform/intra/dist/index.html
+
+[Service]
+User=throng
+Group=throng
+WorkingDirectory=/opt/mutating/current/platform/api
+EnvironmentFile=/etc/throng/throng.env
+Environment=INTRA_ORIGIN=https://intra.mutating.tech
+Environment=INTRA_AUTH_DB=/var/lib/throng/intra/auth.db
+ExecStart=/opt/mutating/current/platform/api/.venv/bin/python -m uvicorn intra_server.app:create_app --factory --app-dir ../intra --host 127.0.0.1 --port 8002 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/throng
+
+[Install]
+WantedBy=throng.service

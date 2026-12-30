@@ -1,0 +1,15 @@
+---
+- name: Verify Intra readiness and authentication through HTTPS
+  ansible.builtin.uri:
+    url: "https://intra.mutating.tech{{ item.path }}"
+    status_code: "{{ item.status }}"
+    follow_redirects: none
+  loop:
+    - { path: /health/ready, status: 200 }
+    - { path: /tariffs, status: 200 }
+    - { path: /api/dashboard, status: 401 }
+    - { path: /api/tariffs, status: 401 }
+  register: intra_probe
+  until: intra_probe is succeeded
+  retries: 5
+  delay: 2

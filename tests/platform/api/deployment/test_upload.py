@@ -365,6 +365,11 @@ def test_actual_upload_filters_keep_built_site_and_runtime_but_not_hugo_sources(
         "platform/api/throng_api/app.py": "runtime",
         "platform/web/server/app.py": "web server",
         "platform/web/dist/index.html": "web UI",
+        "platform/intra/intra_server/app.py": "Intra server",
+        "platform/intra/dist/index.html": "Intra UI",
+        "platform/intra/dist/assets/app.js": "Intra bundle",
+        "platform/intra/data/auth.db": "local database",
+        "platform/intra/data/auth.key": "local state",
         "platform/api/.env": "credentials",
         "platform/api/.venv/lib.py": "local environment",
         "node_modules/package.js": "dependency",
@@ -393,6 +398,9 @@ def test_actual_upload_filters_keep_built_site_and_runtime_but_not_hugo_sources(
         "platform/api/throng_api/app.py",
         "platform/web/server/app.py",
         "platform/web/dist/index.html",
+        "platform/intra/intra_server/app.py",
+        "platform/intra/dist/index.html",
+        "platform/intra/dist/assets/app.js",
     }
     for name in fixtures:
         assert (target / name).exists() == (name in runtime), name

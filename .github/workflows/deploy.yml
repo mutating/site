@@ -102,6 +102,9 @@ jobs:
           VITE_SITE_ORIGIN: https://mutating.tech
         run: npm run build:web
 
+      - name: Build the internal administration UI
+        run: npm run build:intra
+
       - name: Upload the shared release over SSH
         timeout-minutes: 10
         env:

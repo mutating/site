@@ -1,0 +1,38 @@
+---
+# Invoked by platform/intra/admin.py with one verified, temporary enrollment.
+- name: Enroll, replace or revoke a single Intra administrator
+  hosts: all
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Check that the target and login are unambiguous
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - intra_action in ['set', 'revoke']
+          - intra_login is match('^[a-z0-9][a-z0-9_.@+-]{0,99}$')
+          - intra_enrollment_file is defined
+
+    - name: Install the account utility independently of the first Intra release
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../platform/intra/intra_server/auth.py"
+        dest: /usr/local/lib/mutating/intra_auth.py
+        owner: root
+        mode: '0644'
+
+    - name: Apply the enrollment to the private store and revoke previous sessions
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - throng
+          - --
+          - /opt/mutating/current/platform/api/.venv/bin/python
+          - -I
+          - /usr/local/lib/mutating/intra_auth.py
+          - "{{ intra_action }}"
+          - "{{ intra_login }}"
+        stdin: "{{ lookup('ansible.builtin.file', intra_enrollment_file) }}"
+      environment:
+        INTRA_AUTH_DB: /var/lib/throng/intra/auth.db
+      no_log: true

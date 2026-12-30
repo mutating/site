@@ -2,6 +2,7 @@ import { parser, reboop } from "./tools/http-lint/index.mjs";
 
 const sourceRoots = [
   "platform/web/src",
+  "platform/intra/src",
   "platform/web/public",
   "packages/ui/src",
   "packages/ui/demo",

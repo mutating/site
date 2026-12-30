@@ -1,5 +1,5 @@
 ---
-# Build web/site locally, then provide a code-only archive and immutable release ID.
+# Build web, Intra and site locally, then provide an archive and immutable release ID.
 # Activation uses the existing backup/migration/health-check wrapper installed by Ansible.
 - name: Deploy a prepared platform release
   hosts: all
@@ -97,6 +97,18 @@
       ansible.builtin.command:
         argv: [chmod, -R, a+rX, "{{ release_root }}/{{ release_id }}"]
 
+    - name: Check if Intra is enabled on the origin
+      ansible.builtin.stat:
+        path: /etc/systemd/system/intra.service
+      register: intra_service
+
+    - name: Require the Intra runtime and UI before stopping the running platform
+      ansible.builtin.command:
+        argv: [test, -r, "{{ release_root }}/{{ release_id }}/platform/intra/{{ item }}"]
+      changed_when: false
+      loop: [intra_server/app.py, dist/index.html]
+      when: intra_service.stat.exists
+
     - name: Activate with SQLite backup and a concurrent-deployment guard
       ansible.builtin.command:
         argv: [/usr/local/sbin/mutating-activate, "{{ release_id }}"]
@@ -110,6 +122,10 @@
       loop:
         - http://127.0.0.1:8000/health/ready
         - http://127.0.0.1:8001/login
+
+    - name: Verify Intra on the new release
+      ansible.builtin.include_tasks: tasks/verify-intra.yml
+      when: intra_service.stat.exists
 
     - name: Remove the uploaded archive after successful activation
       ansible.builtin.file:

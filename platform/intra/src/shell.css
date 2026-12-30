@@ -1,0 +1,120 @@
+@font-face {
+  font-family: "Geist Cyrillic";
+  src: url("../../web/public/fonts/geist/geist-875ccdd4.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0400-04FF;
+}
+:root {
+  --accent: light-dark(#b20e59, #ff80bf);
+  --danger: light-dark(#b82345, #ff91a8);
+}
+body.tmc-page {
+  font-family: "Geist", "Geist Cyrillic", Arial, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; min-width: 0; }
+button, select { cursor: pointer; }
+button:disabled, select:disabled { cursor: default; opacity: .55; }
+a { color: inherit; text-decoration: none; }
+h1, h2, h3, p, dl, dd { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(38px, 4.2vw, 66px); letter-spacing: -.065em; line-height: 1.04; font-weight: 780; }
+h2 { font-size: 25px; line-height: 1.2; letter-spacing: -.045em; }
+h3 { font-size: 18px; line-height: 1.3; letter-spacing: -.025em; }
+svg { flex: none; }
+:focus-visible { outline: 2px solid var(--hot); outline-offset: 3px; }
+.tmc-button { font-family: inherit; gap: 9px; }
+.tmc-button--primary { color: #160d13; box-shadow: none; }
+.tmc-eyebrow { font-family: "Geist Mono", "Geist Cyrillic", monospace; }
+.tmc-header-shell { z-index: 2; }
+.shell {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: clamp(24px, 3.5vw, 56px);
+  margin-block: 44px 40px;
+}
+.sidebar {
+  padding: 8px 23px 24px 0;
+  border-right: 1px solid var(--line);
+  min-height: calc(100dvh - 184px);
+}
+.sidebar .tmc-eyebrow { padding: 0 14px 18px; }
+.sidebar nav { display: grid; gap: 6px; }
+.sidebar a, .account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 560;
+}
+.sidebar a {
+  padding: 12px 13px;
+  border-radius: 11px;
+  min-height: 46px;
+  color: var(--ink-muted);
+}
+.sidebar a:hover, .icon-button:hover { background: var(--surface-raised); color: var(--ink); }
+.sidebar [aria-current=page] { background: var(--hot-pale); color: var(--accent); }
+.account { color: var(--ink-muted); font-size: 13px; }
+.account span { max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 8px 0 34px; }
+.stack { display: grid; gap: 20px; min-width: 0; }
+.muted { color: var(--ink-muted); font-size: 14px; }
+.error { color: var(--danger); font-size: 14px; font-weight: 520; }
+.metrics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px; }
+.metric {
+  padding: clamp(22px, 3vw, 36px);
+  display: grid;
+  gap: 32px;
+  background: radial-gradient(ellipse at 100% 100%, color-mix(in srgb, var(--hot) 13%, transparent), transparent 62%), var(--surface);
+}
+.metric h2 { display: flex; align-items: center; gap: 12px; font-size: 18px; letter-spacing: -.03em; }
+.metric svg { color: var(--accent); }
+.metric strong { font-size: clamp(44px, 5vw, 76px); overflow-wrap: anywhere; letter-spacing: -.065em; line-height: 1; }
+label { display: grid; gap: 7px; font-size: 14px; font-weight: 620; min-width: 0; overflow-wrap: anywhere; }
+input, select {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 11px 13px;
+  width: 100%;
+  font-size: 16px;
+  font-weight: 440;
+  height: 48px;
+}
+input:focus, select:focus { border-color: var(--hot); outline: 3px solid var(--hot-pale); outline-offset: 0; }
+input:disabled, input:read-only { color: var(--ink-muted); }
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--ink-muted);
+  border-radius: 10px;
+  background: none;
+  border: 0;
+  flex: none;
+}
+.login {
+  width: min(calc(100% - 32px), 428px);
+  margin: clamp(44px, 10vh, 128px) auto 32px;
+  padding: clamp(23px, 4vw, 38px);
+  box-shadow: var(--shadow);
+}
+.login h1 { font-size: 38px; }
+.login .tmc-eyebrow { color: var(--accent); }
+.login form { margin-top: 7px; }
+@media (max-width: 920px) {
+  .shell { grid-template-columns: minmax(0,1fr); margin-top: 24px; gap: 28px; }
+  .sidebar { min-height: 0; padding: 0 0 13px; border: 0; border-bottom: 1px solid var(--line); }
+  .sidebar .tmc-eyebrow { display: none; }
+  .sidebar nav { display: flex; }
+  .heading { margin: 0 0 24px; flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .metrics { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .metric { gap: 24px; }
+  .account span { display: none; }
+  .sidebar a { gap: 8px; }
+}

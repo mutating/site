@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "workspaces": [
     "packages/ui",
-    "platform/web"
+    "platform/web",
+    "platform/intra"
   ],
   "scripts": {
     "postinstall": "npm ci --prefix tools/http-lint --ignore-scripts",
@@ -21,7 +22,9 @@
     "test:web:header-shared": "npm run test:header-shared --workspace platform/web",
     "test:web:deploy": "npm run test:deploy --workspace platform/web",
     "test:web:visual": "npm run test:visual --workspace platform/web",
-    "test:web:preview": "npm run test:preview --workspace platform/web"
+    "test:web:preview": "npm run test:preview --workspace platform/web",
+    "build:intra": "npm run build --workspace platform/intra",
+    "test:intra": "npm run test --workspace platform/intra"
   },
   "type": "module",
   "dependencies": {

@@ -389,7 +389,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-control__transition svg:first-child { width: 5.2cqw; height: 5.2cqw; }
 }
 
-.compute-network { container-type: inline-size; }
+.compute-network { container: network / inline-size; }
 .compute-network__panel {
   display: grid;
   grid-template-columns: 46% 54%;
@@ -400,19 +400,19 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   background: var(--surface);
 }
 .compute-network__faces {
+  position: relative;
   display: grid;
   min-width: 0;
   overflow: clip;
   isolation: isolate;
   scroll-margin-top: max(112px, var(--tmc-header-clearance, 0px));
 }
-/* Stack the four faces so changing the illustration never moves the controls. */
+/* Keep the list stationary while switching between side-by-side examples. */
 .compute-network__faces > div { grid-area: 1 / 1; min-width: 0; }
 .compute-network__faces > [inert] { visibility: hidden; }
 .compute-network__setup, .compute-network__guide, .compute-network__detail {
   display: flex;
   flex-direction: column;
-  justify-content: center;
 }
 .compute-network__panel h2 {
   margin: 0;
@@ -432,15 +432,16 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   color: var(--ink-muted);
 }
 .compute-network__setup {
-  padding: 3.64cqw 3.53cqw 1.15cqw;
+  position: relative;
+  padding: 0 3.53cqw 1.15cqw;
   color: #210a18;
   background-color: #ff8db8;
   background-image:
     radial-gradient(75% 51% at 62% 74%, #fff9d2 4%, transparent 85%),
     linear-gradient(154deg, #ff8db8, #ffb294 65%, #ffe4b5);
 }
-.compute-network__setup .section-index { color: #67233b; margin-bottom: clamp(17px, 1.65cqw, 26px); }
-.compute-network__setup p { max-width: 41ch; margin-top: 1.36em; color: #441823; font-weight: 505; }
+.compute-network__setup .section-index { color: #67233b; }
+.compute-network__setup p { max-width: 41ch; margin-top: clamp(24px, 2.65cqw, 38px); color: #441823; font-weight: 505; }
 .compute-network__setup p a {
   color: inherit;
   font-weight: 590;
@@ -453,7 +454,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   width: 112%;
   max-width: none;
   height: auto;
-  margin-top: 1.25cqw;
+  margin-block: auto;
   filter: drop-shadow(0 1cqw 1.32cqw #7612324d);
 }
 .compute-network__detail { container-type: inline-size; scroll-margin-top: inherit; }
@@ -471,9 +472,13 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-network .compute-network__close svg { width: 55%; height: 55%; }
 .compute-network__close:hover { background: #48152612; }
 .compute-network .compute-network__close:focus-visible { outline-color: #861644; }
-.compute-network__guide { padding: 3.65cqw 3.45cqw; }
+.compute-network__guide { padding: 0 3.45cqw 2.1cqw; }
 .compute-network__guide h2 { font-size: 4.61cqw; }
-.compute-network__methods { display: grid; margin-top: 3.68cqw; gap: 2.94cqw; }
+.compute-network__methods {
+  --method-accent: light-dark(#af0755, #ff71b2);
+  --chevron-size: clamp(16px, 1.92cqw, 27px);
+  display: grid;
+}
 .compute-network__methods article {
   position: relative;
   isolation: isolate;
@@ -482,7 +487,21 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   grid-template-columns: 18% minmax(0, 1fr);
   align-items: center;
   gap: 1.23cqw;
+  padding-inline: calc(var(--chevron-size) + .8em) .7em;
 }
+.compute-network__methods .compute-network__chevron {
+  position: absolute;
+  left: .35em;
+  top: 50%;
+  translate: 0 -50%;
+  width: var(--chevron-size);
+  height: auto;
+  color: var(--method-accent);
+}
+/* Only advertise a click once the example switcher is ready. */
+.compute-network__methods article:has(:disabled) { padding-inline: 0; }
+.compute-network__methods article:has(:disabled) .compute-network__chevron,
+.compute-network__methods article:has(:disabled)::before { display: none; }
 .compute-network__methods img {
   width: 100%;
   height: 8.43cqw;
@@ -509,64 +528,106 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-network__toggle:enabled::after, .compute-network__methods article::before {
   content: "";
   position: absolute;
-  inset: -.98cqw -1.03cqw;
+  inset: 0 -1.03cqw;
   border-radius: clamp(11px, 1.37cqw, 21px);
 }
-.compute-network__methods article::before { z-index: -1; }
+.compute-network__methods article::before {
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
 .compute-network__toggle:enabled::after { z-index: 1; }
-.compute-network__methods article:has([aria-expanded="true"])::before { background: color-mix(in srgb, var(--hot) 8%, transparent); }
+.compute-network .compute-network__toggle:focus-visible { outline: none; }
+.compute-network__toggle:focus-visible::after { outline: 3px solid var(--hot); outline-offset: 2px; }
+.compute-network__methods article:has([aria-expanded="true"])::before {
+  border-color: var(--method-accent);
+  background: var(--compute-tint);
+}
+.compute-network__methods article:has([aria-expanded="true"]) .compute-network__chevron { transform: rotate(180deg); }
 .compute-network .compute-network__toggle[aria-expanded="true"] { color: light-dark(#bc135e, #ff64ac); }
 @media (hover: hover) {
-  .compute-network__methods article:has(:enabled):hover::before { background: color-mix(in srgb, var(--hot) 7%, transparent); }
+  .compute-network__methods article:has(:enabled):hover::before { border-color: var(--method-accent); background: var(--compute-tint); }
   .compute-network__methods article:has(:enabled):hover img { transform: scale(1.075) rotate(-4deg); }
 }
 @keyframes network-flip {
   from { transform: perspective(1150px) rotateY(var(--flip-angle, -89deg)); }
   to { transform: perspective(1150px) rotateY(0deg); }
 }
+@keyframes network-fade {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .compute-network__faces[data-switched] > [inert] { transition: visibility 0s .55s; }
   .compute-network__faces[data-switched] > :not([inert]) { z-index: 1; }
+  .compute-network__faces[data-switched="fade"] > [inert] { transition: visibility 0s .18s; }
+  .compute-network__faces[data-switched="fade"] > :not([inert]) { animation: network-fade .18s ease-out; }
   /* Keep the fragment target stationary while its content flips. */
-  .compute-network__faces[data-switched] > .compute-network__setup:not([inert]),
-  .compute-network__faces[data-switched] > .compute-network__detail:not([inert]) > * {
+  .compute-network__faces[data-switched="flip"] > [inert] { transition: visibility 0s .55s; }
+  .compute-network__faces[data-switched="flip"] > .compute-network__setup:not([inert]),
+  .compute-network__faces[data-switched="flip"] > .compute-network__detail:not([inert]) > * {
     transform-origin: left center;
     animation: network-flip .55s cubic-bezier(.21, .78, .2, 1);
   }
-  .compute-network__faces[data-switched] > .compute-network__setup:not([inert]) {
+  .compute-network__faces[data-switched="flip"] > .compute-network__setup:not([inert]) {
     --flip-angle: 75deg;
     transform-origin: center;
     animation-duration: .48s;
   }
   .compute-network__methods img { transition: transform .4s cubic-bezier(.23, .8, .25, 1); }
-  .compute-network__methods article::before { transition: background .22s; }
+  .compute-network__methods .compute-network__chevron { transition: transform .2s; }
+  .compute-network__methods article::before { transition: background .22s, border-color .22s; }
 }
 
-@container (max-width: 1060px) {
+@container network (width > 680px) {
+  /* The index and GitHub toolbar share the space above the title. Use a
+     viewport unit here since the examples have their own size containers. */
+  .compute-network__panel { --network-title-top: clamp(52px, 4.25vw, 64px); }
+  .compute-network__panel :is(.compute-network__setup, .compute-network__guide, .compute-sdk, .compute-actions) {
+    padding-top: var(--network-title-top);
+  }
+  .compute-network__setup .section-index,
+  .compute-network__detail .compute-actions__bar {
+    position: absolute;
+    top: 0;
+    height: var(--network-title-top);
+    margin: 0;
+    align-content: center;
+  }
+  .compute-network__detail .compute-actions__bar { right: 0; left: 0; padding-inline: inherit; }
+  .compute-network__methods {
+    flex: 1;
+    grid-auto-rows: 1fr;
+    margin-top: 2.4cqw;
+    gap: 1.3cqw;
+  }
+}
+
+@container (680px < width <= 1060px) {
   .compute-network__setup, .compute-network__guide { padding-inline: 3cqw; }
-  .compute-network__methods { gap: 2.21cqw; }
-  .compute-network__methods article { grid-template-columns: 15% minmax(0, 1fr); }
-  .compute-network__methods p { font-size: 14px; }
+  .compute-network__setup h2 { font-size: 5.9cqw; }
+  .compute-network__setup p { font-size: 17px; }
+  .compute-network__methods h3 { font-size: clamp(19px, 2.3cqw, 22px); }
+  .compute-network__methods img { height: 10cqw; }
 }
 
 @container (max-width: 850px) {
   .compute-network__panel { grid-template-columns: 44% 56%; }
-  .compute-network__setup, .compute-network__guide { padding: 3.23cqw 2.62cqw; }
-  .compute-network__illustration { margin-top: 4cqw; }
+  .compute-network__setup, .compute-network__guide { padding-inline: 2.62cqw; }
   .compute-network__methods article { grid-template-columns: 16% minmax(0, 1fr); }
-  .compute-network__methods img { height: 10cqw; }
-  .compute-network__methods h3 { font-size: 18px; line-height: 1.13; }
 }
 
 @container (max-width: 680px) {
   .compute-network__panel { grid-template-columns: 1fr; }
+  /* Only the open face sets the height. Keep the previous one behind it during the fade. */
+  .compute-network__faces > [inert] { position: absolute; inset: 0; }
   .compute-network .compute-network__panel h2 { margin: 0; font-size: clamp(32px, 8.58cqw, 49px); }
   .compute-network__setup, .compute-network__guide { padding: 6.7cqw 6cqw; }
   .compute-network__setup { padding-bottom: 2cqw; }
+  .compute-network__setup .section-index { margin-bottom: 17px; }
   .compute-network__setup p { margin-top: 1em; font-size: clamp(15px, 3.4cqw, 17px); }
-  .compute-network__illustration { width: 107%; margin-top: 2cqw; }
-  .compute-network__methods { margin-top: 1.73em; gap: 1.35em; }
-  .compute-network__methods article { gap: 2.48cqw; }
+  .compute-network__illustration { width: 107%; margin-block: 2cqw 0; }
+  .compute-network__methods { margin-top: 1.73em; gap: 2em; }
+  .compute-network__methods .compute-network__chevron { rotate: 90deg; }
+  .compute-network__methods article { gap: 2.48cqw; padding-right: .35em; }
   .compute-network__toggle:enabled::after, .compute-network__methods article::before { inset: -8px -2.8cqw; }
   .compute-network__methods img { height: min(16cqw, 85px); }
   .compute-network__methods h3 { font-size: clamp(17px, 4.91cqw, 23px); }

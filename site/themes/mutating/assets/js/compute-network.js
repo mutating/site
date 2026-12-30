@@ -4,26 +4,39 @@ export function initComputeNetwork(root, motion, measureHeader) {
   const setup = faces.querySelector('.compute-network__setup');
   const buttons = network.querySelectorAll('.compute-network__toggle');
   let selected = null;
+  let resize;
 
   function select(button, keyboard = false) {
     const previous = selected;
     selected = button === previous ? null : button;
     const face = selected ? document.getElementById(selected.getAttribute('aria-controls')) : setup;
-    faces.dataset.switched = '';
+    const trigger = selected || previous;
+    const panel = faces.getBoundingClientRect();
+    const stacked = panel.bottom <= trigger.getBoundingClientRect().top;
+    // A second tap should start at the current height, even mid-transition.
+    resize?.cancel();
+    faces.dataset.switched = stacked ? 'fade' : 'flip';
     for (const item of faces.children) item.inert = item !== face;
     for (const item of buttons) item.setAttribute('aria-expanded', String(item === selected));
 
-    // On a narrow screen the illustration sits above the list.
-    const trigger = selected || previous;
     if (!selected) trigger.focus({ preventScroll: true });
     // The interactive example precedes its trigger in tab order.
     if (selected && keyboard) face.querySelector('.compute-network__close').focus({ preventScroll: true });
     // On short screens a side-by-side example can also start behind the header.
-    const panel = faces.getBoundingClientRect();
     const clearance = measureHeader();
-    if (keyboard || !selected || panel.top < clearance || panel.bottom <= trigger.getBoundingClientRect().top) {
+    if (keyboard || !selected || panel.top < clearance || stacked) {
       const target = selected ? faces : trigger.closest('article');
       target.scrollIntoView({ block: selected ? 'start' : 'nearest', behavior: motion.matches ? 'instant' : 'smooth' });
+    }
+
+    // Resolve the scroll target at its final position before animating the boundary.
+    if (stacked && !motion.matches) {
+      const height = faces.getBoundingClientRect().height;
+      if (height !== panel.height) {
+        resize = faces.animate({ height: [`${panel.height}px`, `${height}px`] }, {
+          duration: 240, easing: 'cubic-bezier(.3, 0, .2, 1)',
+        });
+      }
     }
   }
 
