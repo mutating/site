@@ -148,7 +148,7 @@
       {{ range $i, $item := $c.faq.items }}
       <details class="compute-faq__item" name="compute-faq">
         <summary class="compute-faq__summary"><h3 class="card-heading"><span class="item-number compute-faq__number">{{ printf "%02d" (add $i 1) }}</span><span>{{ $item.question }}</span><span class="compute-faq__indicator" aria-hidden="true"></span></h3></summary>
-        <div class="compute-faq__answer">{{ range $item.answer }}<p>{{ . | markdownify }}</p>{{ end }}</div>
+        <div class="compute-faq__answer">{{ range $item.answer }}{{ $.RenderString (dict "display" "block") . }}{{ end }}</div>
       </details>
       {{ end }}
     </div>

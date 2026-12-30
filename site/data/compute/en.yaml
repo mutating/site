@@ -239,23 +239,25 @@ faq:
   index: QUESTIONS & ANSWERS
   heading: Frequently asked questions.
   items:
-  - question: Can I rent out my computers or rent someone else’s? What if we pay in crypto?
+  - question: Can I rent out my computers or rent someone else’s? It’d also be cool to add crypto to the mix...
     answer:
-    - No. We decided against building an open marketplace for computing power. Paying in cryptocurrency doesn’t make a stranger’s code any safer to run.
-    - Mutating Compute is a general-purpose platform. You can run almost any code on your devices.
-      Imagine giving that same freedom to a stranger who paid to use your laptop for an hour.
-    - Security flaws turn up in software and even in the processors themselves. In
-      [tests by OpenAI](https://openai.com/index/path-to-astra/), a large language model (LLM) found several
-      previously unknown vulnerabilities in an operating system and used them to gain administrator privileges.
-    - We run each job in a separate virtual machine (VM) and destroy it when the job finishes.
-      But an attacker could use a previously unknown vulnerability to
-      [escape the VM](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-125.pdf#page=19)
-      and reach your computer before the job ends.
-    - Some computing grids run a predefined program on every participating computer. For example,
-      [Folding@home](https://foldingathome.org/faq/how-it-works/) distributes simulations of protein motion across volunteers’ computers.
-      You can’t send them arbitrary commands. That restriction would prevent you from running your own scripts, builds and tests on Compute.
-    - We won’t hide the risk of a VM escape or promise perfect isolation. We only run commands that you or your organization approve,
-      and we isolate even those commands from the host system.
+    - There’s been a lot of news lately about people breaking into various operating systems, sometimes with the help of LLMs.
+      You can be pretty sure that practically all your devices are vulnerable to some degree, at both the software and hardware levels.
+    - Mutating Compute is a general-purpose computing platform. That means you can upload practically any code to the devices
+      that run your jobs and execute it there. If we gave anyone that ability, there’s no way today to make the whole thing
+      completely safe. Mutating Compute runs commands in disposable VMs, which you’d think would give you the highest possible
+      degree of isolation and security. Even so, it’s impossible to guarantee that someone couldn’t deliberately exploit
+      hidden vulnerabilities to [escape a VM](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-125.pdf#page=19).
+      It’s best to make peace with that. It’s the reality of the world we live in.
+    - As tempting as it is to build something like an “open market for computing power”, we can’t do that safely
+      for general-purpose computing.
+    - That still leaves us with a couple of options.
+    - |-
+      - Offer specialized computing. That’s what many [computing grids](https://foldingathome.org/faq/how-it-works/) do. They distribute the work of a predefined program across many computers, and nobody can send those computers arbitrary commands. It’s a good solution, but unfortunately it doesn’t fit what we want to do with Mutating Compute.
+      - Lie or hide the fact that there’s no 100% safe way to isolate commands as they run.
+    - Neither option is acceptable to us, so we decided simply not to offer this service.
+    - What makes our computing model relatively safe is that we isolate commands as thoroughly as we can,
+      but we don’t put 100% of our trust in that isolation. We simply don’t offer strangers the use of your computer.
   - question: Whose machines run my jobs?
     answer:
     - Your personal devices and computers in organizations you have access to. There is no public compute exchange.

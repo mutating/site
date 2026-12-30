@@ -739,6 +739,8 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-faq__item h3 { display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; gap: var(--faq-gap); margin: 0; font-size: var(--compute-subtitle); line-height: 1.4; transition: color 160ms ease; }
 .compute-faq__summary:hover h3 { color: var(--compute-accent); }
 .compute-faq__answer { padding-top: 18px; margin-left: calc(20px + var(--faq-gap)); }
+.compute-faq__answer ul { padding-inline-start: 1.4em; margin: 12px 0; }
+.compute-faq__answer li + li { margin-top: 8px; }
 .compute-faq__item p { margin: 0; }
 .compute-faq__item p + p { margin-top: 12px; }
 .compute-faq__item:last-child { padding-bottom: 0; }
@@ -1023,7 +1025,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   height: 46px;
   shape-rendering: geometricPrecision;
 }
-.compute-faq__item p a { color: var(--compute-accent); text-underline-offset: .18em; }
+.compute-faq__item :is(p, li) a { color: var(--compute-accent); text-underline-offset: .18em; }
 
 @media (max-width: 900px) {
   .compute-example__pair { grid-template-columns: minmax(0, 1fr); gap: 30px; }
