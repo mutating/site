@@ -18,15 +18,9 @@
         <img src="{{ "compute-desk-work.webp" | relURL }}" width="1060" height="972" loading="lazy" decoding="async" alt="">
         <figcaption><span data-away>{{ .active }}</span><span data-return>{{ .returned }}</span><b>{{ .active_limit }}</b></figcaption>
       </figure>
-      <div class="compute-control__transition" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
-          <g data-away><circle cx="12" cy="12" r="9.5"/><path d="M12 6v6l4 2"/></g>
-          <g data-return><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></g>
-        </svg>
-        <svg viewBox="0 0 66 26" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 13H62M50 2L62 13 50 24"/>
-        </svg>
-      </div>
+      <svg class="compute-control__transition" aria-hidden="true" viewBox="0 0 66 26" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 13H62M50 2L62 13 50 24"/>
+      </svg>
       <figure class="compute-control__idle">
         <img src="{{ "compute-desk-idle.webp" | relURL }}" width="1060" height="972" loading="lazy" decoding="async" alt="">
         <figcaption><span>{{ .idle }}</span><b>{{ .idle_limit }}</b></figcaption>
