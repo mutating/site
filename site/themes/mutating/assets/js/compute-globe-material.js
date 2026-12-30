@@ -18,30 +18,66 @@ export const MAX_COMPACTION = 6;
 // Leave room for a hill at the silhouette inside the 84% diameter canvas.
 const MAX_RISE = 2.45;
 
+// A rounded V keeps the slopes connected and the lighting smooth at the bend.
+function roundedEdge(distance, width) {
+  return Math.sqrt(distance*distance + width*width);
+}
+
+// Damp sand shears in connected slabs. Work in the tangent plane of the
+// contact, in units of its radius, so a break has the same width at the poles.
+function sandBreaks([x, y, z], radius, reach) {
+  const [a, b, c] = Math.abs(y) < .9 ? [z, 0, -x] : [0, -z, y];
+  const scale = 1 / (radius * Math.hypot(a, b, c));
+  // The contact fixes the orientation and bends, independently of the
+  // pointer path, elapsed time and the resolution of the current mesh.
+  const angle = 13*x - 9*y + 16*z;
+  const cos = Math.cos(angle) * scale, sin = Math.sin(angle) * scale;
+  const bend = .16 * Math.sin(11*x + 7*y - 12*z);
+  const middle = roundedEdge(bend, .055);
+  return (dx, dy, dz) => {
+    const s = a*dx + b*dy + c*dz;
+    const t = (y*c - z*b)*dx + (z*a - x*c)*dy + (x*b - y*a)*dz;
+    const u = s*cos + t*sin, v = t*cos - s*sin;
+
+    // Offset two oblique edges along their length. The signed distance
+    // moves each side together, with a narrow crease where they meet.
+    const edge = roundedEdge(v - bend, .055);
+    const fault = u + .68*edge - reach
+      + .043*Math.sin(16*v + angle) - .019*Math.sin(28*v - angle);
+    const across = .55*u + .83*v;
+    const shoulder = -.83*u + .55*v + .51*roundedEdge(across + bend, .045)
+      - .48 + .035*Math.sin(15*across - angle);
+    const slip = fault / roundedEdge(fault, .085);
+    const step = shoulder / roundedEdge(shoulder, .095);
+    return {
+      spread: .16*slip + .12*step, cut: 1 - slip*slip, fold: 1 - step*step,
+      ridge: u + .55*(edge - middle), along: v,
+    };
+  };
+}
+
 // Each affected point stores its index, bed weight, bank weight and height,
-// followed by the offset from the crest and the undisturbed rim height.
-const SAMPLE_STRIDE = 6;
+// offset from the crest, undisturbed rim height and disturbed footprint.
+const SAMPLE_STRIDE = 7;
 function imprintProfile(points, { center, trail }) {
   const samples = [];
+  const breaks = sandBreaks(center, PRINT_RADIUS, .66);
   // The pushed bank can spread beyond the normal rim.
   const extent = trail[3] ? 2 : 1;
   for (let i = 0; i < points.length; i += 3) {
-    const x = points[i], y = points[i + 1], z = points[i + 2];
-    let dx = x - center[0], dy = y - center[1], dz = z - center[2];
+    const x = points[i] - center[0], y = points[i + 1] - center[1], z = points[i + 2] - center[2];
     // Distance to the closest point along the short drag groove.
-    const t = Math.max(0, Math.min(1, (dx*trail[0] + dy*trail[1] + dz*trail[2]) * trail[3]));
-    dx -= t * trail[0];
-    dy -= t * trail[1];
-    dz -= t * trail[2];
+    const t = Math.max(0, Math.min(1, (x*trail[0] + y*trail[1] + z*trail[2]) * trail[3]));
+    const dx = x - t*trail[0], dy = y - t*trail[1], dz = z - t*trail[2];
     let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS);
-    if (q >= 1.1 * extent) continue;
-    const clumps = Math.sin(16*x - 13*z) * Math.sin(19*y + 7*z);
-    q *= 1 + .07 * clumps;
+    if (q >= 1.3 * extent) continue;
+    // Anchor the breaks in the sand as the groove lengthens.
+    const { spread, cut, fold } = breaks(x, y, z);
+    q /= 1 + .8*spread + .12*cut - .1*fold;
     if (q >= extent) continue;
-    // Both the height and the slope ease into the untouched sand. Broader
-    // clumps keep the narrow highlight on the bank from breaking into facets.
     const bed = Math.max(0, 1 - q / .8);
-    samples.push(i / 3, bed**4 * (4 - 3*bed), 0, 0, q - .5, .21 + .035*clumps);
+    const rim = .22 + .08*spread - .12*cut - .075*fold;
+    samples.push(i / 3, bed**4 * (4 - 3*bed), 0, 0, q - .5, rim, 0);
   }
   // Measure the sweep from the middle of the whole groove so the bank
   // changes height smoothly even where the straight sides join the ends.
@@ -63,12 +99,16 @@ function updateBank(points, profile, push) {
     const sweep = Math.max(0, forward)**2;
     const lift = sweep / (.7 + sweep);
     // The inner wall stays steep while the loose sand spreads out
-    // on the far side of the crest. A stationary print stays symmetric.
+    // on the far side of the crest.
     const offset = samples[j + 4];
     const slope = offset / (offset > 0 ? .5 + lift : .5);
     const lip = Math.max(0, 1 - slope*slope);
     samples[j + 2] = lip**4;
-    samples[j + 3] = samples[j + 5] * (1 + .7*forward + 10*lift);
+    const swept = .85 * (.7*forward + 10*lift);
+    samples[j + 3] = Math.min(MAX_RISE, samples[j + 5] * (1 + swept));
+    // The entire bed and both sides of the crest have moved. Turning the
+    // stroke back cannot put the old pattern on the bank again.
+    samples[j + 6] = Math.max(samples[j + 6], offset <= 0 ? 1 : lip*lip);
   }
   // A quick swipe can sweep up a full bank before the bed settles.
   profile.rimGain = 1 + .6 * Math.hypot(px, py, pz);
@@ -77,18 +117,36 @@ function updateBank(points, profile, push) {
 
 function pinchProfile(points, center) {
   const samples = [];
+  const breaks = sandBreaks(center, PINCH_RADIUS, .24);
   for (let i = 0; i < points.length; i += 3) {
     const dx = points[i] - center[0], dy = points[i + 1] - center[1], dz = points[i + 2] - center[2];
-    const q = (dx*dx + dy*dy + dz*dz) / (PINCH_RADIUS * PINCH_RADIUS);
+    let q = (dx*dx + dy*dy + dz*dz) / (PINCH_RADIUS * PINCH_RADIUS);
+    if (q >= 1.55) continue;
+    // The bent crest runs through the contact. Stretch it along the
+    // break and draw more sand from the two creases below it.
+    const { spread, cut, fold, ridge, along } = breaks(dx, dy, dz);
+    q += .23*(roundedEdge(ridge, .05) - .05) - .25*along*along;
+    q /= 1 + .5*spread;
     if (q >= 1) continue;
-    // This radial profile integrates to zero over the cap. The central
-    // peak draws its sand from a shallow ring with a smooth outer edge.
-    samples.push(i / 3, (1 - q)**3 * (1 - 5*q));
+    const trough = 3.6 + 2*spread + 3*cut + 2*fold;
+    // Include the band where the rising tip meets the sinking trough.
+    samples.push(i / 3, (1 - q)**3 * (1 - trough*q), (1 - q*q)**2, q);
   }
   return new Float32Array(samples);
 }
 
-function applyPinches(points, imprints, profiles, packing, lift) {
+// The artwork breaks across the whole contact. The change of colour is
+// concentrated closer to its centre and fades smoothly into the dry rim.
+const MAX_MIX = 1.25;
+
+function mixSand(mixing, i, strength, footprint, q) {
+  const j = 2 * (i / 3);
+  const core = Math.max(0, 1 - q);
+  mixing[j] += strength * footprint;
+  mixing[j + 1] += strength * core * core * core;
+}
+
+function applyPinches(points, imprints, profiles, packing, lift, mixing) {
   lift.fill(0);
   for (const mark of imprints) {
     if (!mark.pinch) continue;
@@ -97,7 +155,12 @@ function applyPinches(points, imprints, profiles, packing, lift) {
       samples = pinchProfile(points, mark.center);
       profiles.set(mark.center, samples);
     }
-    for (let j = 0; j < samples.length; j += 2) lift[samples[j]] += mark.amount * samples[j + 1];
+    const disturbed = Math.min(MAX_MIX, mark.amount);
+    for (let j = 0; j < samples.length; j += 4) {
+      const i = samples[j] | 0;
+      lift[i] += mark.amount * samples[j + 1];
+      if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 2], samples[j + 3]);
+    }
   }
   // Sum neighbouring pinches before limiting the relief. A hollow has
   // more room to rise, and the surrounding ring cannot dig indefinitely.
@@ -115,7 +178,10 @@ function createSandField(points) {
   const profiles = new WeakMap();
   const packing = new Float32Array(points.length / 3);
   const banks = new Float32Array(points.length / 3);
-  return imprints => {
+  // Renderers request mixing only for each vertex, skipping its two normal
+  // samples. Hit testing and device projection only need the heights.
+  return (imprints, mixing) => {
+    mixing?.fill(0);
     if (!imprints.length) return null;
     packing.fill(0);
     banks.fill(0);
@@ -136,17 +202,20 @@ function createSandField(points) {
       // Repeated presses can deepen the bed after the rim has formed.
       const pressure = mark.amount / MAX_COMPACTION;
       const rim = Math.min(1, mark.amount * profile.rimGain);
+      const disturbed = Math.min(MAX_MIX, mark.amount * profile.rimGain);
       for (let j = 0; j < samples.length; j += SAMPLE_STRIDE) {
-        const i = samples[j];
+        const i = samples[j] | 0;
         // Compact only the remaining loose sand, blending intersecting
         // prints without a sharp crease where their heights match.
         packing[i] += (MAX_COMPACTION - packing[i]) * pressure * samples[j + 1];
         banks[i] += (samples[j + 3] - banks[i]) * rim * samples[j + 2];
+        // Mixing adds even when the heights of two gestures cancel out.
+        if (mixing && i % 3 === 0) mixSand(mixing, i, disturbed, samples[j + 6], samples[j + 4] + .5);
       }
     }
     for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * Math.max(0, 1 - packing[i]);
     // Reuse the bank buffer once the ordinary prints are complete.
-    if (hasPinches) applyPinches(points, imprints, profiles, packing, banks);
+    if (hasPinches) applyPinches(points, imprints, profiles, packing, banks, mixing);
     return packing;
   };
 }
@@ -157,8 +226,8 @@ export function createGlobeProjection(units) {
 
 function createProjection(points) {
   const sample = createSandField(points);
-  return (rotate, imprints) => {
-    const packing = sample(imprints);
+  return (rotate, imprints, mixing) => {
+    const packing = sample(imprints, mixing);
     return i => {
       const packed = packing?.[i] ?? 0;
       const scale = 1 - PRINT_DEPTH * packed;
@@ -172,14 +241,24 @@ function createProjection(points) {
 // Luminance stores grain sampled from the computer cases and the relief shadows.
 // R-Y and B-Y encode the local slopes so lighting follows the turning map.
 const SAND = {
+  // An unmarked 256px square of the same fine grain in the Pacific, clear
+  // of shorelines and graticules. Its mean is the base tone of exposed sand.
+  tile: [384, 736, 256],
+  grainScale: 2.55,
+  grainMean: .456,
+  tintFloor: .465,
+  tintGain: 1.15,
+  maxTint: .18,
+  fullExposure: .6,
+  grainShift: [.023, -.017, .012],
+  fullMix: .53,
   polarFade: .042,
-  loose: -.3,
   saturation: 2,
   occlusion: .3,
   key: [-.405, -.828, .388],
   base: [.857, .713, .580],
   grain: [.47, .69, .79],
-  damp: [.165, .19, .21],
+  damp: [.105, .12, .135],
   reliefTint: [.88, 1, 1.04],
   shadow: [.695, .646, .606],
   bounce: [.158, .081, .068],
@@ -192,11 +271,14 @@ const SAND = {
 const VERTEX_SHADER = `
   attribute vec3 aPoint, aAlong, aAcross, aPacking;
   attribute vec3 aUV;
+  attribute vec2 aMixing;
   uniform mat3 uOrientation;
   varying vec3 vUV;
   varying vec3 vNormal;
   varying vec2 vLightUV;
   varying float vPacking;
+  varying vec4 vSand;
+  varying float vExposure;
   const vec3 key = vec3(${SAND.key});
 
   vec3 deform(vec3 p, float packing) {
@@ -211,6 +293,9 @@ const VERTEX_SHADER = `
     // Resolve the fixed light along the turning meridians and parallels.
     vLightUV = vec2(dot(key, tangent), dot(key, bitangent));
     vPacking = aPacking.x;
+    vec3 local = aPoint * (1. - ${PRINT_DEPTH} * aPacking.x);
+    vSand = vec4(local * ${SAND.grainScale} + aMixing.x * vec3(${SAND.grainShift}), aMixing.x);
+    vExposure = aMixing.y;
     vUV = aUV;
     gl_Position = vec4(point.x*.84, -point.y*.84, -point.z*.65, 1.);
   }
@@ -218,11 +303,26 @@ const VERTEX_SHADER = `
 
 const FRAGMENT_SHADER = `
   precision highp float;
-  uniform sampler2D uAtlas;
+  uniform sampler2D uAtlas, uGrain;
+  uniform mat3 uOrientation;
   varying vec3 vUV;
   varying vec2 vLightUV;
   varying vec3 vNormal;
   varying float vPacking;
+  varying vec4 vSand;
+  varying float vExposure;
+
+  // Project grain onto the actual walls and floor in globe coordinates.
+  // Blending three planes avoids pulling a flat texture down a steep wall.
+  float looseGrain(vec3 normal) {
+    vec3 weight = normal * uOrientation;
+    weight *= weight;
+    vec3 grain = vec3(texture2D(uGrain, vSand.yz).g,
+                      texture2D(uGrain, vSand.zx).g,
+                      texture2D(uGrain, vSand.xy).g);
+    // Preserve the grain contrast where several projections overlap.
+    return dot(grain - ${SAND.grainMean}, normalize(weight)) + ${SAND.grainMean};
+  }
 
   void main() {
     vec2 uv = vec2(vUV.x / max(vUV.z, .00001), vUV.y);
@@ -233,14 +333,24 @@ const FRAGMENT_SHADER = `
     // The atlas has no unique tangent direction at a pole. Keep the grain
     // and the imprint normal there, fading only the atlas relief.
     vec2 slope = (texel.rb - sand) * smoothstep(0., ${SAND.polarFade}, vUV.z);
-    // Keep the same grain and pigment on high banks. Only deeper hollows
-    // keep getting darker as their walls block more light.
-    float packedSand = clamp(vPacking, ${SAND.loose}, float(${SAND.saturation}));
+    // Only hollows expose damper sand. Raised banks keep their albedo.
+    float packedSand = clamp(vPacking, 0., float(${SAND.saturation}));
     float visibility = 1. / (1. + ${SAND.occlusion} * max(0., vPacking - packedSand));
-    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*packedSand);
+    vec3 n = normalize(vNormal);
+    float variation = (sand - .5) * (1. - .48*packedSand);
+    if (vSand.w > 0.) {
+      float stirred = smoothstep(0., ${SAND.fullMix}, vSand.w);
+      // Retain the surrounding colour at the rim without copying map detail.
+      float background = texture2D(uAtlas, uv, bias + 5.5).g;
+      float tint = clamp((background - ${SAND.tintFloor})*${SAND.tintGain}, 0., ${SAND.maxTint});
+      float exposed = smoothstep(0., ${SAND.fullExposure}, vExposure);
+      float clean = looseGrain(n) - .5 + tint*(1. - exposed);
+      variation = mix(variation, clean, stirred);
+      slope *= 1. - stirred;
+    }
+    vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * variation;
 
     // Broad diffuse key, warm bounced light below and a soft grazing edge.
-    vec3 n = normalize(vNormal);
     float light = smoothstep(-.79, 1.08, dot(n, vec3(${SAND.key})));
     float bounce = smoothstep(.20, 1., .62*n.x + .78*n.y);
     // The bank shields its outer slope from bounced light.
@@ -341,11 +451,16 @@ function createGlobeGL(gl, canvas, image) {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   // One packing value for the vertex and each neighbour used for its normal.
+  const mixing = new Float32Array(2 * points.length / 9);
   const sample = createSandField(points);
   const field = gl.createBuffer();
   const packingAttr = gl.getAttribLocation(program, 'aPacking');
   gl.bindBuffer(gl.ARRAY_BUFFER, field);
   gl.vertexAttribPointer(packingAttr, 3, gl.FLOAT, false, 0, 0);
+  const mixedField = gl.createBuffer();
+  const mixingAttr = gl.getAttribLocation(program, 'aMixing');
+  gl.bindBuffer(gl.ARRAY_BUFFER, mixedField);
+  gl.vertexAttribPointer(mixingAttr, 2, gl.FLOAT, false, 0, 0);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, image);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -360,6 +475,20 @@ function createGlobeGL(gl, canvas, image) {
       Math.min(16, gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   }
   gl.generateMipmap(gl.TEXTURE_2D);
+  // Isolate the grain before mipmapping so distant views cannot sample
+  // any of the map at the edges of the tile.
+  const tile = document.createElement('canvas');
+  const [x, y, side] = SAND.tile;
+  tile.width = tile.height = side;
+  const context = tile.getContext('2d');
+  if (!context) return null;
+  context.drawImage(image, x, y, side, side, 0, 0, side, side);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, tile);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.uniform1i(gl.getUniformLocation(program, 'uGrain'), 1);
   gl.enable(gl.DEPTH_TEST);
   gl.frontFace(gl.CW); // The projection points the Y axis down the page.
   gl.enable(gl.CULL_FACE);
@@ -375,14 +504,18 @@ function createGlobeGL(gl, canvas, image) {
     basis.set(rotate([0, 1, 0]), 3);
     basis.set(rotate([0, 0, 1]), 6);
     gl.uniformMatrix3fv(matrix, false, basis);
-    const packing = sample(imprints);
+    const packing = sample(imprints, mixing);
     if (packing) {
       gl.bindBuffer(gl.ARRAY_BUFFER, field);
       gl.bufferData(gl.ARRAY_BUFFER, packing, gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(packingAttr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mixedField);
+      gl.bufferData(gl.ARRAY_BUFFER, mixing, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(mixingAttr);
     } else {
       // The disabled attribute defaults to zero once the last print heals.
       gl.disableVertexAttribArray(packingAttr);
+      gl.disableVertexAttribArray(mixingAttr);
     }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);

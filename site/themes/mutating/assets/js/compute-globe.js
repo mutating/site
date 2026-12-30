@@ -2,7 +2,7 @@ import { createGlobeProjection, initGlobeMaterial, MAX_COMPACTION, PRINT_DEPTH }
 
 const TAU = Math.PI * 2;
 const GLOBE_RADIUS = .42;
-const IMPRINT_LIFETIME_MS = 20000;
+const IMPRINT_LIFETIME_MS = 2 * 60 * 1000;
 const IMPRINT_HOLD_MS = 2000;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const mix = (a, b, t) => a + (b - a) * t;

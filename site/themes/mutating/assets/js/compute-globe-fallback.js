@@ -10,7 +10,7 @@ function dot(light, x, y, z) {
   return light[0]*x + light[1]*y + light[2]*z;
 }
 
-function lightVertex(vertex, point, along, across, material) {
+function lightVertex(vertex, point, along, across, material, basis) {
   const ax = along[0] - point[0], ay = along[1] - point[1], az = along[2] - point[2];
   const bx = across[0] - point[0], by = across[1] - point[1], bz = across[2] - point[2];
   let x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
@@ -18,6 +18,16 @@ function lightVertex(vertex, point, along, across, material) {
   x /= length;
   y /= length;
   z /= length;
+  // Express the deformed point and its normal in the globe's frame for
+  // the same three grain projections used by the fragment shader.
+  if (basis) {
+    const { grainScale, grainShift } = material;
+    vertex.gx = grainScale * dot(basis[0], point[0], point[1], point[2]) + vertex.mixing*grainShift[0];
+    vertex.gy = grainScale * dot(basis[1], point[0], point[1], point[2]) + vertex.mixing*grainShift[1];
+    vertex.gz = grainScale * dot(basis[2], point[0], point[1], point[2]) + vertex.mixing*grainShift[2];
+    vertex.wx = dot(basis[0], x, y, z)**2;
+    vertex.wy = dot(basis[1], x, y, z)**2;
+  }
   const { key, bounce, edge, sky, softDirection, softLight } = material;
   vertex.light = smooth(-.79, 1.08, dot(key, x, y, z));
   const rim = (1 - Math.max(0, z)) * (1 - .75*smooth(.25, .85, -vertex.packing));
@@ -42,7 +52,23 @@ function sampleChannel(data, i, stride, u, v) {
   return (top + v * (bottom - top)) / 255;
 }
 
-function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
+function sampleGrain(tile, u, v) {
+  const side = tile.width - 1;
+  const x = u*side - .5, y = v*side - .5;
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const i = ((iy & (side - 1)) * tile.width + (ix & (side - 1))) * 4;
+  return sampleChannel(tile.data, i + 1, tile.width*4, x - ix, y - iy);
+}
+
+function sampleTint(level, u, v) {
+  const { data, width, height } = level;
+  const x = Math.min(width - 1, Math.max(0, u*width - .5));
+  const y = Math.min(height - 1, Math.max(0, v*height - .5));
+  const ix = Math.min(width - 2, Math.floor(x)), iy = Math.min(height - 2, Math.floor(y));
+  return sampleChannel(data, (iy*width + ix)*4 + 1, width*4, x - ix, y - iy);
+}
+
+function paintTriangle(a, b, c, pixels, depth, size, levels, material, tile) {
   const bx = b.x - a.x, by = b.y - a.y, cx = c.x - a.x, cy = c.y - a.y;
   const area = bx * cy - cx * by;
   if (area <= .0001) return;
@@ -63,7 +89,8 @@ function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
   const footprint = levels[0].width * levels[0].height * uvArea / area;
   const level = Math.max(0, Math.min(levels.length - 1, Math.round(.5 * Math.log2(footprint))));
   const { data, width, height } = levels[level];
-  const { base, grain, reliefTint, shadow, damp, loose, saturation, occlusion } = material;
+  const { base, grain, reliefTint, shadow, damp, saturation, occlusion } = material;
+  const disturbed = a.mixing || b.mixing || c.mixing;
   // Texture coordinates, lighting coordinates, and compaction vary linearly within a triangle.
   const bStep = cy / area, cStep = -by / area;
   const zStep = (b.z - a.z) * bStep + (c.z - a.z) * cStep;
@@ -114,10 +141,28 @@ function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
       const texG = sampleChannel(data, src + 1, width*4, s, t);
       const texB = sampleChannel(data, src + 2, width*4, s, t);
       const sand = .299*texR + .587*texG + .114*texB;
-      const packedSand = Math.max(loose, Math.min(packing, saturation));
+      const packedSand = Math.max(0, Math.min(packing, saturation));
       const brightness = 255 / (1 + occlusion * Math.max(0, packing - packedSand));
-      const variation = (sand - .5) * (1 - .48*packedSand);
-      const slope = (texR - sand)*lightU + (texB - sand)*lightV;
+      let variation = (sand - .5) * (1 - .48*packedSand);
+      let slope = (texR - sand)*lightU + (texB - sand)*lightV;
+      if (disturbed) {
+        const wb = wB + (x - x1)*bStep, wc = wC + (x - x1)*cStep, wa = 1 - wb - wc;
+        const stirred = smooth(0, material.fullMix, wa*a.mixing + wb*b.mixing + wc*c.mixing);
+        const gx = wa*a.gx + wb*b.gx + wc*c.gx;
+        const gy = wa*a.gy + wb*b.gy + wc*c.gy;
+        const gz = wa*a.gz + wb*b.gz + wc*c.gz;
+        const wx = wa*a.wx + wb*b.wx + wc*c.wx;
+        const wy = wa*a.wy + wb*b.wy + wc*c.wy;
+        const wz = 1 - wx - wy;
+        const blended = wx*sampleGrain(tile, gy, gz) + wy*sampleGrain(tile, gz, gx) + wz*sampleGrain(tile, gx, gy);
+        const background = sampleTint(levels[levels.length - 1], longitude / (width - 1), v / (height - 1));
+        const tint = Math.min(material.maxTint, Math.max(0, (background - material.tintFloor)*material.tintGain));
+        const exposed = smooth(0, material.fullExposure, wa*a.exposure + wb*b.exposure + wc*c.exposure);
+        const clean = (blended - material.grainMean) / Math.sqrt(wx*wx + wy*wy + wz*wz)
+          + material.grainMean + tint*(1 - exposed);
+        variation = variation*(1 - stirred) + (clean - .5)*stirred;
+        slope *= 1 - stirred;
+      }
       const pigmentR = (base[0] + grain[0]*variation) * (light + shadow[0]*(1 - light));
       const pigmentG = (base[1] + grain[1]*variation) * (light + shadow[1]*(1 - light));
       const pigmentB = (base[2] + grain[2]*variation) * (light + shadow[2]*(1 - light));
@@ -138,6 +183,9 @@ export function createGlobeFallback(canvas, image, { uv, indices, project }, mat
   const sampler = sample.getContext('2d', { willReadFrequently: true });
   if (!ctx || !sampler) return null;
   sampler.drawImage(image, 0, 0, sample.width, sample.height);
+  // Include a one-pixel border for bilinear reads at the far edges.
+  const [tx, ty, side] = material.tile;
+  const tile = sampler.getImageData(tx/2, ty/2, side/2 + 1, side/2 + 1);
   const levels = [sampler.getImageData(0, 0, sample.width, sample.height)];
   for (let w = sample.width / 2, h = sample.height / 2; w >= 128; w /= 2, h /= 2) {
     sampler.drawImage(sample, 0, 0, w*2, h*2, 0, 0, w, h);
@@ -147,6 +195,7 @@ export function createGlobeFallback(canvas, image, { uv, indices, project }, mat
   for (let i = 0; i < uv.length; i += 3) {
     vertices.push({ u: uv[i], v: uv[i + 1], radius: uv[i + 2] });
   }
+  const mixing = new Float32Array(2 * vertices.length);
   let frame, depth;
 
   return (rotate, imprints, size) => {
@@ -157,19 +206,22 @@ export function createGlobeFallback(canvas, image, { uv, indices, project }, mat
     }
     frame.data.fill(0);
     depth.fill(-Infinity);
-    const pointAt = project(rotate, imprints);
+    const pointAt = project(rotate, imprints, mixing);
+    const basis = imprints.length ? [rotate([1, 0, 0]), rotate([0, 1, 0]), rotate([0, 0, 1])] : null;
     for (let i = 0; i < vertices.length; i++) {
       const vertex = vertices[i];
       const point = pointAt(3*i);
       vertex.packing = point[3];
+      vertex.mixing = mixing[2*i];
+      vertex.exposure = mixing[2*i + 1];
       vertex.x = size * (.5 + .42 * point[0]);
       vertex.y = size * (.5 + .42 * point[1]);
       vertex.z = point[2];
-      lightVertex(vertex, point, pointAt(3*i + 1), pointAt(3*i + 2), material);
+      lightVertex(vertex, point, pointAt(3*i + 1), pointAt(3*i + 2), material, basis);
     }
     for (let i = 0; i < indices.length; i += 3) {
       paintTriangle(vertices[indices[i]], vertices[indices[i + 1]], vertices[indices[i + 2]],
-        frame.data, depth, size, levels, material);
+        frame.data, depth, size, levels, material, tile);
     }
     ctx.putImageData(frame, 0, 0);
     return true;
