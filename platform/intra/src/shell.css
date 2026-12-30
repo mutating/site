@@ -62,6 +62,7 @@ svg { flex: none; }
 .stack { display: grid; gap: 20px; min-width: 0; }
 .muted { color: var(--ink-muted); font-size: 14px; }
 .error { color: var(--danger); font-size: 14px; font-weight: 520; }
+.empty { padding: 32px 16px; text-align: center; font-size: 14px; color: var(--ink-muted); border: 1px dashed var(--line); border-radius: 16px; }
 .metrics { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 20px; }
 .metric {
   padding: clamp(22px, 3vw, 36px);
@@ -71,6 +72,9 @@ svg { flex: none; }
 }
 .metric h2 { display: flex; align-items: center; gap: 12px; font-size: 18px; letter-spacing: -.03em; }
 .metric svg { color: var(--accent); }
+a.metric h2 svg:last-child { margin-left: auto; }
+a.metric:is(:hover, :focus-visible) { border-color: var(--hot); }
+a.metric:is(:hover, :focus-visible) h2 { color: var(--accent); }
 .metric strong { font-size: clamp(44px, 5vw, 76px); overflow-wrap: anywhere; letter-spacing: -.065em; line-height: 1; }
 label { display: grid; gap: 7px; font-size: 14px; font-weight: 620; min-width: 0; overflow-wrap: anywhere; }
 input, select {
@@ -117,4 +121,7 @@ input:disabled, input:read-only { color: var(--ink-muted); }
   .metric { gap: 24px; }
   .account span { display: none; }
   .sidebar a { gap: 8px; }
+}
+@media (max-width: 440px) {
+  .sidebar a { flex: 1 0 auto; flex-direction: column; padding: 8px 5px; gap: 5px; font-size: 13px; }
 }

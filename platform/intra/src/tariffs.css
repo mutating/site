@@ -48,7 +48,6 @@ h2 .count { vertical-align: middle; margin-left: 4px; }
 .start { padding: clamp(28px, 6vw, 76px) 24px; justify-items: center; text-align: center; }
 .start > svg { color: var(--accent); }
 .start p { max-width: 400px; }
-.empty { padding: 32px 16px; text-align: center; font-size: 14px; color: var(--ink-muted); border: 1px dashed var(--line); border-radius: 16px; }
 .notice { font-size: 14px; font-weight: 550; margin: -10px 0 20px; color: var(--accent); }
 body:has(dialog[open]) { overflow: hidden; }
 dialog {
