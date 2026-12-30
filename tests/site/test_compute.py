@@ -1356,6 +1356,14 @@ def test_compute_network_switches_illustrations_only_on_activation(
             expect(network.locator(f"#network-{method} p")).to_have_count(2)
         title = network.locator(f"#network-{method} h3")
         expect(title).to_have_text(heading)
+        if method == "github":
+            label = network.locator(".compute-actions__bar svg").bounding_box()
+            close = network.locator("#network-github .compute-network__close").bounding_box()
+            text = title.bounding_box()
+            assert label["y"] - network.bounding_box()["y"] >= (24 if width == 1440 else 16)
+            assert label["y"] + label["height"] < text["y"]
+            assert close["x"] > text["x"] + text["width"]
+            assert close["y"] + close["height"] / 2 == pytest.approx(text["y"] + text["height"] / 2, abs=1)
         if width == 1440:
             assert abs(title.bounding_box()["y"] - guide.bounding_box()["y"]) <= 1
             assert abs(guide.bounding_box()["y"] - network.bounding_box()["y"] - guide_top) <= 1
@@ -2089,6 +2097,17 @@ def test_compute_pool_choice_separates_examples_and_rejoins_at_download(
         expect(page.locator(".compute-wire__glow")).to_be_hidden()
         if sections:
             assert_compute_branch_outline(page, resting=True)
+            plans = page.locator(".compute-plans:visible").bounding_box()
+            left = plans["x"]
+            assert left - page.locator("#pricing").bounding_box()["x"] >= 16
+            assert width - left - plans["width"] == pytest.approx(left, abs=1)
+            for section in sections:
+                heading = page.locator(f"#{section} .section-index").bounding_box()
+                assert heading["x"] == pytest.approx(left, abs=1)
+            for row in page.locator(".compute-office__floor:visible, .compute-pricing__footer").all():
+                box = row.bounding_box()
+                assert box["x"] == pytest.approx(left, abs=1)
+                assert box["width"] == pytest.approx(plans["width"], abs=1)
         else:
             expect(page.locator(".compute-branch__outline")).to_be_hidden()
             expect(page.locator(".compute-wire__line")).to_be_hidden()
@@ -2610,7 +2629,7 @@ def test_compute_dock_leaves_contact_link_clear_and_returns_to_room(driver: Driv
     page = driver(initial_path="/products/compute/#pricing-organization", reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     dock = page.locator(".compute-dock")
-    for width in (1366, 1024, 961, 820, 768, 761, 760, 561):
+    for width in (1366, 1201, 1101, 1025, 1024, 961, 861, 860, 820, 768, 761, 760, 641, 561):
         page.set_viewport_size({"width": width, "height": 768})
         page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior:'instant'})")
         expect(dock).to_have_css("opacity", "1")

@@ -552,7 +552,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 }
 
 @container network (width > 680px) {
-  /* The index and GitHub toolbar share the space above the title. Use a
+  /* The index and GitHub label share the space above the title. Use a
      viewport unit here since the examples have their own size containers. */
   .compute-network__panel { --network-title-top: clamp(52px, 4.25vw, 64px); }
   .compute-network__panel :is(.compute-network__setup, .compute-network__guide, .compute-sdk, .compute-actions) {
@@ -566,7 +566,12 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
     margin: 0;
     align-content: center;
   }
-  .compute-network__detail .compute-actions__bar { right: 0; left: 0; padding-inline: inherit; }
+  .compute-network__detail .compute-actions__bar {
+    inset-inline: 0;
+    padding-inline: inherit;
+    padding-bottom: clamp(8px, 1.5cqw, 10px);
+    align-content: end;
+  }
   .compute-network__methods {
     flex: 1;
     grid-auto-rows: 1fr;
@@ -666,7 +671,11 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 }
 .compute-security__card p { margin: 0; color: var(--ink-muted); font-size: var(--compute-small); line-height: 1.7; }
 
-.compute-team { padding: clamp(30px, 5vw, 72px); display: grid; grid-template-columns: 1.2fr .8fr; gap: 70px; background: var(--compute-tint); align-items: center; }
+/* Keep the section boxes aligned with the folding outline and inset only their content. */
+.compute-branch { --compute-branch-inset: min(6vw, 96px); }
+.compute-branch > .compute-section { padding-inline: var(--compute-branch-inset); }
+.compute-branch > .site-card { padding-inline: calc(var(--compute-branch-inset) - 1px); }
+.compute-team { padding-block: clamp(30px, 5vw, 72px); display: grid; grid-template-columns: 1.2fr .8fr; gap: 70px; background: var(--compute-tint); align-items: center; }
 .compute-team h2 { font-size: var(--compute-compact-title); }
 .compute-team__note { display: flex; gap: 10px; align-items: center; margin-top: 24px; font-size: var(--compute-caption); line-height: 1.6; color: var(--ink-muted); }
 .compute-team__note svg { width: 18px; height: 18px; color: var(--hot); }
@@ -746,24 +755,31 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-closing h2 { font-size: clamp(30px, 4.2vw, 60px); margin: 25px 0 0; }
 .compute-page .site-footer { margin-top: 0; }
 
+/* Leave room beside the floating pool switch for the contact link. */
+@media (max-width: 1200px) {
+  .compute-plan__action { gap: 10px; padding-inline: 12px; }
+  .compute-pricing__footer { align-items: flex-start; flex-direction: column; gap: 20px; }
+}
 @media (max-width: 1100px) {
   .compute-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .compute-plan__action { gap: 10px; padding-inline: 12px; }
+  .compute-plan__action { gap: 8px; padding-inline: 8px; font-size: 13px; letter-spacing: -.02em; }
+  .compute-plans--team .compute-plan { padding: 24px; }
   .compute-team { gap: 35px; }
   .compute-download__button { padding: 20px; }
   .compute-security__card { padding: 20px; }
-  .compute-pricing__footer { align-items: flex-start; flex-direction: column; gap: 20px; }
 }
-/* Leave room beside the floating pool switch for the contact link. */
-@media (max-width: 960px) {
-  .compute-plan__action { gap: 8px; padding-inline: 8px; font-size: 13px; }
-  .compute-plans--team .compute-plan { padding: 24px; }
-}
-@media (min-width: 561px) and (max-width: 760px) {
-  .compute-plan__action { width: min-content; text-align: center; line-height: 1.25; }
+@media (min-width: 561px) and (max-width: 1024px) {
   .compute-plan__action .external-arrow { display: none; }
 }
+@media (min-width: 561px) and (max-width: 860px) {
+  .compute-plan__action { width: min-content; text-align: center; line-height: 1.25; }
+}
+@media (min-width: 561px) and (max-width: 640px) {
+  .compute-plans--team .compute-plan { padding-inline: 12px; }
+  .compute-plan__action { padding-inline: 4px; font-size: 12px; }
+}
 @media (max-width: 900px) {
+  .compute-branch { --compute-branch-inset: 5%; }
   .compute-security__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compute-download__platforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .compute-download__button[href] { grid-column: 1 / -1; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; }
@@ -774,7 +790,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-download__button[href] .compute-download__arrow { position: static; grid-column: 3; grid-row: 1 / 3; }
 }
 @media (max-width: 800px) {
-  .compute-team { padding: 32px; gap: 28px; }
+  .compute-team { padding-block: 32px; gap: 28px; }
   .compute-team h2 { font-size: 33px; }
   .compute-team__people > span { width: 44px; height: 44px; }
   .compute-team__machines > span { width: 39px; height: 42px; }
@@ -792,7 +808,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-security__visual { height: 190px; }
   .compute-security__card h3 { margin-top: 26px; }
   .compute-team__copy > .section-lede { font-size: var(--compute-small); }
-  .compute-team { padding: 27px; }
+  .compute-team { padding-block: 27px; }
   .compute-team h2 { font-size: clamp(24px, 8.8vw, 31px); }
   .compute-team__diagram { padding-bottom: 10px; }
   .compute-team__machines > span { width: 45px; height: 45px; }
@@ -965,7 +981,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
 .compute-office__windows span { aspect-ratio: .68; background: #362333; border-bottom: 4px solid #100d10; }
 .compute-office__windows .is-lit { background: linear-gradient(#ff2c92, #ffb7ac); box-shadow: 0 0 18px #ff2c9299; }
 .compute .compute-office input[type="range"] { margin: 16px 0; }
-.compute-ledger { padding: min(6vw, 96px); background: var(--compute-tint); border-radius: 30px; }
+.compute-ledger { padding-block: min(6vw, 96px); background: var(--compute-tint); border-radius: 30px; }
 .compute-ledger__choices { display: flex; gap: 8px; margin: 30px 0; flex-wrap: wrap; }
 .compute-ledger__choices button {
   padding: 12px 18px;
@@ -1015,7 +1031,7 @@ html:has(.compute-control__guide[open]) { overflow: hidden; }
   .compute-example__pair { grid-template-columns: minmax(0, 1fr); gap: 30px; }
   .compute-example h2 { font-size: clamp(30px, 8.8vw, 60px); }
   .compute-office__floor { padding: 5%; }
-  .compute-ledger { padding: 8% 5%; }
+  .compute-ledger { padding-block: 8%; }
   .compute-ledger__choices button { padding: 10px 12px; font-size: 13px; }
   .compute-receipt { transform: none; padding: 7%; font-size: 14px; }
 }

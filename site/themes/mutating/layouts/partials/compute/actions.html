@@ -12,9 +12,11 @@
 <div class="compute-actions" data-rates="{{ $rates | jsonify }}" data-messages="{{ $c.messages | jsonify }}" aria-live="off">
   <div class="compute-actions__bar">
     <span>{{ partial "github-mark.html" "" }}GitHub Actions</span>
+  </div>
+  <div class="compute-actions__heading">
+    <h3>{{ $c.title }}</h3>
     {{ partial "compute/network-close.html" .close }}
   </div>
-  <h3>{{ $c.title }}</h3>
   <div class="compute-actions__controls">
     <div class="compute-actions__range">
       <button type="button" class="compute-actions__help" data-open="load" aria-haspopup="dialog">{{ $c.minutes }}<span aria-hidden="true">?</span></button>
