@@ -1,0 +1,156 @@
+/* The live section and its thumbnails use the same decorations.
+   Keep the actual title button as the only control in each row. */
+[data-cue] { --cue-size: clamp(24px, 3cqw, 42px); }
+.sample { --cue-size: 30px; }
+[data-cue] :where(.cue-arrow, .cue-end, .cue-action, .cue-art span, .cue-hint, .cue-number) {
+  display: none;
+  color: var(--accent);
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+[data-cue] .cue-art { position: relative; }
+[data-cue] .cue-end svg, .cue-art span svg { width: 64%; height: 64%; }
+
+/* Variant 05 uses the landing page's own left chevron and outline. */
+:where([data-cue]:not([data-cue="05"])) .compute-network__methods .compute-network__chevron { display: none; }
+:where([data-cue]:not([data-cue="05"])) .compute-network__methods article { padding-inline: 0; }
+:where([data-cue]:not([data-cue="05"])) .compute-network__methods article::before { border: 0; background: none; }
+
+[data-cue="01"] .compute-network__toggle { display: flex; gap: .38em; align-items: center; }
+[data-cue="01"] .cue-arrow { display: inline-flex; }
+[data-cue="01"] .cue-arrow svg { width: .94em; height: .94em; stroke-width: 2.3; }
+[data-cue="01"] [aria-expanded=true] .cue-arrow { transform: rotate(180deg); }
+
+[data-cue]:is([data-cue="02"],[data-cue="06"]) article {
+  padding-right: calc(var(--cue-size) + .7em);
+}
+[data-cue]:is([data-cue="02"],[data-cue="06"]) .cue-end {
+  display: flex;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--cue-size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+[data-cue="02"] .cue-end { border: 1.5px solid currentColor; }
+[data-cue="06"] .cue-end svg { display: none; }
+[data-cue="02"] article:has([aria-expanded=true]) .cue-end { color: var(--bg); background: var(--ink); }
+[data-cue="02"] article:has([aria-expanded=true]) .cue-end svg { transform: rotate(45deg); }
+
+[data-cue="03"] .compute-network__toggle {
+  text-decoration: underline .08em var(--accent);
+  text-underline-offset: .16em;
+  text-decoration-skip-ink: auto;
+}
+[data-cue="03"] .compute-network__methods p { margin-top: .8em; }
+[data-cue="03"] [aria-expanded=true] { text-decoration: none; }
+
+[data-cue="04"] .cue-action {
+  display: flex;
+  justify-content: flex-start;
+  gap: .4em;
+  margin-top: .72em;
+  font-weight: 640;
+  font-size: clamp(13px, 1.2cqw, 17px);
+  letter-spacing: -.02em;
+}
+[data-cue="04"] .cue-action svg { width: 1.12em; height: 1.12em; }
+[data-cue="04"] article:not(:has([aria-expanded=true])) .cue-action span:nth-child(2),
+[data-cue="04"] article:has([aria-expanded=true]) .cue-action span:first-child { display: none; }
+[data-cue="04"] article:has([aria-expanded=true]) .cue-action svg { transform: rotate(180deg); }
+
+[data-cue="06"] .compute-network__methods article .cue-end {
+  width: calc(.74 * var(--cue-size));
+  right: .3em;
+  border: 2px solid var(--ink-muted);
+}
+[data-cue="06"] .compute-network__methods article:has([aria-expanded=true]) .cue-end {
+  border-color: var(--accent);
+  background: var(--accent) content-box;
+  padding: 4px;
+}
+
+[data-cue="07"] .compute-network__toggle {
+  width: fit-content;
+  padding: .32em .72em .38em;
+  border-radius: 1.5em;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--hot) 13%, transparent);
+  font-size: .92em;
+}
+[data-cue="07"] .compute-network__toggle[aria-expanded=true] { background: var(--accent); color: var(--bg); }
+
+[data-cue="08"] .cue-art span {
+  display: flex;
+  width: max(18px, 31%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  position: absolute;
+  bottom: 4%;
+  right: 0;
+  color: #250917;
+  background: #ff73b4;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+[data-cue="08"] .cue-art svg { fill: #250917; stroke-width: 1.5; }
+[data-cue="08"] .cue-art svg:last-child { fill: none; stroke-width: 3; }
+[data-cue="08"] article:not(:has([aria-expanded=true])) .cue-art svg:last-child,
+[data-cue="08"] article:has([aria-expanded=true]) .cue-art svg:first-child { display: none; }
+
+[data-cue="09"] .cue-hint {
+  display: flex;
+  align-self: flex-start;
+  gap: .55em;
+  font-weight: 570;
+  font-size: clamp(13px, 1.3cqw, 19px);
+  letter-spacing: -.016em;
+  margin-top: 1.3em;
+}
+.sample[data-cue="09"] .cue-hint { margin: 0; }
+[data-cue="09"] .cue-hint svg { width: 1.32em; height: 1.32em; }
+[data-cue="09"] .compute-network__methods { margin-top: .45em; }
+[data-cue="09"] .compute-network__methods article::before { border-top: 1px solid var(--line); border-radius: 0; }
+
+[data-cue="10"] .compute-network__methods article::before {
+  background: var(--surface-raised);
+  border-left: 3px solid color-mix(in srgb, var(--hot) 65%, transparent);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+[data-cue="10"] article:has([aria-expanded=true])::before { border-color: var(--hot); }
+[data-cue="10"] .cue-number {
+  display: flex;
+  align-self: center;
+  font: 650 .75em/1 var(--mono);
+  border-radius: 6px;
+  padding: .44em .54em;
+  background: color-mix(in srgb, var(--hot) 14%, transparent);
+}
+[data-cue="10"] .compute-network__methods article { grid-template-columns: auto 18% minmax(0,1fr); }
+[data-cue="10"] .cue-number { grid-column: 1; grid-row: 1; }
+[data-cue="10"] article:has([aria-expanded=true]) .cue-number { background: var(--accent); color: var(--bg); }
+@container network (width > 680px) {
+  [data-cue="10"] .compute-network__methods article::before,
+  [data-cue="10"] .compute-network__toggle:enabled::after { left: -3.5cqw; }
+  [data-cue="10"] .cue-number { margin-left: -1.7cqw; }
+}
+@container (max-width: 680px) {
+  .compute-network__guide:not(:is([data-cue="05"],[data-cue="09"],[data-cue="10"])) .compute-network__methods { gap: 1.35em; }
+  .compute-network__guide[data-cue="09"] .compute-network__methods { margin-top: 1.8em; }
+  [data-cue="10"] .compute-network__methods article { grid-template-columns: auto 14% minmax(0,1fr); }
+}
+@media (hover:hover) {
+  [data-cue] .compute-network__methods article:hover::before { background: var(--compute-tint); }
+  [data-cue="01"] article:hover .cue-arrow, [data-cue="04"] article:hover .cue-action svg { translate: .18em; }
+  [data-cue="02"] article:hover .cue-end, [data-cue="07"] article:hover .compute-network__toggle {
+    color: var(--bg);
+    background: var(--ink);
+  }
+  [data-cue="06"] .compute-network__methods article:hover .cue-end { border-color: var(--accent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-cue] :is(.cue-arrow,.cue-end svg,.cue-action svg) { transition: transform .2s, translate .2s; }
+}

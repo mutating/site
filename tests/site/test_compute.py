@@ -1173,15 +1173,28 @@ def test_compute_network_section_precedes_security_and_states_the_model(
     images = network.locator("img:visible")
     expect(images).to_have_count(4)
     images.evaluate_all("images => Promise.all(images.map(image => image.decode()))")
-    for width, stacked in [(1440, False), (390, True)]:
+    for width, stacked in [(1440, False), (768, False), (390, True)]:
         page.set_viewport_size({"width": width, "height": 900})
         setup, guide = network.locator("h2").evaluate_all(
             "headings => headings.map(heading => heading.getBoundingClientRect())"
         )
+        assert network.locator("article").evaluate_all("""rows => rows.every(row => {
+          const arrow = row.querySelector('.compute-network__chevron').getBoundingClientRect();
+          const icon = row.querySelector('img').getBoundingClientRect();
+          return arrow.width > 0 && arrow.right < icon.left &&
+            Math.abs(arrow.top + arrow.height / 2 - icon.top - icon.height / 2) < 1;
+        })""")
         if stacked:
             assert setup["bottom"] < guide["top"]
+            # Hidden examples must not stretch the illustration on phones.
+            face = network.locator(".compute-network__setup").bounding_box()
+            label = network.locator(".section-index").bounding_box()
+            tree = network.locator(".compute-network__illustration").bounding_box()
+            assert label["y"] - face["y"] < 32
+            assert face["y"] + face["height"] - tree["y"] - tree["height"] < 32
         else:
             assert setup["right"] < guide["left"]
+            assert abs(setup["top"] - guide["top"]) <= 1
 
     download = network.get_by_role("link", name="Mutating Compute Agent")
     expect(download).to_have_attribute("href", "#download")
@@ -1213,6 +1226,8 @@ def test_compute_network_switches_illustrations_only_on_activation(
     buttons.first.hover()
     buttons.nth(1).focus()
     expect_setup()
+    guide = network.locator(".compute-network__guide h2")
+    guide_top = guide.bounding_box()["y"] - network.bounding_box()["y"]
     for i, method in enumerate(("github", "python", "pytest")):
         buttons.nth(i).click()
         expect(selected).to_have_count(1)
@@ -1225,7 +1240,20 @@ def test_compute_network_switches_illustrations_only_on_activation(
         else:
             heading = "Python SDK" if method == "python" else "throngtest"
             expect(network.locator(f"#network-{method} p")).to_have_count(2)
-        expect(network.locator(f"#network-{method} h3")).to_have_text(heading)
+        title = network.locator(f"#network-{method} h3")
+        expect(title).to_have_text(heading)
+        if width == 1440:
+            assert abs(title.bounding_box()["y"] - guide.bounding_box()["y"]) <= 1
+            assert abs(guide.bounding_box()["y"] - network.bounding_box()["y"] - guide_top) <= 1
+        elif method == "pytest":
+            face = network.locator("#network-pytest").bounding_box()
+            footer = network.locator("#network-pytest .compute-sdk__libraries").bounding_box()
+            assert title.bounding_box()["y"] - face["y"] < 32
+            assert face["y"] + face["height"] - footer["y"] - footer["height"] < 32
+        if method != "github":
+            expect(network.locator(f"#network-{method} [data-place=local]")).to_have_text(
+                "Локально" if language == "ru" else "Local"
+            )
 
     buttons.last.click()
     expect_setup()

@@ -64,6 +64,7 @@ network:
   emphasis: as a single cluster
   close: Back to device setup
   sdk:
+    local: Local
     cluster: Compute cluster
     install: Install
     init: init asks for a token
@@ -84,7 +85,6 @@ network:
     sdk:
       intro: Use your devices as one cluster. Send a command from Python and read the output in .stdout.
       target: Where should the command run?
-      local: Debug locally
       local_hint: You only need throng for local runs.
       walkthrough: Code walkthrough
       plugin: Plugin
@@ -95,7 +95,7 @@ network:
       local_command: run() executes python3 script.py on this computer. Put script.py in the working folder.
       cluster_command: run() executes python3 script.py in a disposable isolate. Put script.py in your working folder.
       output: If script.py prints 42, .stdout holds the text 42. The outer print() displays it on your machine.
-      libraries: '%s runs commands from Python. Its %s plugin connects to your cluster.'
+      libraries: '%s runs commands from Python. Its %s plugin sends them to an idle device in your cluster.'
       copy_python: Copy Python code
   - title: Tests with pytest
     text: The throngtest plugin splits tests across idle devices and returns one pytest report.
@@ -104,7 +104,6 @@ network:
     sdk:
       intro: A pytest plugin. Split slow tests across your idle devices and get one report back.
       target: Where should the tests run?
-      local: This computer
       local_hint: pytest loads the plugin automatically.
       run: Run
       copy_pytest: Copy run command
@@ -112,12 +111,12 @@ network:
       where: Where
       isolates: Concurrency
       report: Report
-      cluster_where: mutacomp sends groups of tests to idle devices. Each isolate runs the tests with python3.
+      cluster_where: The --backend=mutacomp option selects your Compute cluster. The --python=python3 option sets the interpreter for the tests.
       local_where: pytest loads throngtest automatically. Locally, it runs tests in copies of the working directory.
       concurrency: Up to two isolates run at once. A suite of 12 independent tests splits into two groups of six.
       output: All checks passed. If one fails, pytest shows which test failed and why.
-      local_info: Run locally without Compute.
-      cluster_info: connects your cluster.
+      local_info: Tests run on this computer without Compute.
+      cluster_info: sends tests to idle devices in your cluster.
 control:
   index: RESOURCE LIMITS
   heading: Compute
