@@ -21,24 +21,17 @@ export function initComputeChoice(root, motion) {
   };
   const picks = choice.querySelectorAll('[data-pick]');
   const switches = dock.querySelectorAll('[data-audience]');
-  const steps = root.querySelectorAll('.compute-step');
   let selected;
   let transition;
 
   // Without JavaScript the static team description and both price lists stay available.
   pricing.hidden = team.hidden = true;
   choice.hidden = false;
-  numberSections();
 
   // Make the number part of the link's accessible name and selectable text.
-  function numberSections() {
-    let position = 0;
-    for (const step of steps) {
-      if (step.closest('[hidden]')) continue;
-      const number = String(++position).padStart(2, '0');
-      if (step.textContent !== number) step.textContent = number;
-    }
-  }
+  root.querySelectorAll('.compute-step').forEach((step, index) => {
+    step.textContent = String(index + 1).padStart(2, '0');
+  });
 
   const headerBottom = () => Math.max(0, header?.getBoundingClientRect().bottom || 0);
   const clearance = () => headerBottom() + 22;
@@ -116,7 +109,6 @@ export function initComputeChoice(root, motion) {
     team.hidden = office.hidden = type !== 'organization';
     pricing.hidden = dock.hidden = outline.hidden = false;
     pricingLink.setAttribute('href', '#pricing-' + type);
-    numberSections();
     root.dispatchEvent(new CustomEvent('compute:pool', { detail: type }));
     layoutChoice();
   }

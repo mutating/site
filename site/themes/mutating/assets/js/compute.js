@@ -72,16 +72,13 @@ import { initComputePython } from "./compute-python.js";
   }
 
   const pricing = root.querySelector('[data-pricing]');
-  const annualHints = [...pricing.querySelectorAll('[data-annual-hint]')].map((element) => {
+  const annualHints = pricing.querySelectorAll('[data-annual-hint]');
+  annualHints.forEach((element) => {
     const price = element.previousElementSibling.querySelector('[data-price]');
     const savings = Number(price.dataset.monthly) * 12 - Number(price.dataset.yearly);
-    return {
-      element,
-      monthly: element.textContent,
-      yearly: savings > 0
-        ? pricing.dataset.yearlySavings.replace('%s', dollars.format(savings).replace(/\.00$/, ''))
-        : '',
-    };
+    element.textContent = savings > 0
+      ? pricing.dataset.yearlySavings.replace('%s', dollars.format(savings).replace(/\.00$/, ''))
+      : '';
   });
   const copyElements = [...pricing.querySelectorAll('[data-pricing-copy]')];
   const audienceCopy = {
@@ -108,8 +105,8 @@ import { initComputePython } from "./compute-python.js";
         price.nextElementSibling.textContent = period === 'yearly' ? pricing.dataset.year : pricing.dataset.month;
       }
     });
-    annualHints.forEach(({ element, monthly, yearly }) => {
-      element.textContent = period === 'yearly' ? yearly : monthly;
+    annualHints.forEach((element) => {
+      element.hidden = period !== 'yearly';
     });
     pricing.querySelector('[data-billing-status]').textContent = period === 'yearly'
       ? pricing.dataset.yearlyStatus : pricing.dataset.monthlyStatus;

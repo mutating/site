@@ -1,1 +1,1 @@
-<a class="section-index" href="#{{ .id }}"><span class="compute-step"></span> / {{ .label }}</a>
+<a class="section-index" href="#{{ .id }}">{{ if not .unnumbered }}<span class="compute-step"></span> / {{ end }}{{ .label }}</a>

@@ -196,7 +196,6 @@ pricing:
     heading: Organization pricing.
     emphasis: Per connected device.
     description: Every connected organization device is billed, including the first two.
-    extra: For organizations of up to %d people, each device costs $%s per month or $%s for a full year paid upfront.
   period: Choose a billing period
   monthly: Monthly
   yearly: Yearly
@@ -206,7 +205,6 @@ pricing:
   billing_yearly: Billed for the full year
   free: Always free
   action: Sign up on the platform
-  extra: 'Extra devices: $1/month or $10/year each. The 2 free devices do not apply to organizations.'
   yearly_hint: or $%s / year
   yearly_savings: Save %s per year
   plans:

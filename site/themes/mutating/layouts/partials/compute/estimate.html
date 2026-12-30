@@ -7,7 +7,7 @@
 {{- with .estimate }}
 <section class="compute-section section-shell compute-example compute-example__pair compute-ledger" id="calculator" aria-labelledby="calculator-title" data-unit="{{ $unit.monthly }}" hidden>
   <div>
-    {{ partial "compute/section-index.html" (dict "id" "calculator" "label" .index) }}
+    {{ partial "compute/section-index.html" (dict "id" "calculator" "label" .index "unnumbered" true) }}
     <h2 class="section-heading" id="calculator-title">{{ .heading }}</h2>
     <p class="compute-example__text">{{ .intro }}</p>
     <div class="compute-ledger__choices" role="group" aria-label="{{ .group }}">
