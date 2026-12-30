@@ -8,15 +8,14 @@ import os
 import secrets
 import subprocess
 import tempfile
-import time
 from pathlib import Path
 
-from intra_server.auth import LOGIN, PASSWORDS, Store, auth_path, authenticator, counter
+from intra_server.auth import LOGIN, PASSWORDS, Store, auth_path, authenticator
 
 PLAYBOOK = Path(__file__).resolve().parents[2] / "infra/playbooks/intra-admin.yml"
 
 
-def enroll(login, directory):
+def prepare_enrollment(login, directory):
     import qrcode
     from qrcode.image.svg import SvgPathFillImage
 
@@ -30,12 +29,18 @@ def enroll(login, directory):
     image = directory / "intra.svg"
     qrcode.make(uri, image_factory=SvgPathFillImage).save(str(image))
     print(f"Откройте локально {image.as_uri()} и сканируйте QR-код в приложении-аутентификаторе.")
-    code = getpass.getpass("Введите шестизначный код из приложения: ")
-    image.unlink()
-    step = counter(seed, code.strip(), int(time.time()))
-    if step is None:
-        raise SystemExit("Код не подошёл. Учётная запись не изменена.")
-    return {"hash": PASSWORDS.hash(password), "seed": base64.b64encode(seed).decode(), "step": step}
+    print("Дождитесь запроса кода в терминале.", flush=True)
+    return {"hash": PASSWORDS.hash(password), "seed": base64.b64encode(seed).decode()}
+
+
+def enroll_local(store, login, data):
+    for attempt in range(3):
+        if attempt:
+            print("Код не подошёл. Дождитесь следующего кода для этого же QR.")
+        code = getpass.getpass("Введите шестизначный код из приложения: ")
+        if store.enroll(login, data["hash"], base64.b64decode(data["seed"]), code):
+            return
+    raise SystemExit("Учётная запись не изменена.")
 
 
 def main():
@@ -52,13 +57,11 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="intra-") as tmp:
         directory = Path(tmp)
-        data = enroll(args.login, directory) if args.action == "set" else None
+        data = prepare_enrollment(args.login, directory) if args.action == "set" else {}
         if args.local:
             store = Store(auth_path())
             if data:
-                store.set_admin(
-                    args.login, data["hash"], base64.b64decode(data["seed"]), data["step"]
-                )
+                enroll_local(store, args.login, data)
             else:
                 store.revoke(args.login)
         else:

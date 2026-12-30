@@ -89,6 +89,17 @@ class Store:
             db.execute("PRAGMA foreign_keys=ON")
             yield db
 
+    def enroll(self, login, password_hash, seed, code):
+        """Check against the login server's clock before replacing any account."""
+        code = "".join(code.split())
+        if not re.fullmatch(r"[0-9]{6}", code):
+            return False
+        step = counter(seed, code, int(time.time()))
+        if step is None:
+            return False
+        self.set_admin(login, password_hash, seed, step)
+        return True
+
     def set_admin(self, login, password_hash, seed, last_step):
         if not LOGIN.fullmatch(login) or len(seed) != 20:
             raise ValueError("Invalid account")
@@ -160,6 +171,8 @@ if __name__ == "__main__":
     store = Store(auth_path())
     if args.action == "set":
         data = json.load(sys.stdin)
-        store.set_admin(args.login, data["hash"], base64.b64decode(data["seed"]), data["step"])
+        if not store.enroll(args.login, data["hash"], base64.b64decode(data["seed"]), data["code"]):
+            # Only a rejected code is retryable by the enrollment playbook.
+            sys.exit(3)
     else:
         store.revoke(args.login)

@@ -3,22 +3,31 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import func, or_, select
 
-from throng_api.models import Computer, ComputerOwnership, TariffPlan, TariffPlanType, User
+from throng_api.models import (
+    Computer,
+    ComputerOwnership,
+    TariffPlan,
+    TariffPlanType,
+    User,
+    visible_uuid,
+)
 
 from .catalogue import ACCOUNT_COUNT, PLANS, TYPES, catalogue, plan_data, type_data
 from .inputs import PlanInput, TypeInput
 
 router = APIRouter(prefix="/api")
 logger = logging.getLogger("uvicorn.error")
+USER_COUNT = select(func.count()).select_from(User)
+USERS_PER_PAGE = 10
 
 
 @router.get("/dashboard")
 async def dashboard(request: Request):
     async with request.app.state.db.read(snapshot=True) as session:
-        users = await session.scalar(select(func.count()).select_from(User))
+        users = await session.scalar(USER_COUNT)
         # Token registrations can belong to a pool without connected_user_id.
         # Conversely, users may leave a computer connected after removing its pool.
         pool = select(ComputerOwnership.id).where(ComputerOwnership.computer_id == Computer.id)
@@ -31,6 +40,28 @@ async def dashboard(request: Request):
             )
         )
         return {"users": users, "computers": computers}
+
+
+@router.get("/users")
+async def users(request: Request, page: int = Query(1, ge=1)):
+    async with request.app.state.db.read(snapshot=True) as session:
+        total = await session.scalar(USER_COUNT)
+        last_page = max(1, (total + USERS_PER_PAGE - 1) // USERS_PER_PAGE)
+        page = min(page, last_page)
+        rows = await session.execute(
+            select(
+                User.id, User.first_name, User.last_name, User.nickname, User.email, User.created_at
+            )
+            .order_by(User.created_at.desc(), User.id)
+            .limit(USERS_PER_PAGE)
+            .offset((page - 1) * USERS_PER_PAGE)
+        )
+        return {
+            "page": page,
+            "page_size": USERS_PER_PAGE,
+            "total": total,
+            "items": [{**user, "id": visible_uuid(user["id"])} for user in rows.mappings()],
+        }
 
 
 @router.get("/tariffs")

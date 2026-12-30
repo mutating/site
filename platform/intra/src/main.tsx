@@ -1,17 +1,24 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Button, Header, SquareButton, ThemeProvider } from "@mutating/ui/react";
+import { Header, SquareButton, ThemeProvider } from "@mutating/ui/react";
 import "@mutating/ui/styles.css";
 import "./shell.css";
 import { ApiError, request } from "./api";
+import { Failure } from "./Failure";
 import { Icon } from "./icons";
 import { Tariffs } from "./Tariffs";
+import { Users } from "./Users";
 import { Login } from "./Login";
 
 type Metrics = { users: number; computers: number };
-const tariffs = location.pathname === "/tariffs";
-const page = tariffs ? "Тарифы" : "Обзор";
-document.title = page + " — Intra";
+const sections = [
+  { href: "/", title: "Обзор", icon: "dashboard", component: Dashboard },
+  { href: "/users", title: "Пользователи", icon: "users", component: Users },
+  { href: "/tariffs", title: "Тарифы", icon: "tariffs", component: Tariffs },
+] as const;
+const current = sections.find(section => section.href === location.pathname) ?? sections[0];
+const Page = current.component;
+document.title = current.title + " — Intra";
 
 function Dashboard() {
   const [data, setData] = useState<Metrics>();
@@ -24,23 +31,16 @@ function Dashboard() {
     <div className="heading"><h1>Обзор</h1></div>
     {error ? <Failure message={error} /> : !data ? <p role="status">Загрузка…</p> :
       <div className="metrics">
-        <section className="metric tmc-surface">
-          <h2><Icon name="users" size={25} />Пользователи платформы</h2>
+        <a className="metric tmc-surface" href="/users">
+          <h2><Icon name="users" size={25} />Пользователи платформы<Icon name="chevron" /></h2>
           <strong>{data.users.toLocaleString("ru-RU")}</strong>
-        </section>
+        </a>
         <section className="metric tmc-surface">
           <h2><Icon name="devices" size={25} />Устройства Compute</h2>
           <strong>{data.computers.toLocaleString("ru-RU")}</strong>
         </section>
       </div>}
   </>;
-}
-
-function Failure({ message }: { message: string }) {
-  return <div className="stack">
-    <p role="alert" className="error">{message}</p>
-    <div><Button size="compact" variant="secondary" onClick={() => location.reload()}>Повторить</Button></div>
-  </div>;
 }
 
 function App() {
@@ -89,13 +89,15 @@ function App() {
         <aside className="sidebar">
           <p className="tmc-eyebrow">Intra</p>
           <nav aria-label="Разделы Intra">
-            <a href="/" aria-current={!tariffs ? "page" : undefined}><Icon name="dashboard"/>Обзор</a>
-            <a href="/tariffs" aria-current={tariffs ? "page" : undefined}><Icon name="tariffs"/>Тарифы</a>
+            {sections.map(section => <a key={section.href} href={section.href}
+              aria-current={section === current ? "page" : undefined}>
+              <Icon name={section.icon} />{section.title}
+            </a>)}
           </nav>
         </aside>
         <main>
           {error && <p role="alert" className="error">{error}</p>}
-          {tariffs ? <Tariffs /> : <Dashboard />}
+          <Page />
         </main>
       </div>}
   </>;

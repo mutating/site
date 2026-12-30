@@ -1,5 +1,6 @@
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import pytest
 from intra_server.auth import PASSWORDS
@@ -12,7 +13,7 @@ pytestmark = pytest.mark.anyio
 async def test_separate_auth_and_origin_checks(anonymous, credentials, intra):
     client = anonymous
     client.cookies.set("tmc_session", secrets.token_urlsafe())
-    for path in ("dashboard", "tariffs", "session"):
+    for path in ("dashboard", "users", "tariffs", "session"):
         response = await client.get("/api/" + path)
         assert response.status_code == 401
         assert response.headers["cache-control"] == "no-store"
@@ -88,3 +89,42 @@ async def test_dashboard(client, intra):
             if pooled:
                 session.add(ComputerOwnership(computer_id=computer.id, user_id=owner.id))
     assert (await client.get("/api/dashboard")).json() == {"users": 1, "computers": 3}
+
+
+async def test_platform_users(client, intra):
+    assert (await client.get("/api/users")).json() == {
+        "items": [],
+        "page": 1,
+        "page_size": 10,
+        "total": 0,
+    }
+    for invalid in ("0", "-1", "abc"):
+        assert (await client.get("/api/users?page=" + invalid)).status_code == 422
+
+    # Equal timestamps on the page boundary must still give a stable ordering.
+    created = datetime(2026, 1, 1, tzinfo=UTC)
+    async with intra.state.db.write() as session:
+        for i in range(12):
+            session.add(
+                User(
+                    id=str(UUID(int=i + 1)),
+                    email=f"user{i}@example.org",
+                    first_name="Анна",
+                    last_name="Иванова",
+                    nickname="anna" if i == 11 else None,
+                    password_hash="unused",
+                    created_at=created + timedelta(days=i == 11),
+                )
+            )
+
+    first = (await client.get("/api/users")).json()
+    second = (await client.get("/api/users?page=2")).json()
+    assert first["total"] == second["total"] == (await client.get("/api/dashboard")).json()["users"]
+    assert first["page"] == 1 and len(first["items"]) == 10
+    assert second["page"] == 2 and len(second["items"]) == 2
+    assert (await client.get("/api/users?page=999")).json() == second
+    records = first["items"] + second["items"]
+    assert [user["email"] for user in records] == [f"user{i}@example.org" for i in [11, *range(11)]]
+    assert set(records[0]) == {"id", "email", "first_name", "last_name", "nickname", "created_at"}
+    assert records[0]["nickname"] == "anna" and records[1]["nickname"] is None
+    assert datetime.fromisoformat(records[0]["created_at"]) == created + timedelta(days=1)

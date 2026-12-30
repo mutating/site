@@ -1,0 +1,46 @@
+.user-directory {
+  --avatar: 36px;
+  --gap: 12px;
+  --active-ink: var(--accent);
+  padding-inline: clamp(16px, 2vw, 26px);
+}
+.user-directory table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.user-directory tr { border-bottom: 1px solid var(--line); }
+.user-directory :is(td, th) { text-align: inherit; padding: 12px 16px 12px 0; }
+.user-directory :is(td, th):last-child { width: 145px; padding-right: 0; text-align: right; }
+.user-directory thead th { padding-block: 16px; font-size: 13px; color: var(--ink-muted); font-weight: 550; }
+.user-profile { display: flex; align-items: center; gap: var(--gap); font-weight: 620; }
+.user-initials {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--avatar);
+  height: var(--avatar);
+  background: var(--hot-pale);
+  color: var(--accent);
+  border-radius: 50%;
+  font-size: 13px;
+}
+.user-profile small { display: block; font-weight: 450; font-size: 13px; color: var(--ink-muted); }
+.user-date-label { display: none; }
+.user-directory time { font-variant-numeric: tabular-nums; }
+.user-directory .tmc-pagination-bar { font-size: 13px; }
+@media (max-width: 640px) {
+  .user-directory thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .user-directory tr { display: grid; gap: 3px; padding-block: 16px; }
+  .user-directory :is(td, th) { padding: 0; }
+  .user-directory td, .user-directory td:last-child {
+    padding-left: calc(var(--avatar) + var(--gap));
+    text-align: left;
+    width: auto;
+  }
+  .user-directory td:last-child { color: var(--ink-muted); font-size: 13px; }
+  .user-date-label { display: inline; }
+}

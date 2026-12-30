@@ -127,6 +127,7 @@ def create_app(*, settings=None, origin=None, auth_db=None, dist=DIST):
     app.mount("/assets", StaticFiles(directory=dist / "assets", check_dir=False))
 
     @app.get("/")
+    @app.get("/users")
     @app.get("/tariffs")
     def index():
         return FileResponse(dist / "index.html")

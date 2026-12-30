@@ -1,0 +1,39 @@
+---
+- name: Apply one account change
+  when: not (intra_applied | default(false))
+  block:
+    - name: Подтверждение привязки Intra
+      ansible.builtin.pause:
+        prompt: >-
+          {{ 'Введите шестизначный код из приложения' if intra_attempt == 1
+             else 'Код не подошёл. Введите следующий код для того же QR' }}
+        echo: false
+      when: intra_action == 'set'
+      register: intra_confirmation
+      no_log: true
+
+    - name: Verify the code and update the private store
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - throng
+          - --
+          - /opt/mutating/current/platform/api/.venv/bin/python
+          - -I
+          - /usr/local/lib/mutating/intra_auth.py
+          - "{{ intra_action }}"
+          - "{{ intra_login }}"
+        stdin: >-
+          {{ lookup('ansible.builtin.file', intra_enrollment_file) | from_json
+             | combine({'code': intra_confirmation.user_input | default('')}) | to_json }}
+      environment:
+        INTRA_AUTH_DB: /var/lib/throng/intra/auth.db
+      register: intra_result
+      changed_when: intra_result.rc == 0
+      failed_when: intra_result.rc != 0 and (intra_action != 'set' or intra_result.rc != 3)
+      no_log: true
+
+    - name: Stop prompting after success
+      ansible.builtin.set_fact:
+        intra_applied: "{{ intra_result.rc == 0 }}"

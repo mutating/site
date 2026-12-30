@@ -1,5 +1,5 @@
 ---
-# Invoked by platform/intra/admin.py with one verified, temporary enrollment.
+# Invoked by platform/intra/admin.py. Verify the code on the login server.
 - name: Enroll, replace or revoke a single Intra administrator
   hosts: all
   gather_facts: false
@@ -20,19 +20,13 @@
         owner: root
         mode: '0644'
 
-    - name: Apply the enrollment to the private store and revoke previous sessions
-      ansible.builtin.command:
-        argv:
-          - runuser
-          - -u
-          - throng
-          - --
-          - /opt/mutating/current/platform/api/.venv/bin/python
-          - -I
-          - /usr/local/lib/mutating/intra_auth.py
-          - "{{ intra_action }}"
-          - "{{ intra_login }}"
-        stdin: "{{ lookup('ansible.builtin.file', intra_enrollment_file) }}"
-      environment:
-        INTRA_AUTH_DB: /var/lib/throng/intra/auth.db
-      no_log: true
+    - name: Allow up to three codes for the same enrollment
+      ansible.builtin.include_tasks: tasks/apply-intra-admin.yml
+      loop: "{{ [1, 2, 3] if intra_action == 'set' else [1] }}"
+      loop_control:
+        loop_var: intra_attempt
+
+    - name: Confirm that the account change was applied
+      ansible.builtin.assert:
+        that: intra_applied
+        fail_msg: "Код не подошёл. Учётная запись не изменена. Проверьте время на устройстве с аутентификатором."
