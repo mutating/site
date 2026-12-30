@@ -386,6 +386,144 @@ def test_compute_globe_repeated_presses_deepen_the_same_imprint(driver: DriverFa
     page.mouse.up()
 
 
+def test_compute_globe_sand_settles_under_a_stationary_press(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "A")
+    page.mouse.move(*original)
+    page.mouse.down()
+    page.clock.fast_forward(1500)
+    depth = original[1] - _pin_center(page, "A")[1]
+    page.clock.fast_forward(4500)
+    settled = original[1] - _pin_center(page, "A")[1]
+    page.clock.fast_forward(20000)
+    final = original[1] - _pin_center(page, "A")[1]
+    page.mouse.up()
+    assert 1.1 * depth < settled < final < 1.3 * depth
+
+
+def test_compute_globe_drag_piles_sand_ahead_of_the_finger(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    cx, cy = grip["x"] + radius, grip["y"] + radius
+
+    def pin_radius() -> float:
+        x, y = _pin_center(page, "E")
+        return math.hypot(x - cx, y - cy)
+
+    # Place E on the left bank. Retrace the same path so that only the
+    # direction and speed of the stroke change between measurements.
+    x, y = _pin_center(page, "E")
+    left, right = x - .165 * radius, x + .165 * radius
+
+    def sweep(start: float, end: float, intervals: list[int]) -> float:
+        for step, ms in enumerate(intervals, 1):
+            page.clock.fast_forward(ms)
+            page.mouse.move(start + (end - start) * step / len(intervals), y)
+        page.clock.run_for(32)
+        return pin_radius()
+
+    initial = pin_radius()
+    page.mouse.move(right, y)
+    page.mouse.down()
+    # Flick immediately, before the finger has pressed a full hollow.
+    fast = sweep(right, left, [12] * 6)
+    trailing = sweep(left, right, [12] * 6) / initial - 1
+    slow = sweep(right, left, [185] * 6)
+    sweep(left, right, [12] * 6)
+    slowing = sweep(right, left, [12, 12, 12, 56, 110, 150])
+    page.mouse.up()
+
+    # Stop the spin elsewhere and measure the unmarked surface at the new angle.
+    page.mouse.move(cx + .45 * radius, cy + .15 * radius)
+    page.mouse.down()
+    page.clock.fast_forward(1000)
+    assert pin_radius() == pytest.approx(slowing, abs=.15)
+    page.clock.fast_forward(19500)
+    healed = pin_radius()
+    page.mouse.up()
+    assert trailing < slow / healed - 1
+    assert fast / healed - 1 > .05
+    assert fast - healed > 2.5 * (slow - healed)
+    assert slowing - healed > .6 * (fast - healed)
+
+
+def test_compute_globe_right_click_pinches_once_without_dragging(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    start, other = _pin_center(page, "A"), _pin_center(page, "E")
+    page.evaluate("""() => {
+        window.menus = [];
+        window.addEventListener("contextmenu", event => window.menus.push(event.defaultPrevented));
+    }""")
+    page.mouse.move(*start)
+    page.mouse.down(button="right")
+    page.clock.run_for(32)
+    peak = _pin_center(page, "A")
+    assert peak[1] > start[1] + 5
+    page.mouse.move(*other, steps=6)
+    page.clock.fast_forward(1200)
+    assert _pin_center(page, "A") == pytest.approx(peak, abs=.1)
+    assert _pin_center(page, "E") == pytest.approx(other, abs=.1)
+    page.mouse.up(button="right")
+
+    # Repeat at the original point and then at the visible summit.
+    for point in (start, None):
+        page.mouse.move(*(point or peak))
+        page.mouse.down(button="right")
+        page.clock.run_for(32)
+        higher = _pin_center(page, "A")
+        assert higher[1] > peak[1] + 1
+        peak = higher
+        page.mouse.up(button="right")
+    page.mouse.click(30, 30, button="right")
+    assert page.evaluate("window.menus") == [True, True, True, False]
+
+
+def test_compute_globe_pinches_draw_from_the_rim_and_combine(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    grip = page.locator("[data-globe-grip]").bounding_box()
+    assert grip
+    radius = grip["width"] / 2
+    x, y = _pin_center(page, "E")
+
+    def pinch(offset: float) -> float:
+        page.mouse.move(x + offset * radius, y)
+        page.mouse.down(button="right")
+        page.clock.run_for(32)
+        page.mouse.up(button="right")
+        return _pin_center(page, "E")[1]
+
+    # E is above the equator. A dip on the rim moves it down on screen.
+    assert pinch(.14) > y + .7
+    page.mouse.move(*_pin_center(page, "A"))
+    page.mouse.down()
+    page.clock.fast_forward(20000)
+    page.mouse.up()
+    assert _pin_center(page, "E") == pytest.approx((x, y), abs=.1)
+    first = pinch(.045)
+    assert first < y - 2
+    assert pinch(-.045) < first - 1
+
+
+def test_compute_globe_pinches_the_visible_floor_of_a_dent(driver: DriverFactory) -> None:
+    page = _globe_with_manual_clock(driver)
+    original = _pin_center(page, "E")
+    page.mouse.move(*original)
+    for _ in range(3):
+        page.mouse.down()
+        page.clock.fast_forward(1450)
+        page.mouse.up()
+    floor = _pin_center(page, "E")
+    assert floor[1] > original[1] + 10
+    page.mouse.move(*floor)
+    page.mouse.down(button="right")
+    page.clock.run_for(32)
+    lifted = _pin_center(page, "E")
+    page.mouse.up(button="right")
+    assert original[1] < lifted[1] < floor[1] - 5
+
+
 def test_compute_globe_keeps_a_vertical_touch_drag_from_scrolling_the_page(driver: DriverFactory) -> None:
     page = driver(
         initial_path="/products/compute/", viewport=(390, 844),

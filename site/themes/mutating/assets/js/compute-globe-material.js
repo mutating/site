@@ -11,14 +11,20 @@ function surfacePoint([x, y, z]) {
 }
 
 const PRINT_RADIUS = .245;
+const PINCH_RADIUS = .235;
 // Depth is measured in full presses on untouched sand.
 export const PRINT_DEPTH = .068;
 export const MAX_COMPACTION = 6;
+// Leave room for a hill at the silhouette inside the 84% diameter canvas.
+const MAX_RISE = 2.45;
 
-// A print stays in the same place on the turning mesh. Only store the
-// affected samples and their hollow and bank weights at full pressure.
+// Each affected point stores its index, bed weight, bank weight and height,
+// followed by the offset from the crest and the undisturbed rim height.
+const SAMPLE_STRIDE = 6;
 function imprintProfile(points, { center, trail }) {
   const samples = [];
+  // The pushed bank can spread beyond the normal rim.
+  const extent = trail[3] ? 2 : 1;
   for (let i = 0; i < points.length; i += 3) {
     const x = points[i], y = points[i + 1], z = points[i + 2];
     let dx = x - center[0], dy = y - center[1], dz = z - center[2];
@@ -28,17 +34,79 @@ function imprintProfile(points, { center, trail }) {
     dy -= t * trail[1];
     dz -= t * trail[2];
     let q = (1.16*dx*dx + .88*dy*dy + dz*dz) / (PRINT_RADIUS * PRINT_RADIUS);
-    if (q >= 1.1) continue;
+    if (q >= 1.1 * extent) continue;
     const clumps = Math.sin(16*x - 13*z) * Math.sin(19*y + 7*z);
     q *= 1 + .07 * clumps;
-    if (q >= 1) continue;
+    if (q >= extent) continue;
     // Both the height and the slope ease into the untouched sand. Broader
     // clumps keep the narrow highlight on the bank from breaking into facets.
     const bed = Math.max(0, 1 - q / .8);
-    const lip = 4*q*(1 - q);
-    samples.push(i / 3, bed**4 * (4 - 3*bed), lip**4, .21 + .035*clumps);
+    samples.push(i / 3, bed**4 * (4 - 3*bed), 0, 0, q - .5, .21 + .035*clumps);
+  }
+  // Measure the sweep from the middle of the whole groove so the bank
+  // changes height smoothly even where the straight sides join the ends.
+  const middle = center.map((v, i) => v + .5 * trail[i]);
+  const radius = PRINT_RADIUS + .5 * Math.hypot(trail[0], trail[1], trail[2]);
+  return { samples: new Float32Array(samples), middle, radius };
+}
+
+// Reuse the groove samples on direction changes. Pressure and healing
+// only scale the weights, so a resting bank needs no further shaping.
+function updateBank(points, profile, push) {
+  const { samples, middle, radius } = profile;
+  const [px, py, pz] = push;
+  for (let j = 0; j < samples.length; j += SAMPLE_STRIDE) {
+    const i = samples[j];
+    // Leave a low trailing edge and pile up a crescent ahead of the finger.
+    const forward = ((points[3*i] - middle[0])*px + (points[3*i + 1] - middle[1])*py
+      + (points[3*i + 2] - middle[2])*pz) / radius;
+    const sweep = Math.max(0, forward)**2;
+    const lift = sweep / (.7 + sweep);
+    // The inner wall stays steep while the loose sand spreads out
+    // on the far side of the crest. A stationary print stays symmetric.
+    const offset = samples[j + 4];
+    const slope = offset / (offset > 0 ? .5 + lift : .5);
+    const lip = Math.max(0, 1 - slope*slope);
+    samples[j + 2] = lip**4;
+    samples[j + 3] = samples[j + 5] * (1 + .7*forward + 10*lift);
+  }
+  // A quick swipe can sweep up a full bank before the bed settles.
+  profile.rimGain = 1 + .6 * Math.hypot(px, py, pz);
+  profile.push = push;
+}
+
+function pinchProfile(points, center) {
+  const samples = [];
+  for (let i = 0; i < points.length; i += 3) {
+    const dx = points[i] - center[0], dy = points[i + 1] - center[1], dz = points[i + 2] - center[2];
+    const q = (dx*dx + dy*dy + dz*dz) / (PINCH_RADIUS * PINCH_RADIUS);
+    if (q >= 1) continue;
+    // This radial profile integrates to zero over the cap. The central
+    // peak draws its sand from a shallow ring with a smooth outer edge.
+    samples.push(i / 3, (1 - q)**3 * (1 - 5*q));
   }
   return new Float32Array(samples);
+}
+
+function applyPinches(points, imprints, profiles, packing, lift) {
+  lift.fill(0);
+  for (const mark of imprints) {
+    if (!mark.pinch) continue;
+    let samples = profiles.get(mark.center);
+    if (!samples) {
+      samples = pinchProfile(points, mark.center);
+      profiles.set(mark.center, samples);
+    }
+    for (let j = 0; j < samples.length; j += 2) lift[samples[j]] += mark.amount * samples[j + 1];
+  }
+  // Sum neighbouring pinches before limiting the relief. A hollow has
+  // more room to rise, and the surrounding ring cannot dig indefinitely.
+  for (let i = 0; i < lift.length; i++) {
+    const delta = lift[i];
+    if (!delta) continue;
+    const room = delta > 0 ? MAX_RISE + packing[i] : Math.min(.85, MAX_COMPACTION - packing[i]);
+    packing[i] -= delta * room / Math.sqrt(room*room + delta*delta);
+  }
 }
 
 // Combine all live prints on the mesh so their count is independent of
@@ -51,17 +119,24 @@ function createSandField(points) {
     if (!imprints.length) return null;
     packing.fill(0);
     banks.fill(0);
+    let hasPinches = false;
     for (const mark of imprints) {
-      // Each print owns a unique trail, replaced only as its groove grows.
-      let samples = profiles.get(mark.trail);
-      if (!samples) {
-        samples = imprintProfile(points, mark);
-        profiles.set(mark.trail, samples);
+      if (mark.pinch) {
+        hasPinches = true;
+        continue;
       }
+      // Each print owns a unique trail, replaced only as its groove grows.
+      let profile = profiles.get(mark.trail);
+      if (!profile) {
+        profile = imprintProfile(points, mark);
+        profiles.set(mark.trail, profile);
+      }
+      if (profile.push !== mark.push) updateBank(points, profile, mark.push);
+      const { samples } = profile;
       // Repeated presses can deepen the bed after the rim has formed.
       const pressure = mark.amount / MAX_COMPACTION;
-      const rim = Math.min(1, mark.amount);
-      for (let j = 0; j < samples.length; j += 4) {
+      const rim = Math.min(1, mark.amount * profile.rimGain);
+      for (let j = 0; j < samples.length; j += SAMPLE_STRIDE) {
         const i = samples[j];
         // Compact only the remaining loose sand, blending intersecting
         // prints without a sharp crease where their heights match.
@@ -70,6 +145,8 @@ function createSandField(points) {
       }
     }
     for (let i = 0; i < packing.length; i++) packing[i] -= banks[i] * Math.max(0, 1 - packing[i]);
+    // Reuse the bank buffer once the ordinary prints are complete.
+    if (hasPinches) applyPinches(points, imprints, profiles, packing, banks);
     return packing;
   };
 }
@@ -96,6 +173,7 @@ function createProjection(points) {
 // R-Y and B-Y encode the local slopes so lighting follows the turning map.
 const SAND = {
   polarFade: .042,
+  loose: -.3,
   saturation: 2,
   occlusion: .3,
   key: [-.405, -.828, .388],
@@ -155,17 +233,18 @@ const FRAGMENT_SHADER = `
     // The atlas has no unique tangent direction at a pole. Keep the grain
     // and the imprint normal there, fading only the atlas relief.
     vec2 slope = (texel.rb - sand) * smoothstep(0., ${SAND.polarFade}, vUV.z);
-    // Once the grains are packed, deeper walls block more light without
-    // changing the grain contrast or the colour of wet sand any further.
-    float packedSand = min(vPacking, float(${SAND.saturation}));
-    float visibility = 1. / (1. + ${SAND.occlusion} * (vPacking - packedSand));
+    // Keep the same grain and pigment on high banks. Only deeper hollows
+    // keep getting darker as their walls block more light.
+    float packedSand = clamp(vPacking, ${SAND.loose}, float(${SAND.saturation}));
+    float visibility = 1. / (1. + ${SAND.occlusion} * max(0., vPacking - packedSand));
     vec3 pigment = vec3(${SAND.base}) + vec3(${SAND.grain}) * (sand - .5) * (1. - .48*packedSand);
 
     // Broad diffuse key, warm bounced light below and a soft grazing edge.
     vec3 n = normalize(vNormal);
     float light = smoothstep(-.79, 1.08, dot(n, vec3(${SAND.key})));
     float bounce = smoothstep(.20, 1., .62*n.x + .78*n.y);
-    float rim = 1. - clamp(n.z, 0., 1.);
+    // The bank shields its outer slope from bounced light.
+    float rim = (1. - clamp(n.z, 0., 1.)) * (1. - .75*smoothstep(.25, .85, -vPacking));
     vec3 fill = vec3(${SAND.bounce})*bounce*rim + vec3(${SAND.edge})*rim*rim*rim;
     fill += vec3(${SAND.sky})*max(0., -n.y);
     float sheen = smoothstep(.73, 1., dot(n, vec3(${SAND.softDirection})));

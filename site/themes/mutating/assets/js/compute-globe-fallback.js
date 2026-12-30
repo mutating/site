@@ -20,7 +20,7 @@ function lightVertex(vertex, point, along, across, material) {
   z /= length;
   const { key, bounce, edge, sky, softDirection, softLight } = material;
   vertex.light = smooth(-.79, 1.08, dot(key, x, y, z));
-  const rim = 1 - Math.max(0, z);
+  const rim = (1 - Math.max(0, z)) * (1 - .75*smooth(.25, .85, -vertex.packing));
   const lower = smooth(.20, 1, .62*x + .78*y) * rim;
   const grazing = rim*rim*rim;
   const upper = Math.max(0, -y);
@@ -63,7 +63,7 @@ function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
   const footprint = levels[0].width * levels[0].height * uvArea / area;
   const level = Math.max(0, Math.min(levels.length - 1, Math.round(.5 * Math.log2(footprint))));
   const { data, width, height } = levels[level];
-  const { base, grain, reliefTint, shadow, damp, saturation, occlusion } = material;
+  const { base, grain, reliefTint, shadow, damp, loose, saturation, occlusion } = material;
   // Texture coordinates, lighting coordinates, and compaction vary linearly within a triangle.
   const bStep = cy / area, cStep = -by / area;
   const zStep = (b.z - a.z) * bStep + (c.z - a.z) * cStep;
@@ -114,8 +114,8 @@ function paintTriangle(a, b, c, pixels, depth, size, levels, material) {
       const texG = sampleChannel(data, src + 1, width*4, s, t);
       const texB = sampleChannel(data, src + 2, width*4, s, t);
       const sand = .299*texR + .587*texG + .114*texB;
-      const packedSand = Math.min(packing, saturation);
-      const brightness = 255 / (1 + occlusion * (packing - packedSand));
+      const packedSand = Math.max(loose, Math.min(packing, saturation));
+      const brightness = 255 / (1 + occlusion * Math.max(0, packing - packedSand));
       const variation = (sand - .5) * (1 - .48*packedSand);
       const slope = (texR - sand)*lightU + (texB - sand)*lightV;
       const pigmentR = (base[0] + grain[0]*variation) * (light + shadow[0]*(1 - light));
