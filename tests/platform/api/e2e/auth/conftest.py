@@ -181,6 +181,14 @@ def api_requests(
             "manage",
             {"json": {"user_id": user["id"], "name": "API client", "scopes": ["read"]}},
         ),
+        ("GET", "/v1/payment-accounts", "read", {}),
+        ("GET", "/v1/tariffs", "read", {}),
+        (
+            "PUT",
+            "/v1/tariffs/{plan_id}/selection",
+            "manage",
+            {"json": {"variation": "subscription", "option_key": "none"}},
+        ),
         ("GET", "/v1/organization-directory", "read", {}),
         ("GET", "/v1/github/status", "read", {}),
         ("POST", "/v1/github/authorize", "manage", {}),
@@ -526,6 +534,7 @@ def api_requests(
     identifiers["token"] = "inv_" + "x" * 43
     identifiers["diagnostic_id"] = str(uuid4())
     identifiers["installation_id"] = 123
+    identifiers["plan_id"] = str(uuid4())
     identifiers["route_id"] = str(uuid4())
     identifiers["repository_id"] = 42
     requests.extend(
