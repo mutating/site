@@ -3,7 +3,7 @@
   counter-reset: compute-step;
   --compute-branch-line: color-mix(in srgb, var(--hot) 24%, transparent);
 }
-.compute section[id] { counter-increment: compute-step; }
+.compute > .compute-section { counter-increment: compute-step; }
 .compute-step:empty::before { content: counter(compute-step, decimal-leading-zero); }
 .compute-choice > .section-index { margin-inline: auto; }
 .compute-office > .section-index { text-wrap: balance; }

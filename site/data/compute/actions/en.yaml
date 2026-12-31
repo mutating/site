@@ -96,8 +96,7 @@ compute:
   org: Up to %d employees, $%s per device per month. Contact us about pricing for larger organizations.
 energy:
   title: What about power?
-  why: Why Bonaire?
-  explanation: Electricity prices on the island are among the highest in the world.
+  explanation: We used the electricity rate on the island of Bonaire for this example. Electricity prices there are among the highest in the world.
   unit: per kWh
   provider: WEB Bonaire rate
   period: Homes and offices · January 1 to June 30, 2027
@@ -109,9 +108,10 @@ energy:
   off: My devices would be off without CI
   watts: Under load, W
   standby: At idle, W
-  measurements: Ubuntu measurements for the A5 range from 4.4–5.3 W at idle to 25.2–25.3 W under load. We use the largest difference.
-  pcs: For dedicated PCs
-  dedicated: They stay online all month. We add the idle hours of all PCs to their active hours.
+  measurements: CNX Software measured 4.4–5.3 W at idle and 25.2–25.3 W under load on a GEEKOM A5 running Ubuntu. We use the largest difference for this example.
+  dedicated: For dedicated CI PCs, we assume every machine stays on all month. We count both active and idle hours across all PCs.
+  own: On your own devices
+  pcs: On dedicated CI PCs
 messages:
   device: ["device","devices"]
   runner: ["runner","runners"]
@@ -127,14 +127,13 @@ messages:
   capacity: "%s min/month."
   free: "%s free"
   bundle: Bundle of %s
-  extra: Devices are already on. Only the extra power above idle counts.
-  full: Count full power draw during jobs.
-  watt: W
+  extra: Your devices are already on. Only the extra power above idle counts.
+  full: If your devices would be off without CI, we count their full power draw during jobs.
   savings: Monthly savings with Compute
   more: Extra cost with Compute per month
   equal: Same price
   shortage: Not enough pool time
-  cheaper: Even here, Compute saves %s a month compared with GitHub-hosted runners for this workload.
+  cheaper: Even at the Bonaire rate, Compute saves %s a month compared with GitHub-hosted runners for this workload.
   dearer: At the Bonaire rate, GitHub-hosted runners cost %s less per month for this workload.
-  same: At this rate, Compute and GitHub-hosted runners cost the same for this workload.
-  example: This lets you check how Compute compares even with expensive power.
+  same: At the Bonaire rate, Compute and GitHub-hosted runners cost the same for this workload.
+  example: The Bonaire rate lets you compare costs even when electricity is expensive.

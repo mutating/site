@@ -956,7 +956,9 @@ def test_compute_preserves_the_shell_and_fits_the_screen(
     expect(page.locator("h1")).to_contain_text(
         "суперкомпьютер" if language == "ru" else "supercomputer"
     )
-    expect(page.locator("#resources .compute-control__intro button")).to_have_count(0)
+    intro = page.locator("#resources .compute-control__intro")
+    expect(intro.locator("button")).to_have_count(1)
+    expect(intro.locator('p:last-of-type + [aria-controls="control-guide"]')).to_be_visible()
     expect(page.locator("[data-studio]")).to_be_enabled()
     expect(page.locator('.compute-download__button')).to_have_count(len(DOWNLOAD_BUNDLES))
     expect(page.locator('a.compute-download__button').first).to_be_visible()
@@ -979,6 +981,7 @@ def test_compute_prices_include_two_free_devices_and_use_full_year_totals(
     organization = page.locator('[data-plans="organization"]')
     expect(page.locator('#pricing-title')).to_contain_text("Device subscriptions.")
     expect(personal.locator('[data-price]')).to_have_text(["$0", "$1", "$4", "$7.50"])
+    expect(personal.locator('[data-annual-hint]:visible')).to_have_count(0)
     expect(personal.locator("h3")).to_have_text(["2 free devices", "Additional devices", "7 devices", "12 devices"])
     expect(personal.locator("h4")).to_have_text([
         "2 personal devices", "Each device after your first 2",
@@ -994,6 +997,7 @@ def test_compute_prices_include_two_free_devices_and_use_full_year_totals(
     expect(personal.locator('[data-annual-hint]')).to_have_text([
         "", "Save $2 per year", "Save $9 per year", "Save $15 per year",
     ])
+    expect(personal.locator('[data-annual-hint]').last).to_be_visible()
     expect(page.locator('[data-billing-status]')).to_contain_text("full year")
 
     page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior: 'instant'})")
@@ -1002,11 +1006,12 @@ def test_compute_prices_include_two_free_devices_and_use_full_year_totals(
     expect(personal).to_be_hidden()
     expect(page.locator('#pricing-title')).to_contain_text("Organization pricing.")
     expect(page.locator('[data-pricing-copy="description"]')).to_contain_text("Every connected organization device is billed")
-    expect(page.locator('[data-pricing-copy="extra"]')).to_contain_text("$3 per month or $30 for a full year paid upfront")
+    expect(page.locator('.compute-pricing__footer')).to_have_text("Sign up on the platform")
     expect(organization.locator("h3")).to_have_text(["Up to 500 people", "More than 500 people"])
     expect(organization.locator(".compute-plan__custom")).to_have_text("On request")
     expect(organization.locator('[data-price]')).to_have_text("$30")
     expect(organization.locator('[data-price-period]')).to_have_text("/ year")
+    expect(organization.locator('[data-annual-hint]')).to_be_visible()
     expect(organization.locator('[data-annual-hint]')).to_have_text("Save $6 per year")
     expect(organization.get_by_role("link", name="contact@mutating.tech")).to_have_attribute(
         "href", "mailto:contact@mutating.tech"
@@ -1014,14 +1019,13 @@ def test_compute_prices_include_two_free_devices_and_use_full_year_totals(
     page.get_by_role("button", name="Monthly", exact=True).click()
     expect(organization.locator('[data-price]')).to_have_text("$3")
     expect(organization.locator('[data-price-period]')).to_have_text("/ month")
-    expect(organization.locator('[data-annual-hint]')).to_have_text("or $30 / year")
+    expect(organization.locator('[data-annual-hint]')).to_be_hidden()
     page.get_by_role("button", name="For myself", exact=True).click()
     expect(page.locator('#pricing-title')).to_contain_text("Device subscriptions.")
-    expect(page.locator('[data-pricing-copy="extra"]')).to_contain_text("The 2 free devices do not apply to organizations")
+    expect(page.locator('.compute-pricing__footer')).to_have_text("Sign up on the platform")
+    expect(page.locator('.compute-pricing__footer .button')).to_be_visible()
     expect(personal.locator('[data-price]')).to_have_text(["$0", "$1", "$4", "$7.50"])
-    expect(personal.locator('[data-annual-hint]')).to_have_text([
-        "", "or $10 / year", "or $39 / year", "or $75 / year",
-    ])
+    expect(personal.locator('[data-annual-hint]:visible')).to_have_count(0)
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
@@ -1196,6 +1200,8 @@ def test_compute_keyboard_focus_survives_short_landscape_and_late_images(driver:
     page.evaluate("() => document.fonts.ready")
     page.locator("#resources .section-index").focus()
     page.keyboard.press("Tab")
+    expect(page.locator('[aria-controls="control-guide"]')).to_be_focused()
+    page.keyboard.press("Tab")
     stage = page.locator("[data-studio]")
     expect(stage).to_be_focused()
     page.evaluate("window.dispatchEvent(new Event('load'))")
@@ -1352,6 +1358,14 @@ def test_compute_network_switches_illustrations_only_on_activation(
             expect(network.locator(f"#network-{method} p")).to_have_count(2)
         title = network.locator(f"#network-{method} h3")
         expect(title).to_have_text(heading)
+        if method == "github":
+            label = network.locator(".compute-actions__bar svg").bounding_box()
+            close = network.locator("#network-github .compute-network__close").bounding_box()
+            text = title.bounding_box()
+            assert label["y"] - network.bounding_box()["y"] >= (24 if width == 1440 else 16)
+            assert label["y"] + label["height"] < text["y"]
+            assert close["x"] > text["x"] + text["width"]
+            assert close["y"] + close["height"] / 2 == pytest.approx(text["y"] + text["height"] / 2, abs=1)
         if width == 1440:
             assert abs(title.bounding_box()["y"] - guide.bounding_box()["y"]) <= 1
             assert abs(guide.bounding_box()["y"] - network.bounding_box()["y"] - guide_top) <= 1
@@ -1573,10 +1587,20 @@ def test_compute_actions_cost_breakdown_and_shared_power_price(driver: DriverFac
     card.locator('[data-open="all"]').click()
     dialog.locator('[data-view="all"] [data-open="energy"]').click()
     energy = dialog.locator('[data-view="energy"]')
+    expect(energy.locator("h4 + p")).to_contain_text("Бонайре")
+    expect(energy.locator(".compute-actions__line ~ .compute-actions__input")).to_have_count(0)
     expect(energy.locator('[data-result="power"]')).to_have_text("$16,30")
     expect(energy.locator('[data-result="comparison"]')).to_contain_text("$486,10")
     expect(energy.locator('a[href*="webbonaire.com"]')).to_be_visible()
     expect(energy).to_contain_text("с 1 января по 30 июня 2027")
+    subtraction = energy.locator("[data-idle-subtraction]")
+    off = energy.locator('[data-input="off"]')
+    expect(subtraction).to_be_visible()
+    off.check()
+    expect(subtraction).to_be_hidden()
+    expect(energy.locator('[data-result="power"]')).to_have_text("$19,74")
+    off.uncheck()
+    expect(subtraction).to_be_visible()
     watts = energy.locator('[data-input="watts"]')
     idle = energy.locator('[data-input="idle"]')
     watts.select_text()
@@ -1814,7 +1838,16 @@ def test_compute_downloads_open_localized_static_guides(driver, slug, language):
         expect(page.locator(".agent-stores")).to_have_count(0)
     expect(page.locator(".agent-steps > li")).to_have_count(len(local.get("steps", [])))
     expect(page.locator(".agent-section details")).to_have_count(len(local.get("faq", [])))
-    if slug == "windows":
+    if slug == "android-tv":
+        expect(page.locator(".agent-meta dd").first).to_contain_text("64")
+        expect(page.locator(".agent-meta dd").nth(1)).to_have_text("ARM64")
+        compatibility = page.locator(".agent-section details").first
+        compatibility.locator("summary").click()
+        expect(compatibility.locator("div")).to_be_visible()
+        expect(compatibility).to_contain_text("Xiaomi TV Box S")
+        expect(compatibility).to_contain_text("32-бит" if language == "ru" else "32-bit")
+        expect(compatibility).to_contain_text("64-битные гостевые ОС" if language == "ru" else "64-bit guest operating systems")
+    elif slug == "windows":
         expect(page.locator(".agent-steps")).to_contain_text("Выйти" if language == "ru" else "Quit")
         qemu = page.locator(".agent-section details").filter(has_text="qemu-img.exe")
         qemu.locator("summary").click()
@@ -1885,6 +1918,7 @@ def test_compute_content_and_all_prices_work_without_javascript(
         expect(page.locator("h1")).to_contain_text("supercomputer")
         expect(page.locator('[data-plans="personal"]')).to_be_visible()
         expect(page.locator('[data-plans="organization"]')).to_be_visible()
+        expect(page.locator('.compute-branch a.section-index .compute-step')).to_have_count(0)
         expect(page.locator('[data-plans="personal"] [data-annual-hint]')).to_have_text([
             "", "or $10 / year", "or $39 / year", "or $75 / year",
         ])
@@ -1925,9 +1959,26 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     total = page.locator("[data-fee-total]")
     page.locator('[data-pick="personal"]').click()
     expect(total).to_have_text(f"$7{separator}50")
+    devices = page.locator(".compute-ledger__seeds")
+    devices.scroll_into_view_if_needed()
+    expect(devices.locator(".is-lit img")).to_have_count(12)
+    assert devices.locator("img").evaluate_all("""async images => {
+        await Promise.all(images.map(image => image.decode()));
+        return new Set(images.map(image => image.currentSrc)).size;
+    }""") == 6
+    # Read the bars from the rendered shape, independently of SVG path minification.
+    widths = page.locator(".compute-receipt__barcode path").evaluate("""path => {
+        const { width, height } = path.ownerSVGElement.viewBox.baseVal;
+        const row = Array.from({ length: width }, (_, x) =>
+            path.isPointInFill(new DOMPoint(x + 0.5, height / 2)) ? "1" : "0"
+        ).join("");
+        return row.match(/1+/g).map(bar => bar.length);
+    }""")
+    assert widths == [5 if bit == "1" else 2 for byte in b"i love you" for bit in f"{byte:08b}"]
     for count, fee in [(2, "$0"), (7, "$4")]:
         page.locator(f'[data-devices="{count}"]').click()
-        expect(page.locator(".compute-ledger__seeds .is-lit")).to_have_count(count)
+        expect(devices.locator(".is-lit img")).to_have_count(count)
+        expect(devices.locator("span:not(.is-lit) img")).to_have_count(12 - count)
         expect(page.locator(".compute-receipt h3")).to_contain_text(str(count))
         expect(total).to_have_text(fee)
 
@@ -1968,7 +2019,13 @@ def test_compute_monthly_estimate_and_workday(driver: DriverFactory, language: s
     last = page.locator(".compute-faq__item").last
     expect(last.locator(".compute-faq__number")).to_have_text("10")
     last.locator("summary").click()
-    expect(last.locator(".compute-faq__answer")).to_be_visible()
+    answer = last.locator(".compute-faq__answer p").first
+    expect(answer).to_be_visible()
+    body_size = page.locator("#download .section-lede").evaluate("el => getComputedStyle(el).fontSize")
+    expect(answer).to_have_css("font-size", body_size)
+    assert answer.evaluate("el => el.getBoundingClientRect().right") == pytest.approx(
+        last.evaluate("el => el.getBoundingClientRect().right"), abs=1,
+    )
 
 
 def position_choice_bottom(page: Page, top: int) -> None:
@@ -2068,10 +2125,21 @@ def test_compute_pool_choice_separates_examples_and_rejoins_at_download(
         expect(page.locator(".compute-wire__glow")).to_be_hidden()
         if sections:
             assert_compute_branch_outline(page, resting=True)
+            plans = page.locator(".compute-plans:visible").bounding_box()
+            left = plans["x"]
+            assert left - page.locator("#pricing").bounding_box()["x"] >= 16
+            assert width - left - plans["width"] == pytest.approx(left, abs=1)
+            for section in sections:
+                heading = page.locator(f"#{section} .section-index").bounding_box()
+                assert heading["x"] == pytest.approx(left, abs=1)
+            for row in page.locator(".compute-office__floor:visible, .compute-pricing__footer").all():
+                box = row.bounding_box()
+                assert box["x"] == pytest.approx(left, abs=1)
+                assert box["width"] == pytest.approx(plans["width"], abs=1)
         else:
             expect(page.locator(".compute-branch__outline")).to_be_hidden()
             expect(page.locator(".compute-wire__line")).to_be_hidden()
-        expect(page.locator(".compute-faq__item")).to_have_count(10)
+        expect(page.locator(".compute-faq__number")).to_have_text([f"{i:02d}" for i in range(1, 11)])
         expect(page.locator(".compute-download__button")).to_have_count(len(DOWNLOAD_BUNDLES))
 
     assert_path()
@@ -2138,8 +2206,13 @@ def test_compute_section_links_match_home_and_restore_the_selected_pricing(
         assert all(style == home for style in others)
         titles = links.all_text_contents()
         assert len(titles) == len(targets)
-        for number, title in enumerate(titles, 1):
-            assert title.startswith(f"{number:02} / ")
+        number = 0
+        for target, title in zip(targets, titles):
+            if target in branch:
+                assert title and title[0].isalpha()
+            else:
+                number += 1
+                assert title.startswith(f"{number:02} / ")
         label = page.locator("#download .section-index").bounding_box()
         heading = page.locator("#download-title").bounding_box()
         assert label["x"] + label["width"] / 2 == pytest.approx(heading["x"] + heading["width"] / 2, abs=1)
@@ -2589,12 +2662,21 @@ def test_compute_dock_leaves_contact_link_clear_and_returns_to_room(driver: Driv
     page = driver(initial_path="/products/compute/#pricing-organization", reduced_motion="reduce")
     page.evaluate("() => document.fonts.ready")
     dock = page.locator(".compute-dock")
-    for width in (1366, 1024, 961, 820, 768, 761, 760, 561):
+    contact = page.locator(".compute-plan__action")
+    # A user scroll stops automatic realignment to #pricing-organization on resize.
+    page.mouse.wheel(0, -1)
+    for width in (1366, 1201, 1101, 1025, 1024, 961, 861, 860, 820, 768, 761, 760, 641, 561):
         page.set_viewport_size({"width": width, "height": 768})
-        page.locator("#pricing").evaluate("el => el.scrollIntoView({behavior:'instant'})")
+        # Check the point where the link passes the dock, regardless of the pricing section's height.
+        contact.evaluate("""link => {
+            const dock = document.querySelector('.compute-dock').getBoundingClientRect();
+            window.scrollBy({top: link.getBoundingClientRect().top - dock.top, behavior: 'instant'});
+        }""")
         expect(dock).to_have_css("opacity", "1")
         box = dock.bounding_box()
-        assert page.locator(".compute-plan__action").bounding_box()["x"] > box["x"] + box["width"]
+        link = contact.bounding_box()
+        assert link["y"] <= box["y"] + box["height"] / 2 <= link["y"] + link["height"]
+        assert link["x"] > box["x"] + box["width"]
     dock.locator(".compute-dock__return").click()
     page.evaluate("window.dispatchEvent(new Event('load'))")
     expect(page.locator('[data-pick="organization"]')).to_be_in_viewport()

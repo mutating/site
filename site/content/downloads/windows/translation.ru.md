@@ -1,6 +1,7 @@
 {
   "title": "Скачать Compute Agent для Windows",
   "description": "Запускайте задания на компьютере с Windows. После настройки агент останется в области уведомлений.",
+  "status": "Альфа",
   "detail": "x64 · ARM64",
   "meta": [
     {

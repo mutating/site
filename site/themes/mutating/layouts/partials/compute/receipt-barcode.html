@@ -1,0 +1,22 @@
+{{- /* Eight bits per ASCII character, most significant bit first.
+       Narrow bars encode zero, wide bars encode one. The gaps separate
+       identical bits (2), changes (4) and whole bytes (6). */ -}}
+{{- $x := 0 -}}
+{{- $bars := "" -}}
+{{- $previous := "" -}}
+{{- range $letter := split . "" -}}
+  {{- $byte := printf "%08b" (index $letter 0) -}}
+  {{- range $i, $bit := split $byte "" -}}
+    {{- if $x -}}
+      {{- $gap := cond (eq $bit $previous) 2 4 -}}
+      {{- $x = add $x (cond (eq $i 0) 6 $gap) -}}
+    {{- end -}}
+    {{- $width := cond (eq $bit "1") 5 2 -}}
+    {{- $bars = printf "%sM%d 0h%dv1H%dz" $bars $x $width $x -}}
+    {{- $x = add $x $width -}}
+    {{- $previous = $bit -}}
+  {{- end -}}
+{{- end -}}
+<svg class="compute-receipt__barcode" viewBox="0 0 {{ $x }} 1" preserveAspectRatio="none" fill="currentColor" aria-hidden="true">
+  <path d="{{ $bars }}"/>
+</svg>

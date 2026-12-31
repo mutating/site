@@ -2,21 +2,8 @@
 {{- $links := $rates.sources -}}
 {{- $external := partial "compute/actions-icon.html" "external" -}}
 <h4>{{ .energy.title }}</h4>
-<div class="compute-actions__line">
-  <span><span data-result="minutes"></span> {{ .min }} ÷ 60</span>
-  <b><span data-result="hours"></span> {{ .hour }}</b>
-</div>
-<div class="compute-actions__line">
-  <span><span data-result="hours"></span> {{ .hour }} × <span data-result="extra"></span> {{ .watt }} ÷ 1 000</span>
-  <b><span data-result="kwh"></span> {{ .kwh }}</b>
-</div>
-<div class="compute-actions__line is-total">
-  <span><span data-result="kwh"></span> × <span data-result="rate"></span></span>
-  <b data-result="power"></b>
-</div>
+<p>{{ .energy.explanation }}</p>
 <aside class="compute-actions__tariff">
-  <h5>{{ .energy.why }}</h5>
-  <p>{{ .energy.explanation }} <span data-result="comparison"></span></p>
   <div class="compute-actions__rate">
     <div>
       <b><span data-result="bonaire"></span> {{ .energy.unit }}</b>
@@ -29,18 +16,35 @@
     <a href="{{ $links.world }}" target="_blank" rel="noopener noreferrer">{{ .energy.world }} {{ $external }}</a>
   </div>
 </aside>
-<label class="compute-actions__input">{{ .energy.price }}<input type="number" inputmode="decimal" min="0" max="10" step="0.0001" data-input="kwh" value="{{ $rates.kwh }}"></label>
-<button type="button" data-restore-rate hidden>{{ .energy.restore }}</button>
-<p><span data-result="powerRule"></span> {{ .energy.fixed }}</p>
-<label class="compute-actions__check"><input type="checkbox" data-input="off">{{ .energy.off }}</label>
-<label class="compute-actions__input">{{ .energy.watts }}<input type="number" inputmode="decimal" min="0" max="3000" step="0.1" data-input="watts" value="{{ $rates.watts }}"></label>
-<label class="compute-actions__input">{{ .energy.standby }}<input type="number" inputmode="decimal" min="0" max="{{ $rates.watts }}" step="0.1" data-input="idle" value="{{ $rates.idle }}"></label>
 <p>{{ .energy.measurements }}</p>
 <div class="compute-actions__sources">
   <a href="{{ $links.review }}" target="_blank" rel="noopener noreferrer">CNX Software · A5 {{ $external }}</a>
 </div>
-<h5>{{ .energy.pcs }}</h5>
+<p><span data-result="powerRule"></span> {{ .energy.fixed }}</p>
 <p>{{ .energy.dedicated }}</p>
+<label class="compute-actions__input">{{ .energy.price }}<input type="number" inputmode="decimal" min="0" max="10" step="0.0001" data-input="kwh" value="{{ $rates.kwh }}"></label>
+<button type="button" data-restore-rate hidden>{{ .energy.restore }}</button>
+<label class="compute-actions__check"><input type="checkbox" data-input="off">{{ .energy.off }}</label>
+<label class="compute-actions__input">{{ .energy.watts }}<input type="number" inputmode="decimal" min="0" max="3000" step="0.1" data-input="watts" value="{{ $rates.watts }}"></label>
+<label class="compute-actions__input">{{ .energy.standby }}<input type="number" inputmode="decimal" min="0" max="{{ $rates.watts }}" step="0.1" data-input="idle" value="{{ $rates.idle }}"></label>
+<h5>{{ .energy.own }}</h5>
+<div class="compute-actions__line" data-idle-subtraction>
+  <span><span data-result="watts"></span> {{ .watt }} − <span data-result="idle"></span> {{ .watt }}</span>
+  <b><span data-result="extra"></span> {{ .watt }}</b>
+</div>
+<div class="compute-actions__line">
+  <span><span data-result="minutes"></span> {{ .min }} ÷ 60</span>
+  <b><span data-result="hours"></span> {{ .hour }}</b>
+</div>
+<div class="compute-actions__line">
+  <span><span data-result="hours"></span> {{ .hour }} × <span data-result="extra"></span> {{ .watt }} ÷ 1 000</span>
+  <b><span data-result="kwh"></span> {{ .kwh }}</b>
+</div>
+<div class="compute-actions__line is-total">
+  <span><span data-result="kwh"></span> × <span data-result="rate"></span></span>
+  <b data-result="power"></b>
+</div>
+<h5>{{ .energy.pcs }}</h5>
 <div class="compute-actions__line">
   <span><span data-result="hours"></span> {{ .hour }} × <span data-result="watts"></span> {{ .watt }} + <span data-result="idleHours"></span> {{ .hour }} × <span data-result="idle"></span> {{ .watt }}</span>
   <b><span data-result="pcKwh"></span> {{ .kwh }}</b>
@@ -49,4 +53,5 @@
   <span><span data-result="pcKwh"></span> × <span data-result="rate"></span></span>
   <b data-result="pcPower"></b>
 </div>
+<p data-result="comparison"></p>
 <button type="button" data-open="load"><span><span data-result="minutes"></span> {{ .capacity.minutes }}</span>{{ partial "compute/actions-icon.html" "next" }}</button>

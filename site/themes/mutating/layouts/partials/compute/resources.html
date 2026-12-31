@@ -5,6 +5,12 @@
       <h2 class="section-heading" id="control-title">{{ .heading }} <em>{{ .emphasis }}</em></h2>
       <p>{{ .description }}</p>
       <p>{{ .options }}</p>
+      <button class="compute-control__help" type="button" aria-haspopup="dialog" aria-controls="control-guide" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.3"/>
+        </svg>
+        {{ .help }}
+      </button>
     </div>
     <div class="compute-control__example" id="control-example"
       data-active="{{ .active }}" data-waiting="{{ .waiting }}" data-idle="{{ .idle }}"
@@ -23,14 +29,6 @@
         </figure>
       </div>
     </div>
-  </div>
-  <div class="compute-control__footer">
-    <button type="button" aria-haspopup="dialog" aria-controls="control-guide" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9.5"/><path d="M12 11v5m0-9v.3"/>
-      </svg>
-      {{ .help }}
-    </button>
   </div>
   <dialog id="control-guide" class="compute-control__guide" aria-labelledby="control-guide-title" closedby="any">
     <form method="dialog">
