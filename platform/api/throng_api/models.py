@@ -1,9 +1,12 @@
 from collections import defaultdict
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Context, Decimal, localcontext
-from typing import Literal, Self
+from functools import reduce
+from operator import getitem
+from typing import Self
 from uuid import UUID, uuid4
 from weakref import WeakKeyDictionary, ref
 
@@ -40,15 +43,18 @@ from sqlalchemy import (
     select,
     table,
     text,
+    tuple_,
     update,
 )
 from sqlalchemy import (
     column as sql_column,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.base import OptionEngine
 from sqlalchemy.exc import DBAPIError, InvalidRequestError, NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import (
@@ -60,13 +66,14 @@ from sqlalchemy.orm import (
     Session,
     mapped_column,
     relationship,
+    unitofwork,
     validates,
 )
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
 from sqlalchemy.sql import operators
 from sqlalchemy.sql.dml import UpdateBase
-from sqlalchemy.sql.elements import ClauseElement, ClauseList, Grouping, Null
+from sqlalchemy.sql.elements import BinaryExpression, ClauseElement, ClauseList, Grouping, Null
 from sqlalchemy.sql.selectable import (
     CompoundSelect,
     SelectBase,
@@ -96,6 +103,21 @@ from throng_api.tariff_documentation_schema import (
     sqlite_documentation_lookup_schema,
     sqlite_documentation_schema,
     sqlite_documentation_storage,
+)
+from throng_api.tariff_selection_schema import register_selection_triggers
+from throng_api.tariff_variations import (
+    DEFINITION,
+    MAX_VARIATION_NAME_BYTES,
+    SCALARS,
+    ScalarKind,
+    StoredVariation,
+    VariationEncodingError,
+    map_option,
+    map_values,
+    map_variation,
+    same_values,
+    stored_terms,
+    validate_values,
 )
 
 
@@ -985,7 +1007,6 @@ class GitHubDelivery(Base):
     completed_attempt: Mapped[str | None] = mapped_column(String(72), index=True)
 
 
-TARIFF_FIELD_TYPES = {"int": int, "decimal": Decimal, "bool": bool}
 OPERATION_ID_WHITESPACE = " \t\n\r\v\f"
 
 
@@ -1047,7 +1068,7 @@ class BillingText(TypeDecorator):
 
     def process_bind_param(self, value, dialect):
         if value is not None and not isinstance(value, str):
-            raise ValueError("Billing names, operation IDs and comments must be text")
+            raise ValueError("Billing names, keys, operation IDs and comments must be text")
         return value
 
 
@@ -1058,41 +1079,155 @@ class TariffFields(MutableDict):
         return self
 
 
-class TariffValues(TypeDecorator):
-    """Encode decimals as JSON strings so their precision survives a round trip."""
+class TariffItem(BinaryExpression):
+    """A JSON index operation whose result retains its position in the tariff."""
+
+    inherit_cache = True
+
+
+@compiles(TariffItem, "postgresql")
+def postgres_tariff_item(item, compiler, **kwargs):
+    # PostgreSQL supports equality on jsonb only. Convert the first projection
+    # and leave the original JSON column and explicit scalar casts unchanged.
+    value = compiler.visit_binary(item, **kwargs)
+    if isinstance(item.type, TariffJSON) and item.type.depth == 1:
+        return f"({value})::jsonb"
+    return value
+
+
+@compiles(TariffItem, "sqlite")
+def sqlite_tariff_item(item, compiler, **kwargs):
+    # Before SQLite 3.45 a JSON path must match the original Unicode escapes.
+    # Match the decoded key but extract by fullkey, keeping bool and large int exact.
+    entry = func.json_each(item.left).table_valued("key", "json", "fullkey", "type", "value")
+
+    def quoted(expr):
+        # The path parser treats even a backslash-escaped quote as a delimiter.
+        return func.replace(func.replace(expr, r"\\", r"\u005c"), r"\"", r"\u0022")
+
+    value = quoted(entry.c.json).op("->")(quoted(entry.c.fullkey))
+    if isinstance(item.type, TariffJSON):
+        # Restore the serializer's escapes in the result. JSON equality on
+        # SQLite compares the encoded text, including literal backslashes.
+        value = func.replace(func.replace(value, r"\u0022", r"\""), r"\u005c", r"\\")
+    elif isinstance(item.type, String):
+        # json_each.value rounds integers outside the signed 64-bit range.
+        value = case((entry.c.type == "integer", value), else_=entry.c.value).cast(item.type)
+    else:
+        # Decimal prices are stored as text, including in numeric WHERE clauses.
+        value = entry.c.value.cast(item.type)
+    query = select(value).where(entry.c.key == item.right).correlate_except(entry)
+    return compiler.process(query.scalar_subquery(), **kwargs)
+
+
+class SQLiteTariffProjection(TypeDecorator):
+    """Compare bound objects and arrays in the compact form produced by SQLite's ->."""
+
+    impl = JSON
+    cache_ok = True
+
+    def bind_expression(self, bindvalue):
+        return func.json(bindvalue)
+
+
+def ordered_record(value):
+    if isinstance(value, dict):
+        return {key: ordered_record(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return [ordered_record(item) for item in value]
+    return value
+
+
+class TariffJSON(TypeDecorator):
+    """Use the same JSON paths for a type's schema and its plans' values."""
 
     impl = JSON(none_as_null=True)
+    cache_ok = True
+
+    def __init__(self, depth=0):
+        super().__init__()
+        self.depth = depth
+
+    def load_dialect_impl(self, dialect):
+        if self.depth and dialect.name == "sqlite":
+            return SQLiteTariffProjection(none_as_null=True)
+        if self.depth and dialect.name == "postgresql":
+            return JSONB(none_as_null=True)
+        return super().load_dialect_impl(dialect)
+
+    def process_bind_param(self, value, dialect):
+        # SQLite compares JSON as text. Use the same key order for stored
+        # records and query operands, retaining field and option display order.
+        if dialect.name != "sqlite" or value is None:
+            return value
+        if self.depth:
+            return ordered_record(value)
+        return {name: ordered_record(item) for name, item in value.items()}
+
+    class comparator_factory(TypeDecorator.Comparator, JSON.Comparator):
+        def __getitem__(self, index):
+            if isinstance(index, (tuple, list)):
+                return reduce(getitem, index, self.expr)
+            return TariffItem(
+                self.expr,
+                literal(index) if isinstance(index, (str, int)) else index,
+                operators.json_getitem_op,
+                type_=type(self.type)(self.type.depth + 1),
+            )
+
+
+class TariffValues(TariffJSON):
+    """Encode decimals as JSON strings so their precision survives a round trip."""
+
     cache_ok = True
 
     def compare_values(self, x, y):
         if not isinstance(x, dict) or not isinstance(y, dict):
             return super().compare_values(x, y)
-        # Compare the stored representation while keeping the JSON scalar types distinct.
-        return (
-            x.keys() == y.keys()
-            and all(type(value) is type(y[name]) for name, value in x.items())
-            and self.process_bind_param(x, None) == self.process_bind_param(y, None)
-        )
+        return same_values(x, y)
+
+    def map_projection(self, value, scalar):
+        # JSON paths have a fixed shape: field / options / index / values / field.
+        # Only the two field positions hold decimals. A key like "001" is text.
+        if isinstance(value, list):
+            return [map_option(option, scalar) for option in value]
+        if isinstance(value, dict):
+            transform = {1: map_variation, 3: map_option}.get(self.depth, map_values)
+            return transform(value, scalar)
+        return scalar(value) if self.depth in (1, 5) else value
 
     def process_bind_param(self, value, dialect):
-        if value is None:
-            return None
-        return {
-            name: str(item) if isinstance(item, Decimal) else item for name, item in value.items()
-        }
+        encoded = self.map_projection(
+            value, lambda item: str(item) if isinstance(item, Decimal) else item
+        )
+        return super().process_bind_param(encoded, dialect)
 
     def process_result_value(self, value, dialect):
-        if isinstance(value, str):
-            return Decimal(value)
-        if isinstance(value, dict):
-            return {
-                name: Decimal(item) if isinstance(item, str) else item
-                for name, item in value.items()
-            }
-        return value
+        return self.map_projection(
+            value, lambda item: Decimal(item) if isinstance(item, str) else item
+        )
 
 
-class TariffPlanType(BillingIdentity, Base):
+class CatalogueRecord(BillingIdentity):
+    def __setstate__(self, state):
+        # Copying an ORM row keeps its published identity. Only a copy of
+        # the field payload by itself is an editable draft.
+        vars(self).update(state)
+        if inspect(self).has_identity:
+            self.map_variations(stored_terms)
+
+    def map_variations(self, transform):
+        # MutableDict tracks the top level only. Detach nested terms without
+        # marking the row dirty when it changes between draft and published.
+        attr = "field_types" if isinstance(self, TariffPlanType) else "field_values"
+        # A missing mapping may itself have caused the validation rollback.
+        fields = vars(self).get(attr) or {}
+        for name, value in fields.items():
+            if isinstance(value, dict):
+                dict.__setitem__(fields, name, transform(value))
+
+
+class TariffPlanType(CatalogueRecord, Base):
     __tablename__ = "tariff_plan_types"
     __table_args__ = (
         billing_uuid_check(),
@@ -1100,8 +1235,8 @@ class TariffPlanType(BillingIdentity, Base):
         CheckConstraint("length(name) <= 200", name="name_length"),
     )
     name: Mapped[str] = mapped_column(BillingText())
-    field_types: Mapped[dict[str, Literal["int", "decimal", "bool"]]] = mapped_column(
-        TariffFields.as_mutable(JSON(none_as_null=True))
+    field_types: Mapped[dict[str, ScalarKind | dict]] = mapped_column(
+        TariffFields.as_mutable(TariffJSON())
     )
 
 
@@ -1166,7 +1301,7 @@ class TariffFieldDocumentation(Base):
         return canonical_uuid(value)
 
 
-class TariffPlan(BillingIdentity, Base):
+class TariffPlan(CatalogueRecord, Base):
     __tablename__ = "tariff_plans"
     __table_args__ = (
         UniqueConstraint("id", "tariff_plan_type_id"),
@@ -1184,7 +1319,7 @@ class TariffPlan(BillingIdentity, Base):
     published_at: Mapped[datetime] = mapped_column(
         PUBLICATION_TIMESTAMP.evaluates_none(), default=utcnow
     )
-    field_values: Mapped[dict[str, int | Decimal | bool]] = mapped_column(
+    field_values: Mapped[dict[str, int | Decimal | bool | dict]] = mapped_column(
         TariffFields.as_mutable(TariffValues())
     )
     plan_type: Mapped[TariffPlanType] = relationship(lazy="selectin")
@@ -1196,6 +1331,56 @@ class TariffPlan(BillingIdentity, Base):
     @validates("published_at")
     def normalize_publication(self, _, value):
         return normalize_utc(value)
+
+
+@event.listens_for(TariffPlanType, "after_insert")
+def check_selection_names(_, connection, row):
+    # A legacy PostgreSQL encoding can map one Unicode character to another
+    # without raising an error. The trigger extracts text, while JSON retains
+    # the original escapes. The two sets of keys must agree before publication.
+    if connection.dialect.name == "postgresql" and any(
+        isinstance(kind, dict) and not name.isascii() for name, kind in row.field_types.items()
+    ):
+        names = select(func.json_object_keys(TariffPlanType.field_types)).where(
+            TariffPlanType.id == row.id
+        )
+        if set(connection.scalars(names)) != row.field_types.keys():
+            raise VariationEncodingError("Database encoding changes a variation name")
+
+
+@event.listens_for(TariffPlanType.field_types, "set", retval=True)
+@event.listens_for(TariffPlan.field_values, "set", retval=True)
+def separate_tariff_fields(_row, value, previous, _initiator):
+    # MutableDict reuses a mapped dictionary as-is. A new draft needs its own
+    # terms so a rollback cannot unfreeze the original catalogue entry.
+    if isinstance(value, TariffFields) and value is not previous:
+        return deepcopy(value)
+    return value
+
+
+def protect_variations(row, *_):
+    row.map_variations(stored_terms)
+
+
+@event.listens_for(Session, "pending_to_persistent")
+def publish_catalogue_row(_session, row):
+    # Wait for the after_flush schema checks before freezing a draft.
+    if isinstance(row, CatalogueRecord):
+        row.map_variations(stored_terms)
+
+
+@event.listens_for(Session, "persistent_to_transient")
+def restore_catalogue_draft(_session, row):
+    if isinstance(row, CatalogueRecord):
+        row.map_variations(deepcopy)
+
+
+for catalogue_model in (TariffPlanType, TariffPlan):
+    # merge(load=False) has its own event, also used by SQLAlchemy MutableDict.
+    for action in ("load", "refresh", "_sa_event_merge_wo_load"):
+        event.listen(catalogue_model, action, protect_variations)
+    # after_update also runs when equal copies replaced the data without issuing an UPDATE.
+    event.listen(catalogue_model, "after_update", lambda _, _conn, row: protect_variations(row))
 
 
 class UserTariffPlan(Base):
@@ -1224,12 +1409,27 @@ class UserTariffPlan(Base):
         return prepare_billing_owner_key(self, value)
 
 
+def check_bulk_write(table):
+    if table in (TariffPlanType.__table__, TariffPlan.__table__):
+        raise InvalidRequestError("Write tariff types and plans through mapped instances")
+
+
+def billing_write_table(state):
+    # A DML RETURNING statement can be wrapped in select(...).from_statement(...)
+    # or address an ORM/Core alias of the mapped table.
+    statement = state.statement.element if state.is_from_statement else state.statement
+    table = getattr(statement, "table", None)
+    return getattr(table, "original", table)
+
+
 @event.listens_for(Session, "do_orm_execute")
 def require_tariff_unit_of_work(state):
-    if (state.is_insert or state.is_update) and any(
-        mapper.class_ in (TariffPlanType, TariffPlan) for mapper in state.all_mappers
-    ):
-        raise InvalidRequestError("Write tariff types and plans through mapped instances")
+    if state.is_insert or state.is_update:
+        for mapper in state.all_mappers:
+            check_bulk_write(mapper.local_table)
+    # A Core insert can target the same table without an ORM mapper.
+    if state.is_insert:
+        check_bulk_write(billing_write_table(state))
 
 
 def validate_tariff_field_name_encoding(name: str):
@@ -1240,10 +1440,10 @@ def validate_tariff_field_name_encoding(name: str):
 @event.listens_for(Session, "before_flush")
 def validate_billing_input(session: Session, flush_context, _instances):
     pending = session.new
-    plan_types = []
+    dirty = session.dirty
     plans = []
-    for row in (pending | session.dirty) - session.deleted:
-        if isinstance(row, (UserTariffPlan, PaymentAccount)):
+    for row in (pending | dirty) - session.deleted:
+        if isinstance(row, (UserTariffPlan, UserTariffSelection, PaymentAccount)):
             fields = ("user_id", "company_id") if isinstance(row, PaymentAccount) else ("user_id",)
             state = inspect(row)
             for name in fields:
@@ -1259,9 +1459,13 @@ def validate_billing_input(session: Session, flush_context, _instances):
                 if not isinstance(name, str) or not name.strip():
                     raise ValueError("Tariff field names must be nonempty strings")
                 validate_tariff_field_name_encoding(name)
-                if not isinstance(kind, str) or kind not in TARIFF_FIELD_TYPES:
+                if isinstance(kind, dict):
+                    if len(name.encode()) > MAX_VARIATION_NAME_BYTES:
+                        raise ValueError("Variation name too long for a selection key")
+                    if DEFINITION.validate_python(kind).model_dump() != kind:
+                        raise ValueError("Variation field and option names must be trimmed")
+                elif not isinstance(kind, str) or kind not in SCALARS:
                     raise ValueError(f"Unsupported tariff field type for {name!r}")
-            plan_types.append(row)
         elif isinstance(row, TariffPlan):
             if row in pending or inspect(row).attrs.field_values.history.has_changes():
                 if row.field_values is None:
@@ -1270,48 +1474,39 @@ def validate_billing_input(session: Session, flush_context, _instances):
                     if not isinstance(name, str):
                         raise ValueError("Tariff field names must be strings")
                     validate_tariff_field_name_encoding(name)
-                    if type(value) not in TARIFF_FIELD_TYPES.values():
+                    if isinstance(value, dict):
+                        StoredVariation.model_validate(value)
+                    elif type(value) not in SCALARS.values():
                         raise ValueError(f"Tariff field {name!r} must be int, decimal or bool")
             plans.append(row)
-    flush_context.attributes["tariff_changes"] = plan_types, plans
+    flush_context.attributes["tariff_changes"] = plans
+    # Selections are created by triggers, without an ORM relationship. Save
+    # edits at the original key before an ownership change cascades to them.
+    changed = {type(row) for row in dirty}
+    for parent, choice in SELECTION_MODEL.items():
+        if parent in changed and choice in changed:
+            # SQLAlchemy 2.1 renamed the unit-of-work action used in 2.0.
+            save = getattr(unitofwork, "_SaveUpdateAll", None) or unitofwork.SaveUpdateAll
+            flush_context.dependencies.add(
+                (save(flush_context, choice.__mapper__), save(flush_context, parent.__mapper__))
+            )
 
 
 @event.listens_for(Session, "after_flush")
 def validate_stored_tariffs(session: Session, flush_context):
-    plan_types, plans = flush_context.attributes["tariff_changes"]
-    if not (plan_types or plans):
+    plans = flush_context.attributes["tariff_changes"]
+    if not plans:
         return
-    mapper = TariffPlan if plans else TariffPlanType
-    connection = session.connection(bind_arguments={"mapper": mapper})
-    stored_plans = connection.execute(
-        select(TariffPlan.tariff_plan_type_id, TariffPlan.field_values).where(
-            or_(
-                TariffPlan.id.in_([plan.id for plan in plans]),
-                TariffPlan.tariff_plan_type_id.in_([plan_type.id for plan_type in plan_types]),
-            )
-        )
-    ).all()
-    if not stored_plans:
-        return
-    # Version each used schema row so an editor with an older snapshot cannot miss a new plan.
-    schemas = dict(
-        connection.execute(
-            update(TariffPlanType)
-            .where(TariffPlanType.id.in_({plan.tariff_plan_type_id for plan in stored_plans}))
-            .values(field_types=TariffPlanType.field_types)
-            .returning(TariffPlanType.id, TariffPlanType.field_types)
-        ).all()
+    # Types are immutable. Read the exact schema referenced by the stored plan
+    # instead of using a possibly stale relationship on the inserting session.
+    connection = session.connection(bind_arguments={"mapper": TariffPlan})
+    rows = connection.execute(
+        select(TariffPlanType.field_types, TariffPlan.field_values)
+        .join_from(TariffPlan, TariffPlanType)
+        .where(TariffPlan.id.in_([plan.id for plan in plans]))
     )
-    for type_id, field_values in stored_plans:
-        field_types = schemas[type_id]
-        if field_values.keys() != field_types.keys():
-            raise ValueError("Tariff values must include exactly the declared fields")
-        for name, kind in field_types.items():
-            value = field_values[name]
-            if type(value) is not TARIFF_FIELD_TYPES[kind]:
-                raise ValueError(f"Tariff field {name!r} must be {kind}")
-            if isinstance(value, Decimal) and not value.is_finite():
-                raise ValueError(f"Tariff field {name!r} must be finite")
+    for schema, values in rows:
+        validate_values(schema, values)
 
 
 def documentation_connection_scope(connection, identifier, translated):
@@ -1634,6 +1829,7 @@ def mark_cascaded_billing_rows_deleted(session: Session, flush_context):
         state.mapper.class_ is TariffPlanType and deleted and not list_only
         for state, (deleted, list_only) in flush_context.states.items()
     )
+    removed_assignments = flush_context.attributes.get("removed_assignments", ())
     if deleted_users:
         # The legacy SQLite owner column stores case-sensitive text. Billing IDs are lowercase.
         sqlite = session.get_bind(mapper=User).dialect.name == "sqlite"
@@ -1642,13 +1838,19 @@ def mark_cascaded_billing_rows_deleted(session: Session, flush_context):
             for key in deleted_users
             if not sqlite or is_canonical_sqlite_owner_key(key, canonical_uuid(key))
         }
-    if deleted_users or deleted_accounts or deleted_types:
-        # Moved assignments already have their new keys. The database deleted the others.
-        deleted_owners = {UserTariffPlan: deleted_users, PaymentAccountTariffPlan: deleted_accounts}
+    if deleted_users or deleted_accounts or deleted_types or removed_assignments:
+        # ON DELETE and ON UPDATE both vacate the old selection keys.
+        deleted_owners = {
+            UserTariffPlan: deleted_users,
+            UserTariffSelection: deleted_users,
+            PaymentAccountTariffPlan: deleted_accounts,
+            PaymentAccountTariffSelection: deleted_accounts,
+        }
         states = [
             state
             for state in session.identity_map.all_states()
             if state.identity[0] in deleted_owners.get(state.mapper.class_, ())
+            or (state.mapper.class_, state.identity[:2]) in removed_assignments
         ]
         if deleted_types:
             states.extend(cascaded_field_documentation(session))
@@ -1656,6 +1858,22 @@ def mark_cascaded_billing_rows_deleted(session: Session, flush_context):
             record_billing_delete(session, state)
         # Drop the keys now and let the ORM restore the deleted states on rollback.
         session._remove_newly_deleted(states)
+    # A regular flush updates only the instance that was edited. Reconcile
+    # other copies even if the writer has already left the weak identity map.
+    written = {state.mapper.class_ for state in flush_context.states} & ASSIGNMENT_MODELS
+    if written:
+        aliases = {
+            state.mapper.class_
+            for state in (*flush_context.states, *session.identity_map.all_states())
+            if state.identity_token is not None
+        }
+        for model in written & (aliases | {PaymentAccountTariffPlan}):
+            sync_loaded_assignments(
+                session,
+                current_billing_changes(session),
+                model,
+                collections_only=model not in aliases,
+            )
 
 
 class PaymentAmount(TypeDecorator):
@@ -1811,6 +2029,7 @@ class BillingTransactionChanges:
     account_ids: set[str] = field(default_factory=set)
     replaced_account_ids: set[str] = field(default_factory=set)
     seeded_tariff_types: set[str] = field(default_factory=set)
+    assignment_connections: dict[type, Connection] = field(default_factory=dict)
     refresh_tariff_collections: bool = False
     inserted_states: set[InstanceState] = field(default_factory=set)
     authored_tariff_links: dict[InstanceState, AuthoredTariffLink | None] = field(
@@ -1825,6 +2044,12 @@ class BillingTransactionChanges:
     # Map affected keys to their prior identity. Reloads of new or replaced rows are temporary.
     row_origins: dict[tuple, tuple | None] = field(default_factory=dict)
     rolled_back: bool = False
+
+    def assignment_connection(self, session, model):
+        # During savepoint rollback the session cannot acquire another connection.
+        return self.assignment_connections.get(model) or session.connection(
+            bind_arguments={"mapper": model}
+        )
 
 
 def current_billing_changes(session: Session):
@@ -1852,14 +2077,37 @@ def remember_detached_tariff_account(session: Session, row):
                 posted.detached_tariff_accounts.add(state)
 
 
+def billing_row_key(key):
+    # A trigger acts on the physical assignment and all its choices, regardless
+    # of the identity token used to read any one copy in this session.
+    model, identity, _ = key
+    if model in SELECTION_MODEL or model in SELECTION_PARENT:
+        return model, identity, None
+    return key
+
+
+def selection_parent_key(key):
+    model, identity, _ = key
+    return SELECTION_PARENT[model], identity[:2], None
+
+
 def billing_row_origin(changes: BillingTransactionChanges, key):
-    if (
-        key is not None
-        and key[0] is PaymentAccountTariffPlan
-        and key[1][1] in changes.seeded_tariff_types
-    ):
-        return changes.row_origins.get(key)
-    return changes.row_origins.get(key, key)
+    if key is None:
+        return None
+    lookup = billing_row_key(key)
+    if lookup in changes.row_origins:
+        origin = changes.row_origins[lookup]
+        # Restore each copy under its own token, including after an owner change.
+        return (*origin[:2], key[2]) if origin is not None else None
+    # A trigger or FK cascade populated this key. Rollback must discard
+    # choices read at the destination of an insert or owner change.
+    if key[0] in SELECTION_PARENT:
+        parent = selection_parent_key(key)
+        if billing_row_origin(changes, parent) != parent:
+            return None
+    if key[0] is PaymentAccountTariffPlan and key[1][1] in changes.seeded_tariff_types:
+        return None
+    return key
 
 
 def merge_billing_changes(parent: BillingTransactionChanges, child: BillingTransactionChanges):
@@ -1886,6 +2134,7 @@ def merge_billing_changes(parent: BillingTransactionChanges, child: BillingTrans
         {key: billing_row_origin(parent, origin) for key, origin in child.row_origins.items()}
     )
     parent.seeded_tariff_types.update(child.seeded_tariff_types)
+    parent.assignment_connections.update(child.assignment_connections)
 
 
 @event.listens_for(Session, "after_commit")
@@ -2038,9 +2287,16 @@ def discard_rolled_back_billing_changes(session: Session, transaction):
     if not posted.rolled_back:
         # SQLAlchemy closes descendants before rolling back an ancestor's snapshot.
         if transaction.parent is not None:
+            # Restore deleted rows as part of that snapshot. Reattaching them
+            # after the root transaction closes would implicitly begin another.
+            transaction.parent._deleted.update(transaction._deleted)
             parent = changes.setdefault(transaction.parent, BillingTransactionChanges())
             merge_billing_changes(parent, posted)
         return
+    if transaction.parent is not None:
+        # Rows and collections loaded after the write have no pre-write snapshot.
+        for model in posted.assignment_connections:
+            sync_loaded_assignments(session, posted, model)
     remove_rolled_back_tariff_links(posted)
     for state in posted.inserted_states:
         discard_billing_state(session, state)
@@ -2182,11 +2438,59 @@ class PaymentLedgerEntry(BillingIdentity, Base):
         return entry
 
 
+class UserTariffSelection(Base):
+    __tablename__ = "user_tariff_selections"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("user_id", "tariff_plan_type_id"),
+            ("user_tariff_plans.user_id", "user_tariff_plans.tariff_plan_type_id"),
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+    )
+    user_id: Mapped[str] = mapped_column(BillingOwnerUUID(), primary_key=True)
+    tariff_plan_type_id: Mapped[str] = mapped_column(BillingUUID(), primary_key=True)
+    variation: Mapped[str] = mapped_column(BillingText(), primary_key=True)
+    option_key: Mapped[str] = mapped_column(BillingText())
+
+    @validates("user_id", "tariff_plan_type_id")
+    def normalize_id(self, field, value):
+        # The identity map and the FK cascade must agree on the parent's key.
+        return (
+            prepare_billing_owner_key(self, value) if field == "user_id" else canonical_uuid(value)
+        )
+
+
+class PaymentAccountTariffSelection(Base):
+    __tablename__ = "payment_account_tariff_selections"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("payment_account_id", "tariff_plan_type_id"),
+            (
+                "payment_account_tariff_plans.payment_account_id",
+                "payment_account_tariff_plans.tariff_plan_type_id",
+            ),
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+    )
+    payment_account_id: Mapped[str] = mapped_column(BillingUUID(), primary_key=True)
+    tariff_plan_type_id: Mapped[str] = mapped_column(BillingUUID(), primary_key=True)
+    variation: Mapped[str] = mapped_column(BillingText(), primary_key=True)
+    option_key: Mapped[str] = mapped_column(BillingText())
+
+    @validates("payment_account_id", "tariff_plan_type_id")
+    def normalize_id(self, _, value):
+        return canonical_uuid(value)
+
+
 # Drop documentation before retiring the catalogue guards, while the guarded tables still exist.
 PaymentAccountTariffPlan.__table__.add_is_dependent_on(PaymentLedgerEntry.__table__)
 PaymentAccountTariffPlan.__table__.add_is_dependent_on(UserTariffPlan.__table__)
 TariffFieldDocumentation.__table__.add_is_dependent_on(PaymentAccountTariffPlan.__table__)
 register_first_tariff_triggers(PaymentAccountTariffPlan.__table__)
+register_selection_triggers(UserTariffSelection.__table__, "user")
+register_selection_triggers(PaymentAccountTariffSelection.__table__, "payment_account")
 register_field_documentation_triggers(TariffFieldDocumentation.__table__)
 register_billing_index_creation(PaymentAccountTariffPlan.__table__)
 register_billing_index_creation(TariffFieldDocumentation.__table__)
@@ -2200,13 +2504,122 @@ def validate_payment_amount_assignment(_target, value, _previous, _initiator):
         raise TypeError("Payment amount assignments require a Python Decimal")
 
 
+SELECTION_MODEL = {
+    UserTariffPlan: UserTariffSelection,
+    PaymentAccountTariffPlan: PaymentAccountTariffSelection,
+}
+SELECTION_PARENT = {choice: parent for parent, choice in SELECTION_MODEL.items()}
+ASSIGNMENT_MODELS = SELECTION_PARENT.keys() | SELECTION_MODEL.keys()
+SELECTION_SOURCES = {
+    **{parent.__table__: (choice, parent) for parent, choice in SELECTION_MODEL.items()},
+    **{choice.__table__: (choice,) for choice in SELECTION_PARENT},
+    # SQLite can cascade an owner deletion during both INSERT and UPDATE OR REPLACE.
+    User.__table__: (UserTariffSelection, UserTariffPlan),
+    PaymentAccount.__table__: (PaymentAccountTariffSelection, PaymentAccountTariffPlan),
+}
+
+
+def sync_bulk_selections(session, table):
+    affected = SELECTION_SOURCES.get(table)
+    if not affected:
+        return
+    changes = current_billing_changes(session)
+    # A replacement can change the plan and all its choices in one statement.
+    for model in affected:
+        sync_loaded_assignments(session, changes, model)
+
+
+def sync_account_collections(session, changes):
+    """FK-only writes can leave an eagerly loaded account pointing at a discarded assignment."""
+    model = PaymentAccountTariffPlan
+    accounts = [
+        account
+        for account in session.identity_map.values()
+        if isinstance(account, PaymentAccount)
+        and "tariff_assignments" in vars(account)
+        and not inspect(account).attrs.tariff_assignments.history.has_changes()
+    ]
+    for start in range(0, len(accounts), 500):
+        batch = accounts[start : start + 500]
+        ids = [inspect(account).identity[0] for account in batch]
+        query = select(model.payment_account_id, model.tariff_plan_type_id).where(
+            model.payment_account_id.in_(ids)
+        )
+        connection = changes.assignment_connection(session, model)
+        stored = defaultdict(set)
+        for owner, kind in connection.execute(query):
+            stored[owner].add((owner, kind))
+        for account, owner in zip(batch, ids, strict=True):
+            links = account.tariff_assignments
+            cached = {inspect(link).identity for link in links if link in session}
+            if len(cached) != len(links) or stored[owner] != cached:
+                expire_account_tariffs(session, account)
+
+
+def sync_loaded_assignments(session, changes, model, *, collections_only=False):
+    if not changes.rolled_back and session.in_nested_transaction():
+        changes.assignment_connections[model] = changes.assignment_connection(session, model)
+    if model is PaymentAccountTariffPlan:
+        sync_account_collections(session, changes)
+    if collections_only:
+        return
+    column = model.option_key if model in SELECTION_PARENT else model.tariff_plan_id
+    # Compare the database to the value at load time. Expiring every cached
+    # choice would discard unrelated pending edits when autoflush is disabled.
+    # More than one identity token can refer to the same physical key.
+    rows = [row for row in session.identity_map.values() if isinstance(row, model)]
+    pk = model.__mapper__.primary_key
+    for start in range(0, len(rows), 250):
+        batch = rows[start : start + 250]
+        keys = [inspect(row).identity for row in batch]
+        query = select(*pk, column).where(tuple_(*pk).in_(keys))
+        connection = changes.assignment_connection(session, model)
+        stored = {row[:-1]: row[-1] for row in connection.execute(query)}
+        for row in batch:
+            state = inspect(row)
+            if changes.rolled_back and state in changes.original_keys:
+                continue
+            key = state.identity
+            original = state.committed_state.get(column.key, state.dict.get(column.key))
+            if original is None and state.dict.get("tariff_plan") is not None:
+                # selectin can load the related plan despite a deferred FK.
+                identity = inspect(state.dict["tariff_plan"]).identity
+                original = identity and identity[0]
+            if key not in stored:
+                if changes.rolled_back:
+                    changes.inserted_states.add(state)
+                    continue
+                # Let SQLAlchemy restore a deleted identity during rollback,
+                # before the enclosing transaction has closed.
+                record_billing_delete(session, state)
+                session._remove_newly_deleted([state])
+            elif isinstance(original, str) and stored[key] != original:
+                changes.original_keys.setdefault(state, state.key)
+                session.expire(row)
+
+
+@event.listens_for(Session, "do_orm_execute")
+def expire_cascaded_selections(state):
+    """Bulk DML bypasses the flush hooks that track cascades on individual assignments."""
+    if not (state.is_delete or state.is_update or state.is_insert):
+        return
+    table = billing_write_table(state)
+    if table not in SELECTION_SOURCES:
+        return
+    result = state.invoke_statement()
+    sync_bulk_selections(state.session, table)
+    return result
+
+
 BILLING_MODELS = (
     TariffPlanType,
     TariffFieldDocumentation,
     TariffPlan,
     UserTariffPlan,
+    UserTariffSelection,
     PaymentAccount,
     PaymentAccountTariffPlan,
+    PaymentAccountTariffSelection,
     PaymentLedgerEntry,
 )
 
@@ -2366,21 +2779,32 @@ def remember_billing_flush(session: Session, flush_context):
             account for account, _ in new_accounts.values()
         }
     # Resolve all rows from the pre-flush keys before publishing the resulting keys.
-    changes.row_origins.update(dict.fromkeys(removed_keys))
-    changes.row_origins.update(origins)
+    if removed_keys:
+        flush_context.attributes["removed_assignments"] = {
+            (SELECTION_MODEL[model], pk)
+            for model, pk, _ in removed_keys
+            if model in SELECTION_MODEL
+        }
+    changes.row_origins.update(dict.fromkeys(map(billing_row_key, removed_keys)))
+    changes.row_origins.update((billing_row_key(key), value) for key, value in origins.items())
 
 
 def record_billing_delete(session: Session, state: InstanceState):
     changes = current_billing_changes(session)
     changes.original_keys.setdefault(state, state.key)
-    changes.row_origins[state.key] = None
+    changes.row_origins[billing_row_key(state.key)] = None
 
 
-def remember_reloaded_billing_state(state: InstanceState, _):
+def remember_reloaded_billing_state(state: InstanceState, *_):
     for posted in active_billing_changes(state.session):
         # The latest write at this key identifies the row, even when a UUID was reused.
         original_key = billing_row_origin(posted, state.key)
-        if original_key == state.key and state.key not in posted.row_origins:
+        if original_key == state.key and billing_row_key(state.key) not in posted.row_origins:
+            # A link moved away and back can have the same key with a different
+            # choice. Invalidate newly loaded values even after this round trip.
+            model = state.mapper.class_
+            if model in SELECTION_PARENT and selection_parent_key(state.key) in posted.row_origins:
+                posted.original_keys.setdefault(state, state.key)
             continue
         if original_key is None:
             posted.inserted_states.add(state)
@@ -2394,3 +2818,5 @@ def remember_reloaded_billing_state(state: InstanceState, _):
 
 for billing_model in BILLING_MODELS:
     event.listen(billing_model, "load", remember_reloaded_billing_state, raw=True)
+for billing_model in ASSIGNMENT_MODELS:
+    event.listen(billing_model, "refresh", remember_reloaded_billing_state, raw=True)

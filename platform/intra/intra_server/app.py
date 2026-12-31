@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from throng_api.config import Settings
 from throng_api.database import Database
+from throng_api.tariff_variations import VariationEncodingError
 
 from .auth import LIFETIME, Store, auth_path
 from .routes import router
@@ -90,8 +91,18 @@ def create_app(*, settings=None, origin=None, auth_db=None, dist=DIST):
         # Never echo request bodies (including passwords and OTPs) in validation errors.
         return JSONResponse({"detail": "Проверьте обязательные поля и формат значений."}, 422)
 
+    @app.exception_handler(VariationEncodingError)
     @app.exception_handler(IntegrityError)
     async def conflict(request, exc):
+        if isinstance(exc, VariationEncodingError) or (
+            getattr(exc.orig.__cause__, "constraint_name", None) == "tariff_variation_encoding"
+        ):
+            return JSONResponse(
+                {
+                    "detail": "Проверьте длину названий и совместимость символов с кодировкой базы данных."
+                },
+                422,
+            )
         return JSONResponse(
             {"detail": "Проверьте связи и уникальность времени публикации внутри типа."}, 409
         )

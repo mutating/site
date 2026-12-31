@@ -1,9 +1,8 @@
-"""Read and edit the platform's tariff catalogue through its normal unit of work."""
+"""Read the platform's tariff catalogue through its normal unit of work."""
 
 import hashlib
 import json
 from collections import defaultdict
-from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import raiseload
@@ -16,20 +15,12 @@ from throng_api.models import (
     TariffPlanType,
     UserTariffPlan,
 )
+from throng_api.tariff_variations import map_values, wire_fields, wire_value
 
 
 def version(record):
     encoded = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()
-
-
-def wire_value(value):
-    if isinstance(value, bool):
-        return value
-    # Keep prices in fixed-point notation, without expanding extreme exponents.
-    if isinstance(value, Decimal) and -100 <= value.as_tuple().exponent <= 0:
-        return format(value, "f")
-    return str(value)
 
 
 def related_count(column, key):
@@ -75,7 +66,7 @@ def type_data(item, count, versions):
     data = {
         "id": item.id,
         "name": item.name,
-        "fields": [{"name": key, "kind": kind} for key, kind in item.field_types.items()],
+        "fields": wire_fields(item.field_types),
         "documents": len(versions[item.id]),
     }
     return {**data, "version": version([data, count, versions[item.id]])}
@@ -87,11 +78,11 @@ def plan_data(plan, group, users, accounts):
         "id": plan.id,
         "name": plan.name,
         "published_at": plan.published_at.isoformat(),
-        "values": {key: wire_value(value) for key, value in plan.field_values.items()},
+        "values": map_values(plan.field_values, wire_value),
         "users": users,
         "accounts": accounts,
     }
-    # The editor shows the type name and interprets numbers using its schema.
+    # Bind the deletion confirmation to the exact displayed type and its schema.
     context = [group.id, group.name, list(group.field_types.items())]
     return {**data, "version": version([context, data])}
 

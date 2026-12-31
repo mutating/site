@@ -58,7 +58,8 @@ test("dashboard opens the platform user directory with paged history", async ({ 
   await expect(rows).toHaveCount(0);
 });
 
-test("login, required values, both CRUDs, mobile layout and logout", async ({ page, request, browserName }) => {
+/** Exercise publication on a small screen and verify that the saved terms cannot be edited. */
+test("login, required values, immutable catalogue, mobile layout and logout", async ({ page, request, browserName }) => {
   const screenshot = screenshots(page, browserName);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
@@ -78,9 +79,7 @@ test("login, required values, both CRUDs, mobile layout and logout", async ({ pa
     await page.getByLabel("Тип значения").nth(index).selectOption(kind);
   }
   await button("Создать").click();
-  await button("Изменить тип «Compute»").click();
-  await page.getByLabel("Название типа").fill("Вычисления");
-  await button("Сохранить").click();
+  await expect(button("Изменить тип «Compute»")).toHaveCount(0);
   await button("Новый тариф").click();
   await page.getByLabel("Название тарифа").fill("Стандарт");
   await dialog.getByLabel(/Ядра/).fill("0");
@@ -94,24 +93,20 @@ test("login, required values, both CRUDs, mobile layout and logout", async ({ pa
   await expect(page.getByText("0.0000012300")).toBeVisible();
   await expect(page.getByText("Нет", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(button("Изменить тариф «Стандарт»")).toBeVisible();
+  await expect(button("Удалить тариф «Стандарт»")).toBeVisible();
   await screenshot("tariffs");
   await page.setViewportSize({ width: 375, height: 812 });
   await button("Переключить тему").click();
   await screenshot("mobile");
-  await button("Изменить тариф «Стандарт»").click();
-  await expect(dialog.getByLabel(/Интернет/)).toHaveValue("false");
-  await page.getByLabel("Название тарифа").fill("Базовый");
-  await dialog.getByLabel(/Ядра/).fill("4");
+  await expect(button("Изменить тариф «Стандарт»")).toHaveCount(0);
   await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 375);
-  await button("Сохранить").click();
-  await button("Удалить тип «Вычисления»").click();
+  await button("Удалить тип «Compute»").click();
   await expect(dialog.getByText(/Сначала удалите/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await button("Удалить тариф «Базовый»").click();
+  await button("Удалить тариф «Стандарт»").click();
   await button("Удалить").click();
   await expect(page.getByText("Тариф удалён")).toBeVisible();
-  await button("Удалить тип «Вычисления»").click();
+  await button("Удалить тип «Compute»").click();
   await button("Удалить").click();
   await expect(page.getByText("Создайте первый тип тарифа")).toBeVisible();
   await button("Выйти").click();

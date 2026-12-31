@@ -170,19 +170,18 @@ async def test_publication_requires_an_unambiguous_timezone(migration_database, 
             session.add(plan("Invalid", kind, AT.replace(tzinfo=timezone_info)))
 
 
-async def test_editing_publication_during_a_repeated_dst_hour(migration_database):
+async def test_distinct_publications_during_a_repeated_dst_hour(migration_database):
     """Persist a new instant when a local clock repeats an hour."""
     first = datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"))
     second = first.replace(fold=1)
     kind = TariffPlanType(name="Subscription", field_types={})
     tariff = plan("Publication", kind, first)
     async with migration_database.write() as session:
-        session.add(tariff)
-        await session.flush()
-        tariff.published_at = second
+        other = plan("Second", kind, second)
+        session.add_all([tariff, other])
     async with migration_database.read() as session:
-        stored = await session.get(TariffPlan, tariff.id)
-        assert stored.published_at == second.astimezone(UTC)
+        assert (await session.get(TariffPlan, tariff.id)).published_at == first.astimezone(UTC)
+        assert (await session.get(TariffPlan, other.id)).published_at == second.astimezone(UTC)
 
 
 @pytest.mark.parametrize(
@@ -286,7 +285,7 @@ async def test_publication_uniqueness_uses_type_and_exact_instant(migration_data
         async with migration_database.write() as session:
             kind = await session.get(TariffPlanType, subscription.id)
             session.add(plan("Duplicate", kind, AT.astimezone(INDIA)))
-    with pytest.raises(IntegrityError, match="type_published_at|UNIQUE constraint"):
+    with pytest.raises(IntegrityError, match="immutable"):
         async with migration_database.engine.begin() as connection:
             await connection.execute(
                 update(TariffPlan.__table__)

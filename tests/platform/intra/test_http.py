@@ -79,10 +79,8 @@ async def test_mutations_require_intra_identity_and_origin(anonymous):
     plan = {"name": "Первая версия", "values": {}}
     for method, path, payload in (
         ("POST", "types", schema),
-        ("PUT", f"types/{key}", schema),
         ("DELETE", f"types/{key}", None),
         ("POST", f"types/{key}/plans", plan),
-        ("PUT", f"plans/{key}", plan),
         ("DELETE", f"plans/{key}", None),
     ):
         response = await anonymous.request(method, "/api/" + path, json=payload)

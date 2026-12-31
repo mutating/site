@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { signIn } from "./support";
 
-test("two open editors cannot overwrite a newer tariff type", async ({ page, context, request, browserName }) => {
+/** Two administrators working from the same snapshot must refresh after the first publication. */
+test("two open forms cannot publish from a stale snapshot", async ({ page, context, request, browserName }) => {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog");
   await page.goto("/tariffs");
@@ -13,25 +14,29 @@ test("two open editors cannot overwrite a newer tariff type", async ({ page, con
     await dialog.getByLabel("Название поля").last().fill(name);
   }
   await button("Создать").click();
-  await expect(dialog.getByRole("alert")).toContainText("повторяется");
+  await expect(dialog.getByRole("alert")).toContainText("повторяться");
   await button("Удалить поле 2").click();
   await button("Создать").click();
-  await button("Изменить тип «Хранение»").click();
-  await dialog.getByLabel("Название типа").fill("Старая правка");
-
+  await button("Новый тариф").click();
+  await dialog.getByLabel("Название тарифа").fill("Устаревший");
+  await dialog.getByLabel(/ГиБ/).fill("10");
   const second = await context.newPage();
   await second.goto(page.url());
-  await second.getByRole("button", { name: "Изменить тип «Хранение»" }).click();
-  await second.getByLabel("Название типа").fill("Облако");
-  await second.getByRole("button", { name: "Сохранить" }).click();
-  await expect(second.getByText("Тип обновлён")).toBeVisible();
-  await button("Сохранить").click();
+  await second.getByRole("button", { name: "Новый тариф" }).click();
+  await second.getByLabel("Название тарифа").fill("Облако");
+  await second.getByLabel(/ГиБ/).fill("11");
+  await second.getByRole("button", { name: "Создать", exact: true }).click();
+  await expect(second.getByText("Тариф создан")).toBeVisible();
+  await button("Создать").click();
   await expect(dialog.getByRole("alert")).toContainText("Данные изменились");
-  await expect(button("Сохранить")).toHaveCount(0);
+  await expect(button("Создать")).toHaveCount(0);
   await button("Обновить").click();
   await expect(page.getByRole("heading", { name: "Облако" })).toBeVisible();
-  await expect(page.getByText("Старая правка")).toHaveCount(0);
-  await button("Удалить тип «Облако»").click();
+  await expect(page.getByText("Устаревший")).toHaveCount(0);
+  await button("Удалить тариф «Облако»").click();
+  await button("Удалить").click();
+  await expect(page.getByText("Тариф удалён")).toBeVisible();
+  await button("Удалить тип «Хранение»").click();
   await button("Удалить").click();
   await expect(page.getByText("Тип удалён")).toBeVisible();
 });
@@ -125,9 +130,7 @@ test("identically named types remain distinct during selection and deletion", as
   await expect(select.locator("option")).toHaveText(labels);
   await select.selectOption({ label: labels[1] });
   await expect(page).toHaveURL("/tariffs?type=" + types[1].id);
-  await page.getByRole("button", { name: /Изменить тип/ }).click();
-  await expect(page.getByLabel("Название типа")).toHaveValue(types[1].name);
-  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.getByRole("button", { name: /Изменить тип/ })).toHaveCount(0);
   await page.getByRole("button", { name: /Удалить тип/ }).click();
   await expect(page.locator("dialog h3")).toContainText(labels[1]);
   await expect(page.locator("dialog h3")).not.toContainText(labels[0]);
@@ -157,39 +160,28 @@ test("zero-width characters cannot hide duplicate type or field labels", async (
   expect((await sent).postDataJSON().values).toEqual({ "Цена": "2", "Цена\u200b": "3" });
 });
 
-test("line breaks in stored names can be removed deliberately", async ({ page, request, browserName }) => {
+/** Show stored names across line breaks so the administrator can identify the requested record. */
+test("line breaks in stored names remain readable", async ({ page, request, browserName }) => {
   const group = { id: "cloud", name: "Cloud\nBasic", version: "v", documents: 0, fields: [], plans: [] };
   await page.route("**/api/tariffs", route => route.fulfill({ json: { accounts: 0, types: [group] } }));
-  await page.route("**/api/types/cloud", route => route.fulfill({ json: { id: group.id } }));
   await page.goto("/tariffs");
   await signIn(page, request, browserName + "-multiline");
-  await page.getByRole("button", { name: /Изменить тип/ }).click();
-  await page.getByLabel("Название типа").fill("CloudBasic");
-  const sent = page.waitForRequest("**/api/types/cloud");
-  await page.getByRole("button", { name: "Сохранить" }).click();
-  expect((await sent).postDataJSON().name).toBe("CloudBasic");
+  await expect(page.getByRole("button", { name: "Удалить тип «Cloud Basic»" })).toBeVisible();
 });
 
-test("existing unnamed records can be edited without being renamed", async ({ page, request, browserName }) => {
+/** Legacy records must be distinguishable even though immutable names cannot be changed. */
+test("existing unnamed records can be identified without renaming", async ({ page, request, browserName }) => {
   const plan = {
     id: "old", name: "", version: "v1", published_at: "2026-03-15T10:00:00Z",
     users: 0, accounts: 0, values: { cores: "2" },
   };
   const group = { id: "compute", name: "", version: "a", documents: 0, fields: [{ name: "cores", kind: "int" }], plans: [plan] };
   await page.route("**/api/tariffs", route => route.fulfill({ json: { accounts: 0, types: [group] } }));
-  await page.route("**/api/plans/old", route => route.fulfill({ json: { id: plan.id } }));
   await page.goto("/tariffs");
   await signIn(page, request, browserName + "-unnamed");
-  await page.getByRole("button", { name: /Изменить тип/ }).click();
-  const type = page.getByLabel("Название типа");
-  await expect(type).toHaveValue("");
-  expect(await type.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(true);
-  await page.getByRole("button", { name: "Отмена" }).click();
-  await page.getByRole("button", { name: "Изменить тариф «Без названия»" }).click();
-  await page.getByLabel(/cores/).fill("3");
-  const sent = page.waitForRequest("**/api/plans/old");
-  await page.getByRole("button", { name: "Сохранить" }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ name: "", values: { cores: "3" } });
+  await expect(page.getByRole("button", { name: "Удалить тип «Без названия»" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Удалить тариф «Без названия»" })).toBeVisible();
+  await expect(page.locator("article dd")).toHaveText("2");
 });
 
 test("visually identical field names retain distinct labels and exact keys", async ({ page, request, browserName }) => {
@@ -200,24 +192,24 @@ test("visually identical field names retain distinct labels and exact keys", asy
   };
   const type = { id: "cloud", name: "Cloud", fields, documents: 0, plans: [plan], version: "a" };
   await page.route("**/api/tariffs", route => route.fulfill({ json: { accounts: 0, types: [type] } }));
-  await page.route("**/api/plans/base", route => route.fulfill({ json: { id: plan.id } }));
+  await page.route("**/api/types/cloud/plans", route => route.fulfill({ json: { id: plan.id } }));
   await page.goto("/tariffs");
   await signIn(page, request, browserName + "-labels");
   await expect(page.locator("article dt")).toHaveCount(3);
   const labels = await page.locator("article dt").allInnerTexts();
   expect(new Set(labels.map(s => s.trim().replace(/\s+/g, " "))).size).toBe(3);
-  await page.getByRole("button", { name: /Изменить тариф/ }).click();
-  await expect(page.getByLabel(/Цена за час.*№1 Десятичное/)).toHaveValue("5");
-  await expect(page.getByLabel(/Цена за час.*№3 Десятичное/)).toHaveValue("11");
-  const second = page.getByLabel(/Цена за час.*№2/);
-  await expect(second).toHaveValue("8");
-  await second.fill("9");
-  const saving = page.waitForRequest("**/api/plans/base");
-  await page.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("button", { name: "Новый тариф" }).click();
+  await page.getByLabel("Название тарифа").fill("Next");
+  await page.getByLabel(/Цена за час.*№1 Десятичное/).fill("5");
+  await page.getByLabel(/Цена за час.*№3 Десятичное/).fill("11");
+  await page.getByLabel(/Цена за час.*№2/).fill("9");
+  const saving = page.waitForRequest("**/api/types/cloud/plans");
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
   expect((await saving).postDataJSON().values).toEqual({ ...plan.values, "Цена  за час": "9" });
 });
 
-test("a pending save freezes the submitted values and preserves unchanged names", async ({ page, request, browserName }) => {
+/** Keep the submitted draft stable in flight and editable again if validation fails. */
+test("a pending creation freezes the submitted values and lets the admin correct errors", async ({ page, request, browserName }) => {
   const plan = {
     id: "limited", name: " Basic ", version: "v1", published_at: "2026-03-15T10:00:00Z",
     users: 0, accounts: 0, values: { price: "5" },
@@ -227,21 +219,22 @@ test("a pending save freezes the submitted values and preserves unchanged names"
   await page.route("**/api/tariffs", route => route.fulfill({ json: { accounts: 0, types: [group] } }));
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/plans/limited", async route => {
+  await page.route("**/api/types/cloud/plans", async route => {
     await gate;
     await route.fulfill({ status: 409, json: { detail: "Проверьте цену." } });
   });
   await page.goto("/tariffs");
   await signIn(page, request, browserName + "-saving");
-  await page.getByRole("button", { name: /Изменить тариф/ }).click();
+  await page.getByRole("button", { name: "Новый тариф" }).click();
+  await page.getByLabel("Название тарифа").fill("Next");
   const price = page.getByLabel(/price/);
   await price.fill("10");
-  const sent = page.waitForRequest("**/api/plans/limited");
-  await page.getByRole("button", { name: "Сохранить" }).click();
+  const sent = page.waitForRequest("**/api/types/cloud/plans");
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
   const captured = (await sent).postDataJSON();
   await expect(price).toBeDisabled();
   await expect(page.getByLabel("Название тарифа")).toBeDisabled();
-  expect(captured.name).toBe(plan.name);
+  expect(captured.name).toBe("Next");
   expect(captured.values).toEqual({ price: "10" });
   release();
   await expect(page.getByRole("alert")).toHaveText("Проверьте цену.");
@@ -278,8 +271,8 @@ test("a removed type cannot silently switch the editor to another tariff", async
   });
   await page.goto("/tariffs?type=second");
   await signIn(page, request, browserName + "-removed");
-  await page.getByRole("button", { name: "Изменить тип «Резерв»" }).click();
-  await page.getByRole("button", { name: "Сохранить" }).click();
+  await page.getByRole("button", { name: "Удалить тип «Резерв»" }).click();
+  await page.getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("Запись не найдена.");
   await page.getByRole("button", { name: "Обновить" }).click();
   await expect(page.getByRole("button", { name: /Хранение/ }).first()).toBeVisible();
@@ -333,23 +326,19 @@ test("a stale editor cannot submit changes as a different administrator", async 
 test.describe("UTC date outside the local input range", () => {
   test.use({ timezoneId: "America/New_York" });
 
-  test("an early UTC publication can be renamed without moving it", async ({ page, request, browserName }) => {
+  /** Display dates outside the usual local calendar range without changing the publication instant. */
+  test("an early UTC publication is displayed without moving it", async ({ page, request, browserName }) => {
     const plan = {
       id: "early", name: "Ранний", version: "v1", published_at: "0001-01-01T00:00:00+00:00",
       users: 0, accounts: 0, values: {},
     };
     const type = { id: "old", name: "Legacy", version: "v1", documents: 0, fields: [], plans: [plan] };
     await page.route("**/api/tariffs", route => route.fulfill({ json: { accounts: 0, types: [type] } }));
-    await page.route("**/api/plans/early", route => route.fulfill({ json: { id: plan.id } }));
     await page.goto("/tariffs");
     await signIn(page, request, browserName + "-boundary");
-    await page.getByRole("button", { name: "Изменить тариф «Ранний»" }).click();
-    await page.getByLabel("Название тарифа").fill("Стартовый");
-    await expect(page.getByLabel(/Публикация/)).toHaveValue("");
-    expect(await page.locator("dialog form").evaluate((form: HTMLFormElement) => form.checkValidity())).toBe(true);
-    const edit = page.waitForRequest("**/api/plans/early");
-    await page.getByRole("button", { name: "Сохранить" }).click();
-    expect((await edit).postDataJSON()).not.toHaveProperty("published_at");
+    await expect(page.locator("article time")).toHaveText(plan.published_at);
+    await page.getByRole("button", { name: "Удалить тариф «Ранний»" }).click();
+    await expect(page.locator("dialog time")).toHaveText(plan.published_at);
   });
 });
 
@@ -367,7 +356,6 @@ test.describe("publication across a daylight saving transition", () => {
       plans.unshift({ ...plans[0], ...route.request().postDataJSON(), id: "new" });
       return route.fulfill({ status: 201, json: { id: "new" } });
     });
-    await page.route("**/api/plans/fall1", route => route.fulfill({ json: { id: "fall1" } }));
     await page.goto("/tariffs");
     await signIn(page, request, browserName + "-overlap");
     const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -391,13 +379,13 @@ test.describe("publication across a daylight saving transition", () => {
     await button("Удалить тариф «Осень»").last().click();
     await expect(page.locator("dialog time")).toHaveText(labels[2]);
     await button("Отмена").click();
-    await button("Изменить тариф «Осень»").nth(1).click();
-    await expect(page.locator("dialog time")).toHaveText(labels[1]);
-    await expect(occurrence.locator("option:checked")).toHaveText("Второй раз (UTC+01:00)");
+    await button("Новый тариф").click();
+    await page.getByLabel("Название тарифа").fill("Первый");
+    await page.getByLabel(/Публикация/).fill("2027-10-31T02:30");
     await occurrence.selectOption({ label: "Первый раз (UTC+02:00)" });
-    const edit = page.waitForRequest("**/api/plans/fall1");
-    await button("Сохранить").click();
-    expect((await edit).postDataJSON().published_at).toBe("2027-10-31T00:30:00.000Z");
+    const first = page.waitForRequest("**/api/types/dst/plans");
+    await button("Создать").click();
+    expect((await first).postDataJSON().published_at).toBe("2027-10-31T00:30:00.000Z");
   });
 
   test("a nonexistent local time cannot silently change the publication hour", async ({ page, request, browserName }) => {
@@ -432,13 +420,6 @@ test.describe("publication across a daylight saving transition", () => {
     await expect(page.getByText("Тариф создан")).toBeVisible();
     expect(dates).toEqual(["2027-03-28T01:30:00.000Z"]);
 
-    await page.route("**/api/plans/autumn", route => route.fulfill({ json: { id: plan.id } }));
-    await page.getByRole("button", { name: "Изменить тариф «Осень»" }).click();
-    await expect(time).toHaveValue(/^2027-10-31T02:30(:00)?$/);
-    await time.fill("2027-10-31T02:31");
-    const edit = page.waitForRequest("**/api/plans/autumn");
-    await page.getByRole("button", { name: "Сохранить", exact: true }).click();
-    expect((await edit).postDataJSON().published_at).toBe("2027-10-31T01:31:00.000Z");
   });
 });
 
@@ -462,38 +443,18 @@ test("billing confirmations, exact values, publication time and locked plans", a
   await page.route("**/api/types/first/plans", route => route.fulfill({
     status: 412, json: { detail: "Число счетов изменилось. Обновите страницу." },
   }));
-  await page.route("**/api/plans/active", route => route.fulfill({ json: { id: plan.id } }));
   await page.goto("/tariffs?type=second");
   await signIn(page, request, browserName + "-billing");
   await expect(page.getByText(values["Цена"], { exact: true })).toBeVisible();
   await expect(page.getByText("Да", { exact: true })).toBeVisible();
-  await button("Изменить тип «Рабочий»").click();
-  await expect(dialog.getByLabel("Название поля").first()).toBeDisabled();
-  await expect(dialog.getByLabel("Тип значения").first()).toBeDisabled();
-  await expect(button("Добавить поле")).toHaveCount(0);
-  await button("Отмена").click();
+  await expect(button("Изменить тип «Рабочий»")).toHaveCount(0);
+  await expect(button("Изменить тариф «Годовой»")).toHaveCount(0);
+  await expect(page.locator("article time")).toContainText("15:30:11.123456");
+  await expect(page.getByText(values["Лимит"], { exact: true })).toBeVisible();
   await button("Удалить тариф «Годовой»").click();
   await expect(dialog.getByText(/Удаление недоступно/)).toBeVisible();
   await expect(button("Удалить")).toHaveCount(0);
   await button("Закрыть").click();
-  await button("Изменить тариф «Годовой»").click();
-  await expect(dialog.getByLabel(/Публикация/)).toHaveValue("2026-03-15T15:30:11");
-  await expect(dialog.getByLabel(/Лимит/)).toHaveValue(values["Лимит"]);
-  await expect(dialog.getByLabel(/Доступ/)).toHaveValue("true");
-  await button("Сохранить").click();
-  await expect(dialog.getByRole("checkbox")).not.toBeChecked();
-  await dialog.getByRole("checkbox").check();
-  await clock?.send("Emulation.setTimezoneOverride", { timezoneId: "Europe/London" });
-  if (clock) expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("Europe/London");
-  const update = page.waitForRequest("**/api/plans/active");
-  await button("Сохранить").click();
-  const edit = await update;
-  expect(edit.method()).toBe("PUT");
-  expect(edit.headers()["if-match"]).toBe('"v1"');
-  expect(edit.postDataJSON()).toEqual({ name: plan.name, values, confirm_change: true, confirm_accounts: null });
-  await expect(page.getByText("Тариф обновлён")).toBeVisible();
-  await clock?.send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Kolkata" });
-
   await page.setViewportSize({ width: 375, height: 812 });
   await page.getByRole("combobox", { name: "Тип тарифа" }).selectOption("first");
   await expect(page).toHaveURL("/tariffs?type=first");
@@ -511,7 +472,7 @@ test("billing confirmations, exact values, publication time and locked plans", a
   await expect(confirmation).not.toBeChecked();
   await confirmation.check();
   await button("Создать").click();
-  await expect(dialog.getByRole("alert")).toContainText("Заполните поле «Лимит»");
+  await expect(dialog.getByRole("alert")).toContainText("Заполните все названия");
   await dialog.getByLabel(/Лимит/).fill("0");
   const create = page.waitForRequest("**/api/types/first/plans");
   await button("Создать").click();
@@ -520,7 +481,7 @@ test("billing confirmations, exact values, publication time and locked plans", a
   expect(post.headers()["if-match"]).toBe('"a"');
   expect(post.postDataJSON()).toEqual({
     name: "Запланированный", values: { ...values, "Лимит": "0", "Доступ": false },
-    published_at: "2031-03-15T10:00:00.000Z", confirm_accounts: 2, confirm_change: false,
+    published_at: "2031-03-15T10:00:00.000Z", confirm_accounts: 2,
   });
   await expect(dialog.getByRole("alert")).toContainText("Число счетов изменилось");
   await expect(button("Создать")).toHaveCount(0);

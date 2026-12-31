@@ -50,7 +50,7 @@ def anyio_backend():
 
 
 @pytest.fixture
-async def database_url(tmp_path):
+async def database_url(tmp_path, request):
     """Allocate a fresh SQLite file or a disposable PostgreSQL database per test."""
     admin_url = os.environ.get("THRONG_TEST_POSTGRES_ADMIN_URL")
     if not admin_url:
@@ -61,7 +61,9 @@ async def database_url(tmp_path):
     admin = await asyncpg.connect(admin_url)
     name = "throng_test_" + uuid4().hex
     try:
-        await admin.execute(f'CREATE DATABASE "{name}"')
+        encoding = {"latin1": "LATIN1", "euc_jp": "EUC_JP"}.get(getattr(request, "param", None))
+        options = f" TEMPLATE template0 ENCODING '{encoding}' LOCALE 'C'" if encoding else ""
+        await admin.execute(f'CREATE DATABASE "{name}"{options}')
         yield (
             make_url(admin_url)
             .set(drivername="postgresql+asyncpg", database=name)

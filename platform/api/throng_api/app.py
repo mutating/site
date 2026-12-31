@@ -37,6 +37,7 @@ from throng_api import (
     relay,
     resources,
     stun,
+    tariffs,
     token_checks,
 )
 from throng_api.config import Settings
@@ -242,6 +243,7 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
         avatars.company_router,
         accounts.public_router,
         accounts.router,
+        tariffs.router,
         token_checks.router,
         api_tokens.router,
         invitations.router,

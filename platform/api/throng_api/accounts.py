@@ -85,6 +85,7 @@ from throng_api.sharing import (
     member_with_profile,
     resolve_user,
 )
+from throng_api.tariffs import assign_registration_tariffs
 from throng_api.transport import ProtocolError, platform_redirect
 from throng_api.workload_images import POWERCELL_GUESTS
 
@@ -131,7 +132,10 @@ async def create_user(data: UserCreate, request: Request):
     values = data.model_dump(exclude={"password"})
     values["password_hash"] = await hash_password(data.password)
     async with request.app.state.db.write() as session:
-        return await saved(session, User(**values))
+        user = User(**values, created_at=request.app.state.clock())
+        profile = await saved(session, user)
+        await assign_registration_tariffs(session, user)
+        return profile
 
 
 async def issue_login(data: Login, request: Request, installation: UUID4 | None = None):

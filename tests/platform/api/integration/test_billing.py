@@ -62,6 +62,7 @@ from throng_api.models import (
     TariffValues,
     User,
     UserTariffPlan,
+    utcnow,
 )
 
 pytestmark = pytest.mark.anyio
@@ -149,8 +150,8 @@ async def test_tariff_names_validate_consistently(migration_database, model, nam
             session.add(row)
 
 
-async def test_tariff_round_trip_and_mutation(migration_database, tariff_plans):
-    """Keep UUIDs, field types and exact Decimals through a reload and in-place edits."""
+async def test_tariff_round_trip(migration_database, tariff_plans):
+    """Keep UUIDs, field types and exact Decimals through a reload."""
     starter, _, compute, _ = tariff_plans
     assert UUID(compute.id).version == UUID(compute.tariff_plan_type_id).version == 4
     async with migration_database.write() as session:
@@ -160,12 +161,6 @@ async def test_tariff_round_trip_and_mutation(migration_database, tariff_plans):
         assert plan.plan_type.field_types == {"rate": "decimal", "priority": "bool"}
         assert plan.field_values == compute.field_values
         assert type(plan.field_values["rate"]) is Decimal
-        plan.field_values["priority"] = False
-        plan.plan_type.name = "Cloud compute"
-    async with migration_database.read() as session:
-        plan = await session.get(TariffPlan, compute.id)
-        assert plan.field_values == {**compute.field_values, "priority": False}
-        assert plan.plan_type.name == "Cloud compute"
         assert type((await session.get(TariffPlan, starter.id)).field_values["projects"]) is int
         assert (
             await session.scalar(
@@ -176,18 +171,19 @@ async def test_tariff_round_trip_and_mutation(migration_database, tariff_plans):
         assert await session.scalar(select(literal(None, type_=TariffValues()))) is None
 
 
-async def test_tariff_field_dictionaries_persist_in_place_merges(migration_database, tariff_plans):
-    """Persist both dictionaries after merging matching fields into a stored plan and type."""
+async def test_tariff_field_dictionaries_reject_in_place_merges(migration_database, tariff_plans):
+    """Even a coordinated addition of a field and value cannot change an existing tariff."""
     compute = tariff_plans[2]
-    async with migration_database.write() as session:
-        plan = await session.get(TariffPlan, compute.id)
-        plan.plan_type.field_types |= {"capacity": "int"}
-        plan.field_values |= {"capacity": 2}
+    with pytest.raises(IntegrityError, match="immutable"):
+        async with migration_database.write() as session:
+            plan = await session.get(TariffPlan, compute.id)
+            plan.plan_type.field_types |= {"capacity": "int"}
+            plan.field_values |= {"capacity": 2}
 
     async with migration_database.read() as session:
         plan = await session.get(TariffPlan, compute.id)
-        assert plan.plan_type.field_types == {**compute.plan_type.field_types, "capacity": "int"}
-        assert plan.field_values == {**compute.field_values, "capacity": 2}
+        assert plan.plan_type.field_types == compute.plan_type.field_types
+        assert plan.field_values == compute.field_values
 
 
 @pytest.mark.parametrize(
@@ -269,42 +265,45 @@ async def test_tariff_plan_requires_a_type(migration_database, type_id):
             session.add(TariffPlan(name="Invalid", tariff_plan_type_id=type_id, field_values={}))
 
 
-async def test_edited_tariff_keeps_all_plans_valid(migration_database, tariff_plans):
-    """Check mutations of existing plans and all plans affected by an edited field schema."""
-    starter, pro, _, storage = tariff_plans
-    type_id = starter.tariff_plan_type_id
-    with pytest.raises(ValueError, match="'projects' must be int"):
-        async with migration_database.write() as session:
-            plan = await session.get(TariffPlan, starter.id)
-            plan.field_values["projects"] = False
-    with pytest.raises(ValueError, match="exactly the declared fields"):
-        async with migration_database.write() as session:
-            plan_type = await session.get(TariffPlanType, type_id)
-            plan_type.field_types["priority"] = "bool"
-    async with migration_database.write() as session:
+async def test_tariffs_and_types_are_immutable(migration_database, tariff_plans):
+    """Prevent edits of scalar fields, names, identities, publication, type and schema."""
+    starter, _, _, storage = tariff_plans
+    for model, key, attrs in (
+        (
+            TariffPlan,
+            starter.id,
+            {
+                "id": str(uuid4()),
+                "name": "New name",
+                "field_values": {"projects": 2},
+                "tariff_plan_type_id": storage.tariff_plan_type_id,
+                "published_at": utcnow(),
+            },
+        ),
+        (
+            TariffPlanType,
+            starter.tariff_plan_type_id,
+            {
+                "id": str(uuid4()),
+                "name": "New type",
+                "field_types": {"projects": "bool"},
+            },
+        ),
+    ):
+        for attr, value in attrs.items():
+            with pytest.raises(IntegrityError, match="immutable"):
+                async with migration_database.write() as session:
+                    stored = await session.get(model, key)
+                    setattr(stored, attr, value)
+    async with migration_database.read() as session:
         plan = await session.get(TariffPlan, starter.id)
-        obsolete_plan = await session.get(TariffPlan, pro.id)
-        assert plan.field_values == {"projects": 1}
-        assert plan.plan_type.field_types == {"projects": "int"}
-        plan.plan_type.field_types["priority"] = "bool"
-        plan.field_values["priority"] = True
-        await session.delete(obsolete_plan)
-    async with migration_database.write() as session:
-        new_plan = TariffPlan(
-            name="Team",
-            tariff_plan_type_id=type_id,
-            field_values={"projects": 20, "priority": True},
-        )
-        session.add(new_plan)
-    with pytest.raises(ValueError, match="exactly the declared fields"):
-        async with migration_database.write() as session:
-            plan = await session.get(TariffPlan, new_plan.id)
-            plan.tariff_plan_type_id = storage.tariff_plan_type_id
+        assert plan.field_values == starter.field_values
+        assert plan.plan_type.name == "Subscription"
 
 
-@pytest.mark.parametrize(("kind", "value"), [("bool", True), ("decimal", Decimal("1.000"))])
-async def test_replacing_tariff_values_persists_a_change_of_type(migration_database, kind, value):
-    """Save the new JSON type even when Python considers the old and new values equal."""
+@pytest.mark.parametrize("value", [True, Decimal("1.000")])
+async def test_equal_python_values_cannot_replace_a_tariff_field(migration_database, value):
+    """Distinguish int, decimal and boolean values even if Python considers them equal."""
     plan = TariffPlan(
         name="Starter",
         plan_type=TariffPlanType(name="Subscription", field_types={"limit": "int"}),
@@ -312,15 +311,13 @@ async def test_replacing_tariff_values_persists_a_change_of_type(migration_datab
     )
     async with migration_database.write() as session:
         session.add(plan)
-    async with migration_database.write() as session:
-        current = await session.get(TariffPlan, plan.id)
-        current.plan_type.field_types = {"limit": kind}
-        current.field_values = {"limit": value}
+    with pytest.raises(IntegrityError, match="immutable"):
+        async with migration_database.write() as session:
+            current = await session.get(TariffPlan, plan.id)
+            current.field_values = {"limit": value}
     async with migration_database.read() as session:
         saved = await session.get(TariffPlan, plan.id)
-        assert saved.plan_type.field_types == {"limit": kind}
-        assert saved.field_values["limit"] == value
-        assert type(saved.field_values["limit"]) is type(value)
+        assert type(saved.field_values["limit"]) is int
 
 
 @pytest.mark.parametrize("use_relationship", [True, False])
@@ -331,7 +328,9 @@ async def test_new_tariff_cannot_use_a_stale_schema(migration_database, use_rela
         session.add(cached)
     async with migration_database.write() as session:
         current = await session.get(TariffPlanType, cached.id)
-        current.field_types["limit"] = "bool"
+        await session.delete(current)
+        await session.flush()
+        session.add(TariffPlanType(id=cached.id, name="Replacement", field_types={"limit": "bool"}))
     with pytest.raises(ValueError, match="'limit' must be bool"):
         async with migration_database.write() as session:
             session.add(cached)
@@ -343,46 +342,17 @@ async def test_new_tariff_cannot_use_a_stale_schema(migration_database, use_rela
         assert not (await session.scalars(select(TariffPlan.id))).all()
 
 
-async def test_schema_edit_checks_stored_values_of_detached_plans(migration_database):
-    """A cached plan cannot validate a schema edit against a value that is no longer stored."""
-    cached = TariffPlan(
-        name="Starter",
-        plan_type=TariffPlanType(name="Subscription", field_types={"limit": "int"}),
-        field_values={"limit": 5},
-    )
-    async with migration_database.write() as session:
-        session.add(cached)
-    plan_id = cached.id
-    async with migration_database.write() as session:
-        current = await session.get(TariffPlan, plan_id)
-        current.plan_type.field_types["limit"] = "bool"
-        current.field_values["limit"] = True
-    with pytest.raises(ValueError, match="'limit' must be int"):
-        async with migration_database.write() as session:
-            session.add(cached)
-            cached.plan_type.field_types["limit"] = "int"
-    async with migration_database.read() as session:
-        saved = await session.get(TariffPlan, plan_id)
-        assert saved.plan_type.field_types == {"limit": "bool"}
-        assert saved.field_values["limit"] is True
-
-
-async def test_tariff_edit_checks_the_stored_type_after_reassignment(
-    migration_database, tariff_plans
-):
-    """Changing values on a detached plan cannot rely on the type it used to reference."""
+async def test_detached_tariff_cannot_move_to_another_type(migration_database, tariff_plans):
+    """Reject updates through a cached relationship, including an otherwise valid schema."""
     cached, _, _, _ = tariff_plans
     plan_id = cached.id
-    async with migration_database.write() as session:
-        current = await session.get(TariffPlan, plan_id)
-        current.plan_type = TariffPlanType(name="Flag", field_types={"projects": "bool"})
-        current.field_values["projects"] = True
-    with pytest.raises(ValueError, match="'projects' must be bool"):
+    with pytest.raises(IntegrityError, match="immutable"):
         async with migration_database.write() as session:
             session.add(cached)
-            cached.field_values["projects"] = 8
+            cached.plan_type = TariffPlanType(name="Flag", field_types={"projects": "bool"})
+            cached.field_values = {"projects": True}
     async with migration_database.read() as session:
-        assert (await session.get(TariffPlan, plan_id)).field_values["projects"] is True
+        assert type((await session.get(TariffPlan, plan_id)).field_values["projects"]) is int
 
 
 @pytest.mark.parametrize("field_type", ["int", "bool"])
@@ -392,12 +362,7 @@ async def test_replacing_a_type_with_the_same_id_checks_existing_plans(
     """Check the new schema when SQLAlchemy combines a delete and insert into an update."""
     starter, _, _, _ = tariff_plans
     type_id = starter.tariff_plan_type_id
-    outcome = (
-        pytest.raises(ValueError, match="'projects' must be bool")
-        if field_type == "bool"
-        else nullcontext()
-    )
-    with outcome:
+    with pytest.raises(IntegrityError, match="immutable"):
         async with migration_database.write() as session:
             await session.delete(await session.get(TariffPlanType, type_id))
             session.add(
@@ -406,34 +371,31 @@ async def test_replacing_a_type_with_the_same_id_checks_existing_plans(
     async with migration_database.read() as session:
         restored = await session.get(TariffPlanType, type_id)
         assert restored.field_types == {"projects": "int"}
-        assert restored.name == ("Replacement" if field_type == "int" else "Subscription")
+        assert restored.name == "Subscription"
 
 
-async def test_ancestor_rollback_restores_the_object_replaced_at_the_same_key(
-    migration_database, tariff_plans
-):
+async def test_ancestor_rollback_restores_the_object_replaced_at_the_same_key(migration_database):
     """Retain an original instance after an open child replaced it in one flush."""
-    type_id = tariff_plans[0].tariff_plan_type_id
     async with migration_database.write() as session:
-        original = await session.get(TariffPlanType, type_id)
+        original = TariffPlanType(name="Subscription", field_types={"projects": "int"})
+        session.add(original)
+        await session.flush()
+        type_id = original.id
         outer = await session.begin_nested()
         await session.begin_nested()
         await session.delete(original)
+        await session.flush()
         replacement = TariffPlanType(
             id=type_id, name="Replacement", field_types={"projects": "int"}
         )
         session.add(replacement)
         await session.flush()
         assert await session.get(TariffPlanType, type_id) is replacement
-
         await outer.rollback()
-
         assert await session.get(TariffPlanType, type_id) is original
         assert original.name == "Subscription"
-        original.name = "Retained"
-
     async with migration_database.read() as session:
-        assert (await session.get(TariffPlanType, type_id)).name == "Retained"
+        assert (await session.get(TariffPlanType, type_id)).name == "Subscription"
 
 
 async def test_tariff_ids_are_canonical_before_assignment(migration_database, billing_owners):
@@ -527,7 +489,7 @@ async def test_billing_migration_accepts_uuids_on_utf16_sqlite(tmp_path, encodin
 async def test_tariff_update_rejects_signaling_nan(migration_database, tariff_plans):
     """A replacement dictionary can be compared without evaluating a signaling NaN."""
     _, _, compute, _ = tariff_plans
-    with pytest.raises(ValueError, match="'rate' must be finite"):
+    with pytest.raises(IntegrityError, match="immutable"):
         async with migration_database.write() as session:
             current = await session.get(TariffPlan, compute.id)
             current.field_values = {**current.field_values, "rate": Decimal("sNaN")}
@@ -536,13 +498,13 @@ async def test_tariff_update_rejects_signaling_nan(migration_database, tariff_pl
 async def test_repeatable_read_cannot_commit_a_schema_for_an_unseen_new_plan(
     migration_database,
 ):
-    """A plan insert changes the type's row version so an older schema writer must retry."""
+    """The database rejects schema edits even from older transaction snapshots."""
     if migration_database.engine.dialect.name != "postgresql":
         pytest.skip("Use PostgreSQL's repeatable-read isolation")
     plan_type = TariffPlanType(name="Subscription", field_types={"limit": "int"})
     async with migration_database.write() as session:
         session.add(plan_type)
-    with pytest.raises(DBAPIError, match="could not serialize access"):
+    with pytest.raises(DBAPIError, match="immutable|could not serialize access"):
         async with migration_database.sessions.begin() as editor:
             await editor.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             current = await editor.get(TariffPlanType, plan_type.id)
@@ -581,12 +543,11 @@ async def test_session_dml_cannot_bypass_tariff_validation(migration_database, t
                 match="Write tariff types and plans through mapped instances",
             ):
                 await session.execute(statement)
-        plan = await session.get(TariffPlan, starter.id)
-        plan.field_values["projects"] = 2
+
     async with migration_database.read() as session:
         saved = await session.get(TariffPlan, starter.id)
         assert saved.plan_type.field_types == {"projects": "int"}
-        assert saved.field_values == {"projects": 2}
+        assert saved.field_values == {"projects": 1}
 
 
 async def test_user_can_hold_different_plan_types_and_replace_a_plan(
