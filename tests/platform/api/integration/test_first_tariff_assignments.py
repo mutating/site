@@ -173,11 +173,13 @@ async def test_subsequent_insert_or_upsert_does_not_refill_a_missing_slot(
         await connection.execute(
             dialect_insert(catalogue).values(row).on_conflict_do_nothing(index_elements=["id"])
         )
-        await connection.execute(
-            dialect_insert(catalogue)
-            .values(row)
-            .on_conflict_do_update(index_elements=["id"], set_={"name": "Renamed"})
-        )
+        with pytest.raises(IntegrityError, match="immutable"):
+            async with connection.begin_nested():
+                await connection.execute(
+                    dialect_insert(catalogue)
+                    .values(row)
+                    .on_conflict_do_update(index_elements=["id"], set_={"name": "Renamed"})
+                )
         await connection.execute(
             insert(catalogue).values(tariff_row(kind.id, "Backdated revision", AT))
         )
@@ -1119,20 +1121,20 @@ async def test_postgres_account_replacement_overlaps_first_tariff(
     await assert_assignments(migration_database, expected)
 
 
-async def test_postgres_catalogue_edit_can_overlap_publishing_a_first_tariff(
+async def test_postgres_catalogue_write_can_overlap_publishing_a_first_tariff(
     migration_database, existing_accounts
 ):
-    """Acquire the coordination row before the type row in both mapped transactions."""
+    """Serialize concurrent publishers when one transaction is already writing the catalogue."""
     if migration_database.engine.dialect.name != "postgresql":
         pytest.skip("PostgreSQL can lock the tariff type and coordination rows independently")
-    kind = TariffPlanType(name="Subscription", field_types={})
+    kind = TariffPlanType(name="Subscription", field_types={"limit": "int"})
     async with migration_database.write() as session:
         session.add(kind)
     first_id, second_id = str(uuid4()), str(uuid4())
     reached = asyncio.get_running_loop().create_future()
 
     async def publish():
-        """Flush a plan whose values match the new schema in the other transaction."""
+        """Try to publish a plan while another catalogue write holds the coordination row."""
         async with migration_database.sessions.begin() as session:
             reached.set_result(await session.scalar(text("SELECT pg_backend_pid()")))
             session.add(
@@ -1150,7 +1152,7 @@ async def test_postgres_catalogue_edit_can_overlap_publishing_a_first_tariff(
         async with migration_database.sessions.begin() as editing:
             holder = await editing.scalar(text("SELECT pg_backend_pid()"))
             schema = await editing.get(TariffPlanType, kind.id)
-            schema.field_types = {"limit": "int"}
+            editing.add(TariffPlanType(name="Concurrent type", field_types={}))
             await editing.flush()
             task = asyncio.create_task(publish())
             waiting = await asyncio.wait_for(reached, 10)
@@ -1159,7 +1161,7 @@ async def test_postgres_catalogue_edit_can_overlap_publishing_a_first_tariff(
                 TariffPlan(
                     id=first_id,
                     plan_type=schema,
-                    name="Plan from schema editor",
+                    name="Plan from catalogue writer",
                     field_values={"limit": 1},
                     published_at=AT,
                 )
@@ -1613,18 +1615,16 @@ async def test_postgres_upgrade_uses_the_schema_containing_the_billing_tables(
     )
 
 
-@pytest.mark.parametrize("remove", ["delete", "move"])
 async def test_postgres_an_older_snapshot_cannot_skip_reactivating_an_emptied_type(
-    migration_database, existing_accounts, remove
+    migration_database, existing_accounts
 ):
     """Changing the catalogue must invalidate snapshots that still see its removed plan."""
     if migration_database.engine.dialect.name != "postgresql":
         pytest.skip("PostgreSQL can keep a repeatable-read snapshot across another write")
     kind = TariffPlanType(name="Subscription", field_types={})
-    destination = TariffPlanType(name="Archive", field_types={})
     original = plan("Before removal", kind, AT)
     async with migration_database.write() as session:
-        session.add_all([original, destination])
+        session.add(original)
     replacement = tariff_row(kind.id, "Replacement", AT + TICK)
     insert_replacement = insert(TariffPlan.__table__).values(replacement)
     async with migration_database.engine.connect() as older:
@@ -1640,13 +1640,7 @@ async def test_postgres_an_older_snapshot_cannot_skip_reactivating_an_emptied_ty
                     )
                     where = TariffPlan.id == original.id
                     catalogue = TariffPlan.__table__
-                    await other.execute(
-                        catalogue.delete().where(where)
-                        if remove == "delete"
-                        else update(catalogue)
-                        .where(where)
-                        .values(tariff_plan_type_id=destination.id)
-                    )
+                    await other.execute(catalogue.delete().where(where))
                 await older.execute(insert_replacement)
         assert rejected.value.orig.sqlstate == "40001"
     async with migration_database.engine.begin() as retry:
@@ -1716,7 +1710,8 @@ async def test_postgres_catalogue_reload_can_overlap_account_creation(
                 await loader.execute(truncate)
                 follower = asyncio.create_task(create_account())
                 await wait_for_postgres_blocker(migration_database, holder)
-                await loader.execute(insert_replacement)
+                # Coordinated sessions validate the catalogue through mapped rows.
+                loader.add(TariffPlan(**replacement))
         finally:
             if follower is not None:
                 await asyncio.wait_for(follower, 10)
@@ -1798,7 +1793,9 @@ async def test_postgres_assignment_reload_releases_its_lock_for_a_waiting_writer
         """Restore the supplied account slots using the existing catalogue row."""
         async with migration_database.engine.begin() as loader:
             await loader.exec_driver_sql("SET LOCAL statement_timeout = '2s'")
-            await loader.exec_driver_sql("TRUNCATE payment_account_tariff_plans")
+            await loader.exec_driver_sql(
+                "TRUNCATE payment_account_tariff_plans, payment_account_tariff_selections"
+            )
             await loader.execute(
                 insert(PaymentAccountTariffPlan.__table__),
                 [

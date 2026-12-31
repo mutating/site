@@ -6,7 +6,6 @@ const paths = {
   logout: "M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M8 12h13m-5-5 5 5-5 5",
   plus: "M12 5v14M5 12h14",
   close: "m6 6 12 12M18 6 6 18",
-  edit: "m4 15 12-12 5 5-12 12-6 1zM13 6l5 5",
   delete: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
   chevron: "m9 6 6 6-6 6",
 };

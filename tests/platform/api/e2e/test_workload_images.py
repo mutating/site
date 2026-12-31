@@ -107,7 +107,7 @@ async def test_generic_capacity_replay_accepts_an_empty_image_list(api, agent_ap
 )
 @pytest.mark.parametrize("alias_first", [True, False])
 async def test_powercell_image_selection_resolves_before_storage_replay_and_agent_task_creation(
-    api, agent_api, app, computer, isolate_payload, image_fields, reference, alias_first
+    api, agent_api, app, computer, direct_payload, image_fields, reference, alias_first
 ):
     """Resolve the Power Cell image before storage replay and agent task creation."""
     runner = reference.startswith(RUNNER_IMAGE_FAMILY)
@@ -119,7 +119,7 @@ async def test_powercell_image_selection_resolves_before_storage_replay_and_agen
         row.capacity_report = {"image_families": [RUNNER_IMAGE_FAMILY]} if runner else None
         row.network_enabled = runner
     payload = {
-        **isolate_payload,
+        **direct_payload,
         "runtime": "powercell-ubuntu-arm64-v1",
         "architecture": "arm64",
     }
@@ -159,10 +159,10 @@ async def test_powercell_image_selection_resolves_before_storage_replay_and_agen
     [({}, "ubuntu"), ({"image": "ubuntu"}, "ubuntu"), ({"image": "actions"}, "actions")],
 )
 async def test_other_runtimes_keep_literal_image_names(
-    api, agent_api, isolate_payload, image_fields, image
+    api, agent_api, direct_payload, image_fields, image
 ):
     """Preserve literal image names for runtimes outside Power Cells."""
-    payload = {**isolate_payload}
+    payload = {**direct_payload}
     payload.pop("image")
     response = await api.post(
         "/v1/isolates",
@@ -177,12 +177,12 @@ async def test_other_runtimes_keep_literal_image_names(
 
 
 @pytest.mark.parametrize("image", [None, "", " "])
-async def test_explicit_invalid_image_does_not_use_the_default(api, isolate_payload, image):
+async def test_explicit_invalid_image_does_not_use_the_default(api, direct_payload, image):
     """Reject an explicit unsupported image instead of silently applying the default."""
     response = await api.post(
         "/v1/isolates",
         headers={"Idempotency-Key": str(uuid4())},
-        json={**isolate_payload, "runtime": "powercell-ubuntu-arm64-v1", "image": image},
+        json={**direct_payload, "runtime": "powercell-ubuntu-arm64-v1", "image": image},
     )
     assert response.status_code == 422, response.text
 
@@ -200,7 +200,7 @@ async def test_openapi_advertises_the_optional_image_and_ubuntu_default(client):
     [("actions", False), (RUNNER_IMAGE_FAMILY + ":latest", False), ("actions", True)],
 )
 async def test_scheduler_requires_image_support_and_network_then_forgets_it_on_restart(
-    api, agent_api, app, computer, isolate_payload, monkeypatch, image, alternate_guest
+    api, agent_api, app, computer, direct_payload, monkeypatch, image, alternate_guest
 ):
     """Apply Power Cell image and session rules to each registered guest.
 
@@ -222,7 +222,7 @@ async def test_scheduler_requires_image_support_and_network_then_forgets_it_on_r
         "/v1/isolates",
         headers={"Idempotency-Key": str(uuid4())},
         json={
-            **isolate_payload,
+            **direct_payload,
             "runtime": guest.runtime,
             "architecture": guest.architecture,
             "image": image,
@@ -265,13 +265,13 @@ async def test_discovery_advertises_the_optional_extension(client):
     }
 
 
-async def test_unsupported_powercell_image_is_rejected_before_queueing(api, isolate_payload):
+async def test_unsupported_powercell_image_is_rejected_before_queueing(api, direct_payload):
     """Reject unsupported Power Cell images before placing work in the queue."""
     response = await api.post(
         "/v1/isolates",
         headers={"Idempotency-Key": str(uuid4())},
         json={
-            **isolate_payload,
+            **direct_payload,
             "runtime": "powercell-ubuntu-arm64-v1",
             "image": "untrusted:latest",
         },

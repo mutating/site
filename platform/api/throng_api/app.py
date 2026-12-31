@@ -26,6 +26,7 @@ from throng_api import (
     computers,
     connections,
     controller,
+    direct,
     github,
     github_catalog,
     github_webhook,
@@ -33,14 +34,17 @@ from throng_api import (
     jobs,
     organization_directory,
     powercell,
+    relay,
     resources,
+    stun,
+    tariffs,
     token_checks,
 )
 from throng_api.config import Settings
 from throng_api.database import COMPUTER_POOL_CHECK_REVISION_HEADER, Database
 from throng_api.models import utcnow
 from throng_api.security import ORGANIZATION_HEADER, ORGANIZATION_MEMBERSHIP_HEADER
-from throng_api.transport import ProtocolError, RequestLog
+from throng_api.transport import ControlBodyLimit, ProtocolError, RequestLog
 
 
 def create_app(settings: Settings | None = None, *, clock=utcnow):
@@ -59,7 +63,12 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
                 ci_task = asyncio.create_task(
                     ci_controller.run(app, stop), name="github-ci-controller"
                 )
-            yield
+            async with (
+                stun.listener(settings.stun_host, settings.stun_port) as stun_address,
+                relay.lifecycle(app),
+            ):
+                app.state.stun_address = stun_address
+                yield
         finally:
             if task:
                 # Finish the current transaction before disposing connections.
@@ -91,11 +100,10 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
             "`/users/{id}/resources/*` и `/companies/{id}/resources/*`. "
             "История использует интервал `[from,to)` с часовым поясом и "
             "пагинацию `snapshot_revision` / `after_revision`.\n\n"
-            "**Исполнение:** загрузите исходный файл, создайте изолят и дождитесь `ready`. "
-            "Создание изолята и команды возвращает `202` с ID; статусы и результаты "
-            "доступны через `/v1/commands/statuses` и `/v1/commands/results`. "
-            "Внешняя отмена доставленной команды проходит через `cancel_requested` "
-            "до подтверждения остановки агентом.\n\n"
+            "**Исполнение.** Запросите лимит через `GET /v1/artifacts/limit`, "
+            "создайте изолят с параметрами `transfer`, получите `offer` агента "
+            "и выберите `transport`. Передайте состояние и дождитесь `ready`. "
+            "Команды, результаты и снимки передаются по выбранному каналу.\n\n"
             "**Агент:** используйте **Authorize → AgentCredential**, затем "
             "`POST /agent/v1/session`. Для операций активной сессии передавайте "
             "`X-Agent-Session` с её UUID. При сверке результата (`receipt`) укажите "
@@ -110,6 +118,7 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
     app.state.clock = clock
     app.state.last_controller_tick = None
     app.add_middleware(agents.VersionGate, settings=settings)
+    app.add_middleware(ControlBodyLimit)
     app.add_middleware(RequestLog)
 
     @app.exception_handler(ProtocolError)
@@ -234,6 +243,7 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
         avatars.company_router,
         accounts.public_router,
         accounts.router,
+        tariffs.router,
         token_checks.router,
         api_tokens.router,
         invitations.router,
@@ -244,6 +254,8 @@ def create_app(settings: Settings | None = None, *, clock=utcnow):
         benchmarks.agent_router,
         artifacts.router,
         jobs.router,
+        direct.router,
+        relay.router,
         agents.router,
         powercell.router,
         powercell.user_router,

@@ -17,6 +17,12 @@ async def company_artifact(api, company):
 
 
 @pytest.fixture
+def company_direct_payload(company, direct_payload):
+    """An explicit organization pool for direct transfer authorization tests."""
+    return {**direct_payload, "company_id": company["id"]}
+
+
+@pytest.fixture
 def company_isolate_payload(company, company_artifact):
     """Provide a valid explicit company-pool request with matching state ownership."""
     return {
@@ -36,7 +42,7 @@ def company_isolate_payload(company, company_artifact):
 async def company_isolate(api, client, company_agent, company_isolate_payload):
     """Provision a company isolate through its actual assigned worker's HTTP protocol."""
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json=company_isolate_payload,
     )
@@ -101,7 +107,7 @@ async def member_execution(other_api, client, membership, company_agent, company
     """Let a current member provision an isolate and finish a command, preserving their retry keys."""
     isolate_key, command_key = str(uuid4()), str(uuid4())
     response = await other_api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": isolate_key},
         json=company_isolate_payload,
     )
@@ -155,7 +161,7 @@ def api_requests(
     token_ownership,
     access_token,
     artifact,
-    isolate_payload,
+    direct_payload,
     isolate,
     running_command,
     computer_resources,
@@ -174,6 +180,14 @@ def api_requests(
             "/v1/api-tokens",
             "manage",
             {"json": {"user_id": user["id"], "name": "API client", "scopes": ["read"]}},
+        ),
+        ("GET", "/v1/payment-accounts", "read", {}),
+        ("GET", "/v1/tariffs", "read", {}),
+        (
+            "PUT",
+            "/v1/tariffs/{plan_id}/selection",
+            "manage",
+            {"json": {"variation": "subscription", "option_key": "none"}},
         ),
         ("GET", "/v1/organization-directory", "read", {}),
         ("GET", "/v1/github/status", "read", {}),
@@ -373,15 +387,30 @@ def api_requests(
                 {"json": {"cleanup_confirmed": True}},
             ),
             ("GET", "/v1/artifacts", "read", {}),
+            ("GET", "/v1/artifacts/limit", "read", {}),
             ("POST", "/v1/artifacts", "execute", {"content": b"unauthorized state"}),
             ("GET", "/v1/artifacts/{artifact_id}", "read", {}),
             ("GET", "/v1/artifacts/{artifact_id}/content", "read", {}),
             ("DELETE", "/v1/artifacts/{artifact_id}", "execute", {}),
             ("GET", "/v1/isolates", "read", {}),
-            ("POST", "/v1/isolates", "execute", {"json": isolate_payload}),
+            ("POST", "/v1/isolates", "execute", {"json": direct_payload}),
             ("GET", "/v1/isolates/{isolate_id}", "read", {}),
             ("DELETE", "/v1/isolates/{isolate_id}", "execute", {}),
             ("POST", "/v1/isolates/{isolate_id}/renew", "execute", {}),
+            ("GET", "/v1/isolates/{isolate_id}/offer", "execute", {}),
+            (
+                "POST",
+                "/v1/isolates/{isolate_id}/transport",
+                "execute",
+                {"json": {"transport": "http"}},
+            ),
+            ("GET", "/v1/isolates/{isolate_id}/relay", "execute", {"params": {"seq": 0}}),
+            (
+                "POST",
+                "/v1/isolates/{isolate_id}/relay",
+                "execute",
+                {"params": {"seq": 0}, "content": b'J{"op":"hello"}'},
+            ),
             (
                 "POST",
                 "/v1/isolates/{isolate_id}/commands",
@@ -505,6 +534,7 @@ def api_requests(
     identifiers["token"] = "inv_" + "x" * 43
     identifiers["diagnostic_id"] = str(uuid4())
     identifiers["installation_id"] = 123
+    identifiers["plan_id"] = str(uuid4())
     identifiers["route_id"] = str(uuid4())
     identifiers["repository_id"] = 42
     requests.extend(
@@ -584,6 +614,38 @@ def agent_requests(agent, artifact, running_command):
             {"json": {"clean_start": True, "previous_session_id": agent["session"]["session_id"]}},
         ),
         ("POST", "/agent/v1/heartbeat", {}),
+        (
+            "POST",
+            "/agent/v1/isolates/{isolate_id}/offer",
+            {"json": {"candidates": [], "certificate": ""}},
+        ),
+        ("GET", "/agent/v1/isolates/{isolate_id}/transport", {}),
+        ("GET", "/agent/v1/isolates/{isolate_id}/relay", {"params": {"seq": 0}}),
+        (
+            "POST",
+            "/agent/v1/isolates/{isolate_id}/relay",
+            {"params": {"seq": 0}, "content": b'J{"op":"hello"}'},
+        ),
+        (
+            "POST",
+            "/agent/v1/isolates/{isolate_id}/events",
+            {
+                "json": {
+                    "events": [
+                        {
+                            "id": running_command["command"]["id"],
+                            "started_at": "2026-10-08T12:00:00Z",
+                            "finished_at": "2026-10-08T12:00:01Z",
+                            "status": "completed",
+                            "returncode": 0,
+                            "sent_bytes": 1024,
+                            "received_bytes": 200,
+                            "transport": "http",
+                        }
+                    ]
+                }
+            },
+        ),
         ("POST", "/agent/v1/tasks/claim", {"json": {"wait_seconds": 0}}),
         ("GET", "/agent/v1/tasks/{task_id}", {}),
         ("POST", "/agent/v1/tasks/{task_id}/ack", {}),

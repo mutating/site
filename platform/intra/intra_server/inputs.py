@@ -3,7 +3,7 @@
 import re
 from datetime import UTC
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import HTTPException
 from pydantic import (
@@ -13,8 +13,19 @@ from pydantic import (
     Field,
     StrictBool,
     StrictStr,
-    StringConstraints,
     field_validator,
+)
+
+from throng_api.tariff_variations import (
+    MAX_VARIATION_NAME_BYTES,
+    CatalogueName,
+    FixedField,
+    FreeField,
+    Option,
+    OptionKey,
+    ScalarField,
+    StrictRecord,
+    has_text,
 )
 
 
@@ -22,59 +33,99 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-# Require valid Unicode text without NULs for every stored catalogue name.
-CatalogueName = Annotated[StrictStr, StringConstraints(pattern=r"^[^\x00]*$")]
-
-
-def has_text(value):
-    return any(char.isprintable() and not char.isspace() for char in value)
-
-
 class NamedInput(Input):
     name: CatalogueName
 
-    def stored_name(self, previous=None):
-        # Legacy records can be unnamed. Editing values must not rename them.
-        if self.name == previous:
-            return self.name
+    def stored_name(self):
         name = self.name.strip()
         if len(name) > 200 or not has_text(name):
             raise HTTPException(422, "Укажите название длиной от 1 до 200 символов.")
         return name
 
 
-class FieldInput(Input):
-    name: CatalogueName
-    kind: Literal["int", "decimal", "bool"]
-
-
 class TypeInput(NamedInput):
-    fields: list[FieldInput]
+    fields: list[ScalarField | FixedField | FreeField]
 
-    def schema_fields(self, existing=()):
+    def schema_fields(self):
         schema = {}
-        names = {}
         for field in self.fields:
-            # Existing fields can include surrounding spaces. The platform
-            # associates descriptions with the exact stored key.
             name = field.name.strip()
-            key = field.name if field.name in existing else name
-            if not name or (key not in existing and not has_text(name)):
+            if not has_text(name):
                 raise HTTPException(422, "У каждого поля должно быть название.")
-            if key in schema or (
-                name in names and (key not in existing or names[name] not in existing)
-            ):
-                raise HTTPException(422, f"Название поля «{key}» повторяется.")
-            names[name] = key
-            schema[key] = field.kind
+            if name in schema:
+                raise HTTPException(422, f"Название поля «{name}» повторяется.")
+            if not isinstance(field, ScalarField) and len(name.encode()) > MAX_VARIATION_NAME_BYTES:
+                raise HTTPException(
+                    422, f"Сократите название вариации до {MAX_VARIATION_NAME_BYTES} байт в UTF-8."
+                )
+            schema[name] = (
+                field.kind if isinstance(field, ScalarField) else field.model_dump(exclude={"name"})
+            )
         return schema
+
+
+ScalarInput = StrictStr | StrictBool
+OptionValues = dict[CatalogueName, ScalarInput] | list[ScalarInput]
+
+
+class FixedValues(StrictRecord):
+    key: OptionKey
+    values: OptionValues
+
+
+class FreeValues(Option):
+    values: OptionValues
+
+
+class VariationInput(StrictRecord):
+    options: list[FixedValues | FreeValues] = Field(min_length=1)
+    default: OptionKey | None = None
+
+    def typed_options(self, variation, definition):
+        by_key = {item.key: item for item in self.options}
+        if len(by_key) != len(self.options):
+            raise HTTPException(422, "Ключи опций в одной вариации должны различаться.")
+        if definition["mode"] == "fixed":
+            names = {item["key"]: item["name"] for item in definition["options"]}
+            if names.keys() != by_key.keys() or not all(
+                isinstance(o, FixedValues) for o in self.options
+            ):
+                raise HTTPException(
+                    422, "Заполните все опции типа без изменения их состава и названий."
+                )
+        else:
+            if not all(isinstance(o, FreeValues) for o in self.options):
+                raise HTTPException(422, "Укажите название каждой опции.")
+            names = {item.key: item.name for item in self.options}
+        default = self.default if "default" in self.model_fields_set else definition.get("default")
+        if default not in names:
+            raise HTTPException(422, "Выберите одну из опций по умолчанию.")
+        schema = {field["name"]: field["kind"] for field in definition["fields"]}
+        options = []
+        for key, name in names.items():
+            try:
+                values = typed_values(schema, by_key[key].values)
+            except HTTPException as error:
+                raise HTTPException(
+                    422, f"Вариация {variation}, опция «{name}» ({key}). {error.detail}"
+                ) from error
+            options.append({"name": name, "key": key, "values": values})
+        return {"default": default, "options": options}
 
 
 class PlanInput(NamedInput):
     published_at: AwareDatetime | None = None
-    values: dict[str, StrictStr | StrictBool]
+    values: dict[CatalogueName, ScalarInput | VariationInput]
     confirm_accounts: Annotated[int, Field(strict=True, ge=0)] | None = None
+    # Tabs opened before editing was removed send this flag on every creation.
     confirm_change: StrictBool = False
+
+    @field_validator("confirm_change")
+    @classmethod
+    def creation_only(cls, value):
+        if value:
+            raise ValueError("Tariffs cannot be edited")
+        return value
 
     @field_validator("published_at", mode="before")
     @classmethod
@@ -103,12 +154,32 @@ class PlanInput(NamedInput):
             raise ValueError("Publication is outside the UTC datetime range") from error
 
     def typed_values(self, schema):
-        if self.values.keys() != schema.keys():
-            raise HTTPException(422, "Заполните все поля выбранного типа и уберите лишние.")
-        return {key: parse(key, kind, self.values[key]) for key, kind in schema.items()}
+        return typed_values(schema, self.values)
 
 
-def parse(key, kind, raw):
+def typed_values(schema, values):
+    # The immutable variation defines the order for compact rows from Intra.
+    if isinstance(values, list):
+        if len(values) != len(schema):
+            raise HTTPException(422, "Укажите по одному значению для каждого поля опции.")
+        values = dict(zip(schema, values, strict=True))
+    if values.keys() != schema.keys():
+        raise HTTPException(422, "Заполните все поля выбранного типа и уберите лишние.")
+    result = {}
+    for position, (key, kind) in enumerate(schema.items(), 1):
+        # Keep the position outside the literal name. Another field may be named "Цена · №1".
+        label = f"№{position} «{key}»"
+        raw = values[key]
+        if isinstance(kind, dict):
+            if not isinstance(raw, VariationInput):
+                raise HTTPException(422, f"Заполните опции вариации {label}.")
+            result[key] = raw.typed_options(label, kind)
+        else:
+            result[key] = parse(label, kind, raw)
+    return result
+
+
+def parse(field, kind, raw):
     if kind == "bool" and isinstance(raw, bool):
         return raw
     if isinstance(raw, str):
@@ -125,4 +196,4 @@ def parse(key, kind, raw):
         except (ValueError, InvalidOperation):
             pass
     label = {"int": "целое число", "decimal": "десятичное число", "bool": "«Да» или «Нет»"}
-    raise HTTPException(422, f"Укажите {label[kind]} для поля «{key}».")
+    raise HTTPException(422, f"Укажите {label[kind]} для поля {field}.")

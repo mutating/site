@@ -1,14 +1,15 @@
 import asyncio
-import hashlib
 import time
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy import and_, case, or_, select
+from sqlalchemy.orm import load_only
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse
 
+from throng_api import artifacts
 from throng_api import outputs as out
 from throng_api.agent_versions import MANDATORY, check_agent_version, rejection, request_policy
 from throng_api.artifacts import (
@@ -51,6 +52,7 @@ from throng_api.models import (
     Command,
     Computer,
     ComputerOwnership,
+    DirectExchange,
     Isolate,
     TaskArtifact,
 )
@@ -71,7 +73,7 @@ async def restrict_session(request):
     app = request.app.state
     async with app.db.read() as session:
         try:
-            computer, _ = await agent_identity(session, request)
+            computer, _ = await agent_identity(session, request, load_resources=False)
         except HTTPException:
             # Let the endpoint report revocation or resolve an exact unbind
             # retry from its saved mutation before applying a platform floor.
@@ -149,9 +151,33 @@ AGENT_SESSION_DOCS = {
 
 
 async def delivery_payload(session, task, request):
-    """Decrypt runner configuration only for its authenticated assigned agent."""
+    """Inject credentials only when delivering work to its authenticated assigned agent."""
     result = public(task)
-    if task.kind != "run" or task.status in TASK_TERMINAL:
+    if task.status in TASK_TERMINAL:
+        return result
+    if task.kind == "create":
+        if "state_artifact_id" in task.payload:
+            isolate = await session.get(Isolate, task.isolate_id)
+            result["payload"] = {**task.payload, "limit": artifacts.artifact_limit(isolate)}
+            return result
+        exchange = await session.get(DirectExchange, task.isolate_id)
+        if exchange is None or not exchange.ticket:
+            return None
+        # AgentTask is also exposed by /v1/operations. Never persist the ticket there.
+        result["payload"] = {
+            **task.payload,
+            "transfer": {
+                "size": exchange.size,
+                "sha256": exchange.sha256,
+                "client_candidates": exchange.client_candidates,
+                "transfer_timeout": exchange.transfer_timeout,
+                "provisioning_timeout": exchange.provisioning_timeout,
+                "limit": exchange.limit,
+                "ticket": exchange.ticket,
+            },
+        }
+        return result
+    if task.kind != "run":
         return result
     reservation = await task_reservation(session, task)
     if reservation is None:
@@ -291,7 +317,8 @@ def claim_filter(computer, now, level, *, check_isolate=False):
 
 
 @router.post("/tasks/claim", response_model=out.ClaimedTasks, openapi_extra=AGENT_SESSION_DOCS)
-async def claim(data: Claim, request: Request):
+async def claim(data: Claim, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     settings = request.app.state.settings
     until = time.monotonic() + min(data.wait_seconds, settings.long_poll_max_seconds)
     while True:
@@ -303,17 +330,17 @@ async def claim(data: Claim, request: Request):
             pending = await session.scalar(
                 select(AgentTask.id).where(claim_filter(computer, now, level)).limit(1)
             )
-            response = {**session_info(computer, now), "tasks": []}
+            result = {**session_info(computer, now), "tasks": []}
         if pending is None:
             if check_agent_version(request) in MANDATORY and not request.scope.get("draining"):
-                return response
+                return result
         else:
-            found, response = await dispatch_tasks(request, data.limit)
+            found, result = await dispatch_tasks(request, data.limit)
             if found:
-                return response
+                return result
         # Long polls never hold a transaction while sleeping.
         if time.monotonic() >= until or await request.is_disconnected():
-            return response
+            return result
         await asyncio.sleep(min(settings.long_poll_interval, max(0, until - time.monotonic())))
 
 
@@ -321,10 +348,20 @@ async def dispatch_tasks(request, limit):
     async with request.app.state.db.write() as session:
         computer, credential, level = await authenticated_agent(session, request)
         now = request.app.state.clock()
+        # Hold the rows so delivery_payload's session.get finds both direct
+        # tickets and managed isolate owners without a query per create.
         tasks = (
-            await session.scalars(
-                select(AgentTask)
+            await session.execute(
+                select(AgentTask, DirectExchange, Isolate)
+                .options(load_only(Isolate.user_id, Isolate.company_id, raiseload=True))
                 .join(Isolate, Isolate.id == AgentTask.isolate_id)
+                .outerjoin(
+                    DirectExchange,
+                    and_(
+                        AgentTask.kind == "create",
+                        DirectExchange.isolate_id == AgentTask.isolate_id,
+                    ),
+                )
                 .where(claim_filter(computer, now, level, check_isolate=True))
                 .order_by(
                     case(
@@ -340,10 +377,12 @@ async def dispatch_tasks(request, limit):
         ).all()
         # Payload preparation can await CI admission. Recheck the whole batch
         # after the last await, before marking any task as dispatched.
-        payloads = [await delivery_payload(session, task, request) for task in tasks]
+        deliveries = [
+            (task, await delivery_payload(session, task, request)) for task, _, _ in tasks
+        ]
         restricted = check_agent_version(request)
         delivered = []
-        for task, payload in zip(tasks, payloads, strict=True):
+        for task, payload in deliveries:
             if payload is None or (restricted and task.kind not in ("cancel", "destroy")):
                 continue
             task.status = "dispatched"
@@ -370,14 +409,15 @@ def check_task_admission(request, task, computer=None):
 
 
 @router.get("/tasks/{task_id}", response_model=out.AgentTask, openapi_extra=AGENT_SESSION_DOCS)
-async def get_task(task_id: UUID, request: Request):
+async def get_task(task_id: UUID, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     async with request.app.state.db.read() as session:
-        computer = await agent_auth(session, request)
+        computer, _, _ = await authenticated_agent(session, request, load_resources=False)
         task = await task_for_agent(session, task_id, computer)
         result = await delivery_payload(session, task, request)
         check_task_admission(request, task)
         if result is None:
-            raise HTTPException(409, "CI task no longer accepts delivery")
+            raise HTTPException(409, "Task no longer accepts delivery")
         return result
 
 
@@ -566,7 +606,7 @@ async def read_receipt(request, task_id, original_session, command_id, data=None
 
 
 async def upload_target(session, request, task_id, purpose):
-    computer = await agent_auth(session, request)
+    computer, _, _ = await authenticated_agent(session, request, load_resources=False)
     task = await task_for_agent(session, task_id, computer)
     permitted = (task.kind == "snapshot" and purpose == "snapshot") or (
         task.kind in {"run", "cancel"} and purpose in {"stdout", "stderr"}
@@ -585,9 +625,10 @@ async def upload_target(session, request, task_id, purpose):
 )
 async def upload(task_id: UUID, purpose: Literal["stdout", "stderr", "snapshot"], request: Request):
     async with request.app.state.db.read() as session:
-        await upload_target(session, request, task_id, purpose)
-    content = await receive_file(request)
-    checksum = hashlib.sha256(content).hexdigest()
+        task = await upload_target(session, request, task_id, purpose)
+        isolate = await session.get(Isolate, task.isolate_id)
+        limit = artifacts.artifact_limit(isolate)
+    content, checksum = await receive_file(request, limit)
     async with request.app.state.db.write() as session:
         task = await upload_target(session, request, task_id, purpose)
         attachment = await session.get(TaskArtifact, (task.id, purpose))
@@ -607,6 +648,7 @@ async def upload(task_id: UUID, purpose: Literal["stdout", "stderr", "snapshot"]
             owner,
             f"{purpose}.{'tar' if purpose == 'snapshot' else 'log'}",
             content,
+            checksum=checksum,
         )
         session.add(TaskArtifact(task_id=task.id, purpose=purpose, artifact_id=artifact.id))
         await session.flush()

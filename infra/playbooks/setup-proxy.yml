@@ -178,6 +178,44 @@
             - "'Status: active' in (proxy_ufw_status.stdout | default(''))"
             - not ansible_check_mode
 
+        # A UDP proxy would change the mapped address returned to Compute peers.
+        - name: Create the proxy STUN module directory
+          ansible.builtin.file:
+            path: /usr/local/lib/mutating
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Install the API Binding responder on the public edge
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../platform/api/throng_api/stun.py"
+            dest: /usr/local/lib/mutating/compute_stun.py
+            owner: root
+            group: root
+            mode: '0644'
+          register: proxy_stun_module
+
+        - name: Install the restricted STUN unit
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../deploy/compute-stun.service"
+            dest: /etc/systemd/system/compute-stun.service
+            owner: root
+            group: root
+            mode: '0644'
+          register: proxy_stun_unit
+
+        - name: Start the local UDP Binding service
+          when: not ansible_check_mode or not proxy_stun_unit.changed
+          ansible.builtin.systemd_service:
+            name: compute-stun.service
+            daemon_reload: "{{ proxy_stun_unit.changed }}"
+            state: "{{ 'restarted' if proxy_stun_unit.changed or proxy_stun_module.changed else 'started' }}"
+            enabled: true
+
+        - name: Allow STUN requests to the API edge
+          ansible.builtin.import_tasks: tasks/compute-stun-firewall.yml
+
         - name: Enable and start nginx on boot
           ansible.builtin.service:
             name: nginx

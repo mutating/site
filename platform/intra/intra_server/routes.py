@@ -8,7 +8,6 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import UUID4
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm.attributes import flag_modified
 
 from throng_api.execution import remember, replay
 from throng_api.models import (
@@ -102,17 +101,16 @@ async def checked(request, session, query, serialize, *context):
 
 async def checked_type(request, session, key):
     versions = await document_versions(session, str(key))
-    item, count = await checked(
+    return await checked(
         request, session, TYPES.where(TariffPlanType.id == str(key)), type_data, versions
     )
-    return item, count, {name for name, _ in versions[item.id]}
 
 
 async def checked_plan(request, session, key):
-    item, group, users, accounts = await checked(
+    item, _, users, accounts = await checked(
         request, session, PLANS.where(TariffPlan.id == str(key)), plan_data
     )
-    return item, group, users + accounts
+    return item, users + accounts
 
 
 def logged(request, key):
@@ -161,27 +159,10 @@ async def create_type(
     return logged(request, item.id)
 
 
-@router.put("/types/{key}")
-async def update_type(request: Request, key: UUID, data: TypeInput):
-    async with request.app.state.db.write() as session:
-        item, count, documented = await checked_type(request, session, key)
-        item.name = data.stored_name(item.name)
-        schema = data.schema_fields(item.field_types.keys() | documented)
-        if list(item.field_types.items()) != list(schema.items()):
-            if count:
-                raise HTTPException(
-                    409, "У типа уже есть тарифы. Для других полей создайте новый тип."
-                )
-            item.field_types = schema
-            # SQLAlchemy compares dicts by equality, which ignores display order.
-            flag_modified(item, "field_types")
-    return logged(request, key)
-
-
 @router.delete("/types/{key}")
 async def delete_type(request: Request, key: UUID):
     async with request.app.state.db.write() as session:
-        item, count, _ = await checked_type(request, session, key)
+        item, count = await checked_type(request, session, key)
         if count:
             raise HTTPException(409, "Сначала удалите тарифы этого типа.")
         await session.delete(item)
@@ -196,7 +177,7 @@ async def create_plan(
     idempotency_key: Annotated[UUID4 | None, Header()] = None,
 ):
     async with request.app.state.db.write() as session:
-        group, count, _ = await checked_type(request, session, key)
+        group, count = await checked_type(request, session, key)
         item = TariffPlan(
             name=data.stored_name(),
             tariff_plan_type_id=group.id,
@@ -229,23 +210,10 @@ async def create_plan(
     return logged(request, item.id)
 
 
-@router.put("/plans/{key}")
-async def update_plan(request: Request, key: UUID, data: PlanInput):
-    async with request.app.state.db.write() as session:
-        item, group, assigned = await checked_plan(request, session, key)
-        if assigned and not data.confirm_change:
-            raise HTTPException(409, "Подтвердите изменение уже назначенного тарифа.")
-        item.name = data.stored_name(item.name)
-        item.field_values = data.typed_values(group.field_types)
-        if data.published_at is not None:
-            item.published_at = data.published_at
-    return logged(request, key)
-
-
 @router.delete("/plans/{key}")
 async def delete_plan(request: Request, key: UUID):
     async with request.app.state.db.write() as session:
-        item, _, assigned = await checked_plan(request, session, key)
+        item, assigned = await checked_plan(request, session, key)
         if assigned:
             raise HTTPException(
                 409, "Тариф назначен пользователям или счетам. Удаление недоступно."

@@ -1149,7 +1149,7 @@ async def test_scheduler_requires_matching_capabilities_and_sufficient_capacity(
 
 
 async def test_disabled_worker_finishes_work_but_receives_no_new_isolates(
-    api, agent_api, computer, isolate, isolate_payload, run_task
+    api, agent_api, computer, isolate, direct_payload, run_task
 ):
     """Disabling a worker stops new allocation while still allowing current results and cleanup."""
     assert (
@@ -1159,7 +1159,7 @@ async def test_disabled_worker_finishes_work_but_receives_no_new_isolates(
         await agent_api.post(f"/agent/v1/tasks/{run_task['id']}/complete", json={"returncode": 0})
     ).status_code == 200
     response = await api.post(
-        "/v1/isolates", headers={"Idempotency-Key": "waiting"}, json=isolate_payload
+        "/v1/isolates", headers={"Idempotency-Key": "waiting"}, json=direct_payload
     )
     assert response.status_code == 202
     assert (await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 0.05})).json()[

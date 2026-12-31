@@ -59,7 +59,8 @@ async def test_failed_initial_state_write_leaves_no_orphan(
     must not accumulate hidden storage rows.
     """
 
-    async def fail_create(_storage, _filename, _content):
+    async def fail_create(_storage, _filename, _content, *, checksum=None):
+        assert checksum is None
         raise OSError(errno.ENOSPC, "simulated full database")
 
     monkeypatch.setattr(SqliteFileStorage, "create", fail_create)

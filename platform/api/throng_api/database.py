@@ -1,12 +1,14 @@
+import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
-from sqlalchemy import event, select, text, update
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session
 
-from throng_api.models import Coordination
+from throng_api.models import Coordination, check_bulk_write, sync_bulk_selections
 from throng_api.transport import db_wait
 
 COMPUTER_POOL_CHECK_REVISION_HEADER = "X-Computer-Pool-Check-Revision"
@@ -16,14 +18,43 @@ async def current_revision(session):
     return await session.scalar(select(Coordination.revision).where(Coordination.id == 1))
 
 
+class PlatformSession(Session):
+    """Legacy bulk inserts bypass both do_orm_execute and catalogue validation at flush."""
+
+    def bulk_save_objects(self, objects, *args, **kwargs):
+        objects = list(objects)
+        tables = {inspect(row).mapper.local_table for row in objects}
+        for table in tables:
+            check_bulk_write(table)
+        super().bulk_save_objects(objects, *args, **kwargs)
+        for table in tables:
+            sync_bulk_selections(self, table)
+
+    def bulk_insert_mappings(self, mapper, *args, **kwargs):
+        table = inspect(mapper).local_table
+        check_bulk_write(table)
+        super().bulk_insert_mappings(mapper, *args, **kwargs)
+        sync_bulk_selections(self, table)
+
+    def bulk_update_mappings(self, mapper, *args, **kwargs):
+        super().bulk_update_mappings(mapper, *args, **kwargs)
+        sync_bulk_selections(self, inspect(mapper).local_table)
+
+
 class Database:
     def __init__(self, url: str):
         parsed = make_url(url)
         if parsed.get_backend_name() == "sqlite" and parsed.database not in (None, "", ":memory:"):
             Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
         self.engine = create_async_engine(url, pool_pre_ping=True, hide_parameters=True)
-        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        self.sessions = async_sessionmaker(
+            self.engine, expire_on_commit=False, sync_session_class=PlatformSession
+        )
         if parsed.get_backend_name() == "sqlite":
+            # aiosqlite uses this same SQLite build. Individual connections
+            # can have lower limits, which are enforced at insertion time.
+            with closing(sqlite3.connect(":memory:")) as db:
+                self.sqlite_max_length = db.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
 
             @event.listens_for(self.engine.sync_engine, "connect")
             def configure_sqlite(connection, _):

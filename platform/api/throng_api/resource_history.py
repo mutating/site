@@ -23,7 +23,9 @@ from throng_api.models import (
 )
 from throng_api.security import (
     company_access,
+    normalized_uuid,
     organization_membership_headers,
+    owner_key_condition,
     personal,
     uuid_key_sql,
 )
@@ -62,10 +64,6 @@ def amounts(types, totals):
         for item in types
         if item.id in totals
     ]
-
-
-def normalized_uuid(value):
-    return visible_uuid(value).replace("-", "").replace("{", "").replace("}", "").lower()
 
 
 def belongs_to_owner(user_id, company_id, owner):
@@ -235,13 +233,6 @@ async def pool_summary(session, owner, now):
             "computer_count": available_computers,
         },
     }
-
-
-def owner_key_condition(session, column, value):
-    """Use spelling-insensitive keys only where legacy SQLite storage exists."""
-    if session.bind.dialect.name == "sqlite":
-        return uuid_key_sql(column) == normalized_uuid(value)
-    return column == value
 
 
 def history_owner_filters(session, owner):

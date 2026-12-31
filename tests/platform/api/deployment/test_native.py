@@ -174,11 +174,15 @@ def test_webhook_migration_can_retry_after_interrupted_sqlite_ddl(tmp_path, monk
 def test_native_platform_and_subdomain_routing(tmp_path):
     """Route TLS hosts to real services, preserve data and stop both when either child exits."""
     api_port, dashboard_port, http_port, https_port = [unused_port() for _ in range(4)]
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        stun_port = probe.getsockname()[1]
     database = tmp_path / "api.db"
     env_file = tmp_path / "server.env"
     env_file.write_text(
         f"THRONG_DATABASE_URL=sqlite+aiosqlite:///{database}\n"
         f"THRONG_STORAGE_PATH={tmp_path / 'artifacts'}\n"
+        f"THRONG_STUN_HOST=127.0.0.1\nTHRONG_STUN_PORT={stun_port}\n"
         "THRONG_BROWSER_SECURE_COOKIE=true\n"
     )
     environment = {
@@ -262,6 +266,24 @@ def test_native_platform_and_subdomain_routing(tmp_path):
         )
         processes.append(nginx)
         wait_for(lambda: request(https_port, "/health/ready", "api.mutating.tech", True)[0] == 200)
+        # Pass a GiB-sized declaration to FastAPI without buffering any file.
+        # A static nginx limit would answer 413 before the API can authenticate.
+        status, _, _ = request(
+            https_port,
+            "/v1/artifacts",
+            "api.mutating.tech",
+            True,
+            method="POST",
+            headers={"Content-Length": str(1 << 30), "Expect": "100-continue"},
+        )
+        assert status == 401
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.settimeout(2)
+            probe.sendto(bytes.fromhex("0001 0000 2112a442") + bytes(12), ("127.0.0.1", stun_port))
+            reply, address = probe.recvfrom(1024)
+            assert address == ("127.0.0.1", stun_port)
+            assert reply[:8] == bytes.fromhex("0101 000c 2112a442")
+            assert int.from_bytes(reply[26:28], "big") ^ 0x2112 == probe.getsockname()[1]
         status, headers, _ = request(http_port, "/docs?probe=1", "api.mutating.tech")
         assert status == 308
         assert headers["location"] == "https://api.mutating.tech/docs?probe=1"

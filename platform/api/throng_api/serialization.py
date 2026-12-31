@@ -40,6 +40,11 @@ class VisibleUUIDs(BaseModel):
 
 
 HIDDEN = {
+    "ticket",
+    "principal_key",
+    "client_candidates",
+    "candidates",
+    "certificate",
     "password_hash",
     "token_hash",
     "agent_credential_id",

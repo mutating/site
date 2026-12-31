@@ -605,7 +605,7 @@ async def test_task_history_follows_issuing_credential_across_agent_sessions(
     session = started.json()["session_id"]
     await report_capacity(client, {**agent, "X-Agent-Session": session}, capacity_report)
     assigned = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             **isolate_payload,
@@ -1367,7 +1367,7 @@ async def test_a_powercell_session_waits_for_its_own_capacity(
         headers = await start_session(headers["X-Agent-Session"])
 
     created = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             **isolate_payload,
@@ -1426,7 +1426,7 @@ async def test_delete_and_reconnect_computer_with_finished_work(
     session_id = await start_session()
     await report_capacity(client, {**agent, "X-Agent-Session": session_id}, capacity_report)
     created = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             **isolate_payload,

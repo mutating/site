@@ -123,7 +123,7 @@ async def test_outsider_cannot_submit_or_replay_commands_in_foreign_isolate(
 
 
 async def test_personal_api_token_executes_only_in_personal_pool(
-    client, access_token, isolate, company_isolate, company_isolate_payload
+    client, access_token, isolate, company_isolate, company_direct_payload
 ):
     """A SELF- token can command its owner's isolate, but never company-owned execution."""
     headers = {"Authorization": "Bearer " + access_token["token"]}
@@ -149,13 +149,13 @@ async def test_personal_api_token_executes_only_in_personal_pool(
     response = await client.post(
         "/v1/isolates",
         headers={**headers, "Idempotency-Key": str(uuid4())},
-        json=company_isolate_payload,
+        json=company_direct_payload,
     )
     assert response.status_code == 403, response.text
 
 
 async def test_legacy_personal_credential_follows_personal_execution_policy(
-    app, client, access_token, company_isolate, company_isolate_payload
+    app, client, access_token, company_isolate, company_direct_payload
 ):
     """Historical personal credentials cannot bypass the personal-pool execution rule."""
     async with app.state.db.write() as session:
@@ -170,7 +170,7 @@ async def test_legacy_personal_credential_follows_personal_execution_policy(
     response = await client.post(
         "/v1/isolates",
         headers={**headers, "Idempotency-Key": str(uuid4())},
-        json=company_isolate_payload,
+        json=company_direct_payload,
     )
     assert response.status_code == 403, response.text
 
@@ -272,7 +272,7 @@ async def test_each_company_role_can_execute_on_company_owned_computer(
 
 
 async def test_outsider_cannot_grant_themself_company_execution_access(
-    other_api, api, other_user, company, company_agent, company_token, company_isolate_payload
+    other_api, api, other_user, company, company_agent, company_token, company_direct_payload
 ):
     """An outsider cannot self-enroll, mint a company token, seize its computer or provision its isolate."""
     computer = company_agent["computer"]
@@ -313,7 +313,7 @@ async def test_outsider_cannot_grant_themself_company_execution_access(
         (
             "POST",
             "/v1/isolates",
-            {"headers": {"Idempotency-Key": str(uuid4())}, "json": company_isolate_payload},
+            {"headers": {"Idempotency-Key": str(uuid4())}, "json": company_direct_payload},
         ),
     ]:
         response = await other_api.request(method, path, **kwargs)
@@ -335,13 +335,13 @@ async def test_scheduler_never_borrows_capacity_from_another_owner(
     company_agent,
     other_company_agent,
     membership,
-    isolate_payload,
-    company_isolate_payload,
+    direct_payload,
+    company_direct_payload,
     pool,
 ):
     """Unavailable authorized capacity never falls back to another person or company, even with shared membership."""
     worker = agent if pool == "personal" else company_agent
-    payload = isolate_payload if pool == "personal" else company_isolate_payload
+    payload = direct_payload if pool == "personal" else company_direct_payload
     foreign_workers = [
         candidate
         for candidate in [agent, other_agent, company_agent, other_company_agent]
@@ -388,7 +388,9 @@ async def test_membership_removal_blocks_new_commands_and_previously_authorized_
     path = f"/v1/isolates/{member_execution['isolate']['id']}"
     for key in [member_execution["isolate_key"], str(uuid4())]:
         response = await other_api.post(
-            "/v1/isolates", headers={"Idempotency-Key": key}, json=company_isolate_payload
+            "/v1/isolates/test-managed",
+            headers={"Idempotency-Key": key},
+            json=company_isolate_payload,
         )
         assert response.status_code == 404, response.text
     for key in [member_execution["command_key"], str(uuid4())]:
@@ -455,7 +457,7 @@ async def test_company_token_does_not_inherit_issuers_personal_execution_rights(
     ],
 )
 async def test_payload_cannot_override_execution_owner_or_target_computer(
-    api, agent_api, isolate, isolate_payload, other_agent, other_user, company, operation, field
+    api, agent_api, isolate, direct_payload, other_agent, other_user, company, operation, field
 ):
     """Client-supplied routing or ownership fields are rejected before they can redirect valid work."""
     values = {
@@ -466,7 +468,7 @@ async def test_payload_cannot_override_execution_owner_or_target_computer(
         "company_id": company["id"],
     }
     path = "/v1/isolates" if operation == "isolate" else f"/v1/isolates/{isolate['id']}/commands"
-    payload = isolate_payload if operation == "isolate" else {"command": "pytest"}
+    payload = direct_payload if operation == "isolate" else {"command": "pytest"}
     response = await api.post(
         path, headers={"Idempotency-Key": str(uuid4())}, json={**payload, field: values[field]}
     )

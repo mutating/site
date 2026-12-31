@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { API, expect, headers, type Account } from "./fixtures";
 
@@ -62,20 +62,17 @@ export async function reserve(
   const owner: Record<string, string> = companyId
     ? { company_id: companyId }
     : {};
-  const artifact = await request.post(`${API}/artifacts`, {
-    headers: {
-      ...headers(account),
-      "Content-Type": "application/octet-stream",
-    },
-    params: { filename: "state.tar", ...owner },
-    data: Buffer.from("initial state"),
-  });
-  expect(artifact.status()).toBe(201);
+  // A reservation only needs the description of an empty tar. No worker receives it.
+  const archive = Buffer.alloc(1024);
   const response = await request.post(`${API}/isolates`, {
     headers: { ...headers(account), "Idempotency-Key": randomUUID() },
     data: {
       ...owner,
-      state_artifact_id: (await artifact.json()).id,
+      transfer: {
+        size: archive.length,
+        sha256: createHash("sha256").update(archive).digest("hex"),
+        client_candidates: [],
+      },
       image: "python:3.12",
       os: "linux",
       architecture: "amd64",

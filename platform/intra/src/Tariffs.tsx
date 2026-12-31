@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@mutating/ui/react";
 import { ApiError, request } from "./api";
 import { Icon } from "./icons";
-import { display, fieldLabels, kinds, labelCatalogue, publication, visibleName, type Catalogue, type Editor, type Group, type Plan } from "./tariff";
+import { display, fieldLabels, kinds, labelCatalogue, publication, visibleName, type Catalogue, type Editor, type Group, type Plan, type Variation, type VariationValue } from "./tariff";
 import { TariffDialog } from "./TariffDialog";
 import "./tariffs.css";
 
@@ -11,10 +11,6 @@ type Open = (editor: Editor) => void;
 function Actions({ group, plan, open }: { group: Group; plan?: Plan; open: Open }) {
   const label = plan ? "тариф «" + visibleName(plan) + "»" : "тип «" + group.label + "»";
   return <div className="actions">
-    <button className="icon-button" title="Изменить" aria-label={"Изменить " + label}
-      onClick={() => open(plan ? { kind: "plan", group, plan } : { kind: "type", group })}>
-      <Icon name="edit" />
-    </button>
     <button className="icon-button remove" title="Удалить" aria-label={"Удалить " + label}
       onClick={() => open({ kind: "delete", group, plan })}>
       <Icon name="delete" />
@@ -22,8 +18,45 @@ function Actions({ group, plan, open }: { group: Group; plan?: Plan; open: Open 
   </div>;
 }
 
-function Detail({ group, open }: { group: Group; open: Open }) {
+function VariationDetail({ field, label, value }: { field: Variation; label: string; value?: VariationValue }) {
+  const labels = fieldLabels(field.fields);
+  const source = value ?? (field.mode === "fixed" ? field : undefined);
+  return <div className="variation-detail">
+    <div className="variation-heading">
+      <strong>{label}</strong>
+      <span>{field.mode === "fixed" ? "Фиксированная" : "Свободная"} вариация</span>
+    </div>
+    {!value && <dl className="values">
+      {field.fields.map((sub, i) => <div key={sub.name}><dt>{labels[i]}</dt><dd>{kinds[sub.kind]}</dd></div>)}
+    </dl>}
+    {source ? source.options.map((option, index) => <div className="option-detail" key={option.key}>
+      <div className="option-header">
+        <strong>{option.name}</strong> <code>{option.key}</code>
+        {option.key === source.default && <span className="default-badge">По умолчанию</span>}
+      </div>
+      {value && <dl className="values">
+        {field.fields.map((sub, i) => <div key={sub.name}>
+          <dt>{labels[i]}</dt><dd>{display(value.options[index].values[sub.name])}</dd>
+        </div>)}
+      </dl>}
+    </div>) : <p className="muted">Опции задаются в тарифе.</p>}
+  </div>;
+}
+
+function Details({ group, plan }: { group: Group; plan?: Plan }) {
   const labels = fieldLabels(group.fields);
+  return <>
+    {group.fields.some(field => field.kind !== "variation") && <dl className="values">
+      {group.fields.map((field, i) => field.kind !== "variation" && <div key={field.name}>
+        <dt>{labels[i]}</dt><dd>{plan ? display(plan.values[field.name] as string | boolean) : kinds[field.kind]}</dd>
+      </div>)}
+    </dl>}
+    {group.fields.map((field, i) => field.kind === "variation" &&
+      <VariationDetail key={field.name} field={field} label={labels[i]} value={plan?.values[field.name] as VariationValue | undefined} />)}
+  </>;
+}
+
+function Detail({ group, open }: { group: Group; open: Open }) {
   return <section className="detail stack" aria-label="Тарифы выбранного типа">
     <div className="tmc-surface block stack">
       <div className="row">
@@ -33,9 +66,7 @@ function Detail({ group, open }: { group: Group; open: Open }) {
         </div>
         <Actions group={group} open={open} />
       </div>
-      {group.fields.length ? <dl className="values">
-        {group.fields.map((field, i) => <div key={field.name}><dt>{labels[i]}</dt><dd>{kinds[field.kind]}</dd></div>)}
-      </dl> : <p className="muted">Нет дополнительных полей</p>}
+      {group.fields.length ? <Details group={group} /> : <p className="muted">Нет дополнительных полей</p>}
     </div>
     <div className="row toolbar">
       <h2>Тарифы <span className="count">{group.plans.length}</span></h2>
@@ -50,11 +81,7 @@ function Detail({ group, open }: { group: Group; open: Open }) {
         </div>
         <Actions group={group} plan={plan} open={open} />
       </div>
-      {group.fields.length > 0 && <dl className="values">
-        {group.fields.map((field, i) => <div key={field.name}>
-          <dt>{labels[i]}</dt><dd>{display(plan.values[field.name])}</dd>
-        </div>)}
-      </dl>}
+      <Details group={group} plan={plan} />
       <div className="usage muted"><span>Счетов · {plan.accounts}</span><span>Пользователей · {plan.users}</span></div>
     </article>)}
   </section>;

@@ -6,20 +6,25 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from httpx import ASGITransport, AsyncClient
 from intra_server.catalogue import wire_value
 from intra_server.inputs import parse
-from sqlalchemy import select
+from sqlalchemy import event, select
 
+from throng_api.app import create_app as create_platform
 from throng_api.models import (
     Company,
     PaymentAccount,
     PaymentAccountTariffPlan,
+    PaymentAccountTariffSelection,
     TariffFieldDocumentation,
     TariffPlan,
     TariffPlanType,
     User,
     UserTariffPlan,
+    UserTariffSelection,
 )
+from throng_api.tariff_variations import VariationEncodingError
 
 pytestmark = pytest.mark.anyio
 FIELDS = [
@@ -75,14 +80,33 @@ async def test_type_creation_retries_are_scoped_to_the_original_form(admin_clien
     renamed = await admin_client.put(
         path, json={**TYPE, "name": "Обновлён"}, headers=match(original)
     )
-    assert renamed.status_code == 200
-    assert (await create(TYPE)).status_code == 412
+    assert renamed.status_code == 405
+    assert (await create(TYPE)).json() == first.json()
     current = await group(admin_client)
     assert (await admin_client.delete(path, headers=match(current))).status_code == 200
     assert (await create(TYPE)).status_code == 412
     assert [row["id"] for row in (await admin_client.get("/api/tariffs")).json()["types"]] == [
         new_form.json()["id"]
     ]
+
+
+async def test_open_legacy_draft_can_publish_but_cannot_edit(admin_client, created):
+    """A pre-upgrade tab sends confirm_change=false, even when publishing a new plan."""
+    path = "/api/types/" + created["id"] + "/plans"
+    headers = {**match(created), "Idempotency-Key": str(uuid4())}
+    for invalid in (True, 0, "false", None):
+        result = await admin_client.post(
+            path, json={**PLAN, "confirm_change": invalid}, headers=headers
+        )
+        assert result.status_code == 422
+    draft = {**PLAN, "confirm_accounts": 0, "confirm_change": False}
+    result = await admin_client.post(path, json=draft, headers=headers)
+    assert result.status_code == 201
+    (plan,) = (await group(admin_client))["plans"]
+    assert plan["values"] == VALUES
+    assert (
+        await admin_client.put("/api/plans/" + plan["id"], json=draft, headers=match(plan))
+    ).status_code == 405
 
 
 async def test_lost_plan_response_cannot_duplicate_a_plan_when_the_count_recovers(
@@ -165,17 +189,17 @@ async def test_user_defined_field_names_round_trip_without_filtering(admin_clien
         json={"name": "Renamed", "values": plan["values"]},
         headers=match(plan),
     )
-    assert edit.status_code == 200
+    assert edit.status_code == 405
     assert (await group(admin_client))["plans"][0]["values"] == values
 
 
-async def test_optimistic_updates_and_precise_storage(intra, admin_client, created):
+async def test_immutable_catalogue_and_precise_storage(intra, admin_client, created):
+    """Reject edits to published terms and preserve exact values until an unused plan is deleted."""
     url = "/api/types/" + created["id"]
     updated = {**TYPE, "name": "Вычисления"}
-    assert (await admin_client.put(url, json=updated, headers=match(created))).status_code == 200
-    assert (await admin_client.put(url, json=TYPE, headers=match(created))).status_code == 412
+    assert (await admin_client.put(url, json=updated, headers=match(created))).status_code == 405
     current = await group(admin_client)
-    assert current["name"] == "Вычисления"
+    assert current == created
     response = await admin_client.post(url + "/plans", json=PLAN, headers=match(current))
     assert response.status_code == 201
     current = await group(admin_client)
@@ -192,18 +216,17 @@ async def test_optimistic_updates_and_precise_storage(intra, admin_client, creat
     assert (await admin_client.delete(url, headers=match(current))).status_code == 409
     assert (
         await admin_client.put(url, json={**TYPE, "fields": []}, headers=match(current))
-    ).status_code == 409
+    ).status_code == 405
     duplicate = {**PLAN, "published_at": plan["published_at"]}
     assert (
         await admin_client.post(url + "/plans", json=duplicate, headers=match(current))
     ).status_code == 409
     plan_url = "/api/plans/" + plan["id"]
     changed = {**PLAN, "values": {**VALUES, "Ядра": "0", "Цена": "-2,43"}}
-    assert (await admin_client.put(plan_url, json=changed, headers=match(plan))).status_code == 200
-    assert (await admin_client.delete(plan_url, headers=match(plan))).status_code == 412
+    assert (await admin_client.put(plan_url, json=changed, headers=match(plan))).status_code == 405
+    assert (await admin_client.delete(plan_url, headers=match(created))).status_code == 412
     item = (await group(admin_client))["plans"][0]
-    assert item["published_at"] == plan["published_at"]
-    assert item["values"] == {"Ядра": "0", "Цена": "-2.43", "Сеть": False}
+    assert item == plan
     assert (await admin_client.delete(plan_url, headers=match(item))).status_code == 200
     assert (
         await admin_client.delete(url, headers=match(await group(admin_client)))
@@ -249,9 +272,9 @@ async def test_confirm_first_assignment_and_protect_used_plans(admin_client, cre
     for item in (newer, older):
         url = "/api/plans/" + item["id"]
         assert (await admin_client.delete(url, headers=match(item))).status_code == 409
-        assert (await admin_client.put(url, json=PLAN, headers=match(item))).status_code == 409
+        assert (await admin_client.put(url, json=PLAN, headers=match(item))).status_code == 405
         change = {**PLAN, "name": "Изменённый", "confirm_change": True}
-        assert (await admin_client.put(url, json=change, headers=match(item))).status_code == 200
+        assert (await admin_client.put(url, json=change, headers=match(item))).status_code == 405
     async with intra.state.db.read() as session:
         assert (await session.get(PaymentAccount, account.id)).balance == 0
 
@@ -307,7 +330,7 @@ async def test_invalid_input_does_not_mutate_a_type_or_its_plans(admin_client, c
         {"fields": [{"name": "a\x00b", "kind": "int"}]},
         {"fields": [{**FIELDS[0], "optional": True}]},
     ):
-        result = await admin_client.put(url, json={**TYPE, **invalid}, headers=match(created))
+        result = await admin_client.post("/api/types", json={**TYPE, **invalid})
         assert result.status_code == 422
     for invalid in (
         {"name": ""},
@@ -332,7 +355,8 @@ async def test_invalid_input_does_not_mutate_a_type_or_its_plans(admin_client, c
     assert await group(admin_client) == created
 
 
-async def test_extending_existing_type_preserves_exact_documented_key(admin_client, intra):
+async def test_creating_from_existing_type_preserves_exact_documented_key(admin_client, intra):
+    """A new plan must reference the existing field verbatim so its documentation still applies."""
     key = "  Объём хранилища 📦 "
     async with intra.state.db.write() as db:
         item = TariffPlanType(name="Storage", field_types={key: "int"})
@@ -342,76 +366,28 @@ async def test_extending_existing_type_preserves_exact_documented_key(admin_clie
             )
         )
     original = await group(admin_client)
-    fields = [*original["fields"], {"name": " units ", "kind": "decimal"}]
-    changed = await admin_client.put(
-        "/api/types/" + original["id"],
-        json={"name": "Storage", "fields": fields},
-        headers=match(original),
-    )
-    assert changed.status_code == 200
-    current = await group(admin_client)
-    assert current["fields"] == [{"name": key, "kind": "int"}, {"name": "units", "kind": "decimal"}]
-    assert current["documents"] == 1
-    alias = {"name": key.strip(), "kind": "bool"}
-    for duplicates in ([*current["fields"], alias], [alias, *current["fields"]]):
-        conflict = await admin_client.put(
-            "/api/types/" + original["id"],
-            json={"name": "Storage", "fields": duplicates},
-            headers=match(current),
-        )
-        assert conflict.status_code == 422
-    assert await group(admin_client) == current
-
-    # Removing the field doesn't remove its documentation. Restoring the
-    # original definition must still use the exact key of that description.
-    path = "/api/types/" + current["id"]
-    empty = {"name": current["name"], "fields": []}
-    assert (await admin_client.put(path, json=empty, headers=match(current))).status_code == 200
-    removed = await group(admin_client)
-    assert removed["documents"] == 1 and not removed["fields"]
-    restore = {"name": current["name"], "fields": original["fields"]}
-    assert (await admin_client.put(path, json=restore, headers=match(removed))).status_code == 200
-    assert await group(admin_client) == original
+    assert original["documents"] == 1
+    assert original["fields"] == [{"name": key, "kind": "int"}]
+    path = "/api/types/" + original["id"] + "/plans"
+    payload = {"name": "Test", "values": {key.strip(): "10"}}
+    assert (await admin_client.post(path, json=payload, headers=match(original))).status_code == 422
+    payload["values"] = {key: "10"}
+    assert (await admin_client.post(path, json=payload, headers=match(original))).status_code == 201
+    assert (await group(admin_client))["plans"][0]["values"] == payload["values"]
 
 
-async def test_version_protects_a_plan_when_numeric_type_changes_but_wire_value_does_not(
-    admin_client, intra
-):
-    async with intra.state.db.write() as db:
-        item = TariffPlan(
-            name="Starter",
-            plan_type=TariffPlanType(name="Subscription", field_types={"limit": "int"}),
-            field_values={"limit": 1},
-        )
-        db.add(item)
-    before = (await group(admin_client))["plans"][0]
-    async with intra.state.db.write() as db:
-        current = await db.get(TariffPlan, item.id)
-        current.plan_type.field_types = {"limit": "decimal"}
-        current.field_values = {"limit": Decimal("1")}
-    after = (await group(admin_client))["plans"][0]
-    assert before["values"] == after["values"] == {"limit": "1"}
-    target = "/api/plans/" + item.id
-    stale = {"name": "Old editor", "values": {"limit": "123"}}
-    assert (await admin_client.put(target, json=stale, headers=match(before))).status_code == 412
-    assert (await admin_client.delete(target, headers=match(before))).status_code == 412
-    assert after["version"] != before["version"]
-    assert (await group(admin_client))["plans"][0] == after
-
-
-async def test_empty_type_schema_changes_and_document_cascade(admin_client, created, intra):
-    url = "/api/types/" + created["id"]
+async def test_empty_type_and_document_cascade(admin_client, intra):
+    """Remove an unused type with its documents only if the deletion preview is still current."""
     schema = [{"kind": "decimal", "name": "  Стоимость за час 🕐  "}]
-    response = await admin_client.put(
-        url, json={"name": "  GPU ", "fields": schema}, headers=match(created)
-    )
-    assert response.status_code == 200
+    response = await admin_client.post("/api/types", json={"name": "  GPU ", "fields": schema})
+    assert response.status_code == 201
     renamed = await group(admin_client)
+    url = "/api/types/" + renamed["id"]
     assert renamed["name"] == "GPU"
     assert renamed["fields"] == [{"name": "Стоимость за час 🕐", "kind": "decimal"}]
     async with intra.state.db.write() as db:
         doc = TariffFieldDocumentation(
-            tariff_plan_type_id=created["id"],
+            tariff_plan_type_id=renamed["id"],
             field_name="Стоимость за час 🕐",
             language_code="ru",
             comment="Цена за один час",
@@ -433,79 +409,25 @@ async def test_empty_type_schema_changes_and_document_cascade(admin_client, crea
     assert (await admin_client.delete(url, headers=match(current))).status_code == 404
 
 
-async def test_reordering_an_empty_schema_persists_and_invalidates_the_old_editor(
-    admin_client, created
-):
-    path = "/api/types/" + created["id"]
-    fields = [*FIELDS[1:], FIELDS[0]]
-    reorder = {**TYPE, "fields": fields}
-    assert (await admin_client.put(path, json=reorder, headers=match(created))).status_code == 200
-    saved = await group(admin_client)
-    assert saved["fields"] == fields
-    assert saved["version"] != created["version"]
-    assert (await admin_client.put(path, json=TYPE, headers=match(created))).status_code == 412
-    assert (
-        await admin_client.post(path + "/plans", json=PLAN, headers=match(saved))
-    ).status_code == 201
-    locked = await group(admin_client)
-    assert (await admin_client.put(path, json=TYPE, headers=match(locked))).status_code == 409
-    assert (await group(admin_client))["fields"] == fields
-
-
 @pytest.mark.parametrize(
     ("type_name", "plan_name"), [("  Compute ", " Basic "), ("", " "), ("  ", "")]
 )
-async def test_unrelated_edits_preserve_platform_names_exactly(
+async def test_catalogue_preserves_platform_names_exactly(
     admin_client, intra, type_name, plan_name
 ):
+    """Reading the catalogue must leave legacy names intact, including blank names."""
     async with intra.state.db.write() as db:
         db.add(TariffPlanType(name=type_name, field_types={"cores": "int"}))
     original = await group(admin_client)
-    updated = {
-        "name": original["name"],
-        "fields": [*original["fields"], {"name": "RAM", "kind": "int"}],
-    }
-    path = "/api/types/" + original["id"]
-    assert (await admin_client.put(path, json=updated, headers=match(original))).status_code == 200
-    assert (await group(admin_client))["name"] == type_name
+    assert original["name"] == type_name
     async with intra.state.db.write() as db:
         db.add(
             TariffPlan(
-                name=plan_name,
-                tariff_plan_type_id=original["id"],
-                field_values={"cores": 1, "RAM": 16},
+                name=plan_name, tariff_plan_type_id=original["id"], field_values={"cores": 1}
             )
         )
-    before = (await group(admin_client))["plans"][0]
-    update = {"name": before["name"], "values": {**before["values"], "cores": "2"}}
-    target = "/api/plans/" + before["id"]
-    assert (await admin_client.put(target, json=update, headers=match(before))).status_code == 200
-    saved = (await group(admin_client))["plans"][0]
-    assert saved["name"] == plan_name and saved["values"]["cores"] == "2"
-    assert (
-        await admin_client.put(target, json={**update, "name": " Basic 2 "}, headers=match(saved))
-    ).status_code == 200
-    assert (await group(admin_client))["plans"][0]["name"] == "Basic 2"
-
-
-async def test_plan_editor_cannot_save_after_its_type_is_renamed(admin_client, created):
-    url = "/api/types/" + created["id"]
-    assert (
-        await admin_client.post(url + "/plans", json=PLAN, headers=match(created))
-    ).status_code == 201
-    current = await group(admin_client)
-    before = current["plans"][0]
-    rename = {**TYPE, "name": "Monthly"}
-    assert (await admin_client.put(url, json=rename, headers=match(current))).status_code == 200
-    target = "/api/plans/" + before["id"]
-    changed = {**PLAN, "values": {**VALUES, "Цена": "99.00"}}
-    assert (await admin_client.put(target, json=changed, headers=match(before))).status_code == 412
-    assert (await admin_client.delete(target, headers=match(before))).status_code == 412
-    refreshed = (await group(admin_client))["plans"][0]
-    assert refreshed["values"] == VALUES
-    assert (
-        await admin_client.put(target, json=changed, headers=match(refreshed))
-    ).status_code == 200
+    plan = (await group(admin_client))["plans"][0]
+    assert plan["name"] == plan_name and plan["values"] == {"cores": "1"}
 
 
 async def test_multiple_types_and_stable_publications(admin_client, created):
@@ -522,15 +444,19 @@ async def test_multiple_types_and_stable_publications(admin_client, created):
     latest = await group(admin_client)
     newer, older = latest["plans"]
     assert older == original
-    target = "/api/plans/" + newer["id"]
     collision = {**first, "name": "Конфликт", "published_at": original["published_at"]}
-    assert (await admin_client.put(target, json=collision, headers=match(newer))).status_code == 409
+    assert (await admin_client.post(url, json=collision, headers=match(latest))).status_code == 409
     partial = {"name": "Не сохранять", "values": {"Сеть": True}}
-    assert (await admin_client.put(target, json=partial, headers=match(newer))).status_code == 422
+    assert (await admin_client.post(url, json=partial, headers=match(latest))).status_code == 422
     assert await group(admin_client) == latest
     backdated = {**PLAN, "name": "Ранний", "published_at": "2025-05-01T00:00:00Z"}
-    assert (await admin_client.put(target, json=backdated, headers=match(newer))).status_code == 200
-    assert [p["id"] for p in (await group(admin_client))["plans"]] == [older["id"], newer["id"]]
+    old = await admin_client.post(url, json=backdated, headers=match(latest))
+    assert old.status_code == 201
+    assert [p["id"] for p in (await group(admin_client))["plans"]] == [
+        newer["id"],
+        older["id"],
+        old.json()["id"],
+    ]
 
     # An independent type may have no fields and may reuse another type's publication time.
     result = await admin_client.post("/api/types", json={"name": "Подписка", "fields": []})
@@ -543,33 +469,26 @@ async def test_multiple_types_and_stable_publications(admin_client, created):
         await admin_client.post(other_url, json=payload, headers=match(other))
     ).status_code == 201
     groups = (await admin_client.get("/api/tariffs")).json()["types"]
-    assert [len(item["plans"]) for item in groups] == [2, 1]
+    assert [len(item["plans"]) for item in groups] == [3, 1]
     assert groups[1]["plans"][0]["values"] == {}
 
 
-async def test_competing_edits_cannot_overwrite_newer_values(admin_client, created):
-    url = "/api/types/" + created["id"]
-    assert (await admin_client.put(url, json=TYPE)).status_code == 412
-    assert (await admin_client.post(url + "/plans", json=PLAN)).status_code == 412
-    assert (
-        await admin_client.post(url + "/plans", json=PLAN, headers=match(created))
-    ).status_code == 201
-    plan = (await group(admin_client))["plans"][0]
-    target = "/api/plans/" + plan["id"]
-    assert (await admin_client.delete(target)).status_code == 412
+async def test_competing_creations_require_a_fresh_type_version(admin_client, created):
+    """Only one administrator can publish from the same snapshot of a type."""
+    url = "/api/types/" + created["id"] + "/plans"
+    assert (await admin_client.post(url, json=PLAN)).status_code == 412
     candidates = [{**PLAN, "name": name} for name in ("Раз", "Два")]
     responses = await asyncio.gather(
-        *(admin_client.put(target, json=item, headers=match(plan)) for item in candidates)
+        *(admin_client.post(url, json=item, headers=match(created)) for item in candidates)
     )
     statuses = [r.status_code for r in responses]
-    assert sorted(statuses) == [200, 412]
-    current = (await group(admin_client))["plans"][0]
-    assert current["name"] == candidates[statuses.index(200)]["name"]
-    assert (await admin_client.delete(target, headers=match(plan))).status_code == 412
+    assert sorted(statuses) == [201, 412]
+    (current,) = (await group(admin_client))["plans"]
+    assert current["name"] == candidates[statuses.index(201)]["name"]
+    assert (await admin_client.delete("/api/plans/" + current["id"])).status_code == 412
     assert (
         await admin_client.delete("/api/plans/" + str(uuid4()), headers=match(current))
     ).status_code == 404
-    assert (await admin_client.get("/api/tariffs")).json()["types"][0]["plans"] == [current]
 
 
 async def test_scheduled_first_plan_and_account_snapshot(admin_client, created, intra):
@@ -628,6 +547,539 @@ async def test_scheduled_first_plan_and_account_snapshot(admin_client, created, 
     target = "/api/plans/" + latest["id"]
     assert (
         await admin_client.put(target, json={**PLAN, "confirm_change": True}, headers=match(latest))
-    ).status_code == 412
+    ).status_code == 405
     assert (await admin_client.delete(target, headers=match(latest))).status_code == 412
     assert (await group(admin_client))["plans"][1]["accounts"] == 1
+
+
+FIXED = {
+    "kind": "variation",
+    "mode": "fixed",
+    "name": "Подписка",
+    "options": [{"key": "none", "name": "Нет"}, {"key": "a_1", "name": "Журнал А"}],
+    "default": "none",
+    "fields": FIELDS,
+}
+FREE = {"kind": "variation", "mode": "free", "name": "Бонус", "fields": FIELDS}
+A = {"key": "a_1", "values": VALUES}
+NONE = {"key": "none", "values": {"Цена": "0", "Ядра": "0", "Сеть": False}}
+BASIC = {"options": [A, NONE]}
+FLEX = {"options": [{**NONE, "name": "Нет"}, {**A, "name": "Почта"}], "default": "a_1"}
+VARIATIONS = {"name": "Подписки", "fields": [FIXED, FREE, *FIELDS]}
+VARIANT = {"name": "Базовый", "values": {**VALUES, "Подписка": BASIC, "Бонус": FLEX}}
+
+
+async def test_rejected_choice_name_allows_admin_to_retry(admin_client):
+    """Report a lossy key as a form error and allow the same creation request to be corrected."""
+    headers = {"Idempotency-Key": str(uuid4())}
+    data = {"name": "Подписки", "fields": [FIXED]}
+
+    # Simulate a lossy database conversion at flush time even on a UTF-8 backend.
+    def reject(*_):
+        raise VariationEncodingError
+
+    event.listen(TariffPlanType, "after_insert", reject)
+    try:
+        response = await admin_client.post("/api/types", json=data, headers=headers)
+    finally:
+        event.remove(TariffPlanType, "after_insert", reject)
+    assert response.status_code == 422
+    assert "кодировк" in response.json()["detail"]
+    assert (await admin_client.post("/api/types", json=data, headers=headers)).status_code == 201
+
+
+@pytest.mark.parametrize("database_url", ["latin1"], indirect=True)
+async def test_encoding_error_identifies_unrepresentable_option_labels(admin_client, intra):
+    """A label outside the DB encoding is a form error, unrelated to the publication time."""
+    if intra.state.db.engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL server encoding")
+    option = {"key": "post", "name": "Курьер"}
+    variation = {
+        "name": "Delivery",
+        "kind": "variation",
+        "mode": "free",
+        "fields": [{"name": "Price", "kind": "decimal"}],
+    }
+    fixed = {**variation, "mode": "fixed", "default": "post", "options": [option]}
+    result = await admin_client.post("/api/types", json={"name": "Type", "fields": [fixed]})
+    assert result.status_code == 422
+    assert "кодировк" in result.json()["detail"]
+    saved = await admin_client.post("/api/types", json={"name": "Type", "fields": [variation]})
+    assert saved.status_code == 201
+    current = await group(admin_client)
+    url = "/api/types/" + current["id"] + "/plans"
+    item = {**option, "values": {"Price": "1.20"}}
+    payload = {"name": "Plan", "values": {"Delivery": {"default": "post", "options": [item]}}}
+    result = await admin_client.post(url, json=payload, headers=match(current))
+    assert result.status_code == 422
+    assert "кодировк" in result.json()["detail"]
+    item["name"] = "Courrier"
+    assert (await admin_client.post(url, json=payload, headers=match(current))).status_code == 201
+
+
+@pytest.mark.parametrize("database_url", ["euc_jp"], indirect=True)
+async def test_choice_names_survive_the_database_encoding_exactly(admin_client, intra):
+    """Reject lossy keys and oversized index entries before they can break user registration."""
+    if intra.state.db.engine.dialect.name != "postgresql":
+        pytest.skip("PostgreSQL server encoding")
+    field = {**FREE, "fields": [{"name": "Price", "kind": "int"}]}
+
+    async def create(*names):
+        fields = [{**field, "name": name} for name in names]
+        return await admin_client.post("/api/types", json={"name": "Shipping", "fields": fields})
+
+    # EUC_JP decodes both bars into U+FFE4. Each À occupies three bytes instead of two.
+    for names in (("A ¦",), ("A ¦", "A ￤"), ("À" * 1024,)):
+        response = await create(*names)
+        assert response.status_code == 422
+        assert "кодировк" in response.json()["detail"]
+    assert (await create("A ￤", "À")).status_code == 201
+
+
+async def test_fixed_option_publication_reuses_the_stored_label(admin_client, monkeypatch):
+    """An older Unicode database must not prevent publication for an existing fixed option."""
+    response = await admin_client.post("/api/types", json={"name": "Журналы", "fields": [FIXED]})
+    assert response.status_code == 201
+    current = await group(admin_client)
+    # The inherited label cannot be edited in the plan form.
+    monkeypatch.setattr("throng_api.tariff_variations.has_text", lambda name: name != "Журнал А")
+    result = await admin_client.post(
+        "/api/types/" + current["id"] + "/plans",
+        json={"name": "Базовый", "values": {"Подписка": BASIC}},
+        headers=match(current),
+    )
+    assert result.status_code == 201
+    [plan] = (await group(admin_client))["plans"]
+    assert plan["values"]["Подписка"]["options"][1]["name"] == "Журнал А"
+
+
+async def test_error_names_both_variation_and_subfield_positions(admin_client):
+    """Identical visible headings need separate positions for the variation and its invalid field."""
+    names = ("Цена в день", "Цена  в день")
+    fields = [{**FIXED, "name": name} for name in names]
+    result = await admin_client.post("/api/types", json={"name": "Доставка", "fields": fields})
+    assert result.status_code == 201
+    current = await group(admin_client)
+    url = "/api/types/" + current["id"] + "/plans"
+    wrong = {**A, "values": {**VALUES, "Цена": "1.2.3"}}
+    for number, name in enumerate(names, 1):
+        values = {**dict.fromkeys(names, BASIC), name: {"options": [wrong, NONE]}}
+        response = await admin_client.post(
+            url, json={"name": "Тариф", "values": values}, headers=match(current)
+        )
+        assert response.status_code == 422
+        detail = " ".join(response.json()["detail"].split())
+        assert f"Вариация №{number} «Цена в день»" in detail
+        assert "поля №2 «Цена»" in detail
+
+
+async def test_error_does_not_name_a_different_field_with_a_literal_number(admin_client):
+    """An error for the first price must not quote the valid second field's literal name."""
+    fields = [{"name": name, "kind": "decimal"} for name in ("Цена", "Цена · №1")]
+    bonus = {"name": "Бонус", "kind": "variation", "mode": "free", "fields": fields}
+    result = await admin_client.post("/api/types", json={"name": "Тип", "fields": [bonus]})
+    assert result.status_code == 201
+    current = await group(admin_client)
+    option = {"name": "Нет", "key": "off", "values": {"Цена": "1.2.3", "Цена · №1": "12.34"}}
+    response = await admin_client.post(
+        "/api/types/" + current["id"] + "/plans",
+        json={"name": "Тариф", "values": {"Бонус": {"options": [option], "default": "off"}}},
+        headers=match(current),
+    )
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "«Цена · №1»" not in detail
+    assert "Вариация №1 «Бонус»" in detail and "поля №1 «Цена»" in detail
+
+
+async def test_ordered_option_values_fit_large_variations_without_losing_fields(admin_client):
+    """Sending shared field names once must keep a valid 500-zone plan below Intra's 1 MiB limit."""
+    names = [f"Стоимость доставки в течение {n} дней" for n in range(1, 31)]
+    fields = [{"name": name, "kind": "int"} for name in names]
+    options = [{"key": f"zone_{n:03d}", "name": f"Регион {n}"} for n in range(500)]
+    fixed = {**FIXED, "name": "Зона", "fields": fields, "options": options, "default": "zone_000"}
+    result = await admin_client.post("/api/types", json={"name": "Доставка", "fields": [fixed]})
+    assert result.status_code == 201
+    current = await group(admin_client)
+    entries = [
+        {"key": item["key"], "values": [str(i + j) for j in range(len(names))]}
+        for i, item in enumerate(options)
+    ]
+    data = {"name": "Тариф", "values": {"Зона": {"options": entries}}}
+    url = f"/api/types/{current['id']}/plans"
+    # A short or long row must not silently omit values or shift the next row.
+    first = entries[0]["values"]
+    for invalid in (first[:-1], [*first, "0"]):
+        entries[0]["values"] = invalid
+        response = await admin_client.post(url, json=data, headers=match(current))
+        assert response.status_code == 422
+    entries[0]["values"] = first
+    result = await admin_client.post(url, json=data, headers=match(current))
+    assert len(result.request.content) < 1024**2
+    assert result.status_code == 201
+    [plan] = (await group(admin_client))["plans"]
+    saved = plan["values"]["Зона"]["options"]
+    assert len(saved) == len(entries)
+    for entry, stored in zip(entries, saved, strict=True):
+        assert stored["key"] == entry["key"]
+        assert stored["values"] == dict(zip(names, entry["values"], strict=True))
+
+
+async def test_variations_complete_values_and_defaults(admin_client, intra):
+    """Keep fixed option identities and typed values when inheriting or overriding a default."""
+    result = await admin_client.post("/api/types", json=VARIATIONS)
+    assert result.status_code == 201, result.text
+    current = await group(admin_client)
+    assert current["fields"] == VARIATIONS["fields"]
+    url = "/api/types/" + current["id"] + "/plans"
+    for default in (None, "a_1"):
+        value = BASIC if default is None else {**BASIC, "default": default}
+        payload = {**VARIANT, "values": {**VARIANT["values"], "Подписка": value}}
+        result = await admin_client.post(url, json=payload, headers=match(current))
+        assert result.status_code == 201, result.text
+        current = await group(admin_client)
+        item = current["plans"][0]
+        assert item["values"] == {
+            **VARIANT["values"],
+            "Подписка": {
+                "default": default or "none",
+                "options": [{**NONE, "name": "Нет"}, {**A, "name": "Журнал А"}],
+            },
+        }
+        async with intra.state.db.read() as db:
+            plan = await db.get(TariffPlan, item["id"])
+            for key in ("Подписка", "Бонус"):
+                values = plan.field_values[key]["options"][1]["values"]
+                assert type(values["Ядра"]) is int and values["Ядра"] == 9007199254740993
+                assert type(values["Цена"]) is Decimal and values["Цена"] == Decimal(VALUES["Цена"])
+                assert values["Сеть"] is False
+        assert (
+            await admin_client.put("/api/plans/" + item["id"], json=payload, headers=match(item))
+        ).status_code == 405
+    assert current["plans"][1]["values"]["Подписка"]["default"] == "none"
+
+
+async def test_variation_retries_include_nested_names_defaults_order_and_values(admin_client):
+    """A receipt covers the full submitted schema or plan, even after its deletion."""
+    headers = {"Idempotency-Key": str(uuid4())}
+
+    async def create_type(fixed):
+        data = {**VARIATIONS, "fields": [fixed, FREE, *FIELDS]}
+        return await admin_client.post("/api/types", json=data, headers=headers)
+
+    first = await create_type(FIXED)
+    assert first.status_code == 201
+    retry = await create_type(FIXED)
+    assert retry.status_code == 201 and retry.json() == first.json()
+    for change in (
+        {"default": "a_1"},
+        {"fields": FIELDS[::-1]},
+        {"options": FIXED["options"][::-1]},
+        {"options": [FIXED["options"][0], {"key": "a_1", "name": "Другое название"}]},
+    ):
+        assert (await create_type({**FIXED, **change})).status_code == 412
+    (current,) = (await admin_client.get("/api/tariffs")).json()["types"]
+    assert current["fields"] == VARIATIONS["fields"]
+    url = f"/api/types/{current['id']}/plans"
+    plan_headers = {**match(current), "Idempotency-Key": str(uuid4())}
+
+    async def create_plan(flex):
+        data = {**VARIANT, "values": {**VARIANT["values"], "Бонус": flex}}
+        return await admin_client.post(url, json=data, headers=plan_headers)
+
+    different = {**FLEX["options"][1], "values": {**VALUES, "Цена": "1.23"}}
+    changed = {**FLEX, "options": [FLEX["options"][0], different]}
+    assert (await create_plan({**FLEX, "default": "missing"})).status_code == 422
+    assert (await create_plan(FLEX)).status_code == 201
+    (saved,) = (await group(admin_client))["plans"]
+    assert saved["values"]["Бонус"] == FLEX
+    assert (await create_plan(FLEX)).status_code == 412
+    deletion = await admin_client.delete("/api/plans/" + saved["id"], headers=match(saved))
+    assert deletion.status_code == 200
+    assert await group(admin_client) == current
+    for replay in (FLEX, changed, {**FLEX, "default": "none"}):
+        assert (await create_plan(replay)).status_code == 412
+    assert await group(admin_client) == current
+
+
+async def test_variation_options_preserve_order_local_keys_and_scalar_precision(admin_client):
+    """Exercise single and many options, reserved-looking names and exact wire scalar types."""
+    fields = [
+        {"name": "default", "kind": "int"},
+        {"name": "options", "kind": "decimal"},
+        {"name": "_sa_flag", "kind": "bool"},
+    ]
+    single = {
+        **FIXED,
+        "fields": fields,
+        "name": "options",
+        "default": "0",
+        "options": [{"key": "0", "name": " Единственная ☀️ "}],
+    }
+    data = {"name": "Номера", "fields": [single, {**FREE, "fields": fields, "name": "__proto__"}]}
+    assert (await admin_client.post("/api/types", json=data)).status_code == 201
+    current = await group(admin_client)
+    assert current["fields"][0]["options"] == [{"key": "0", "name": "Единственная ☀️"}]
+    choices = [
+        {
+            "name": f"Опция {i}",
+            "key": str(i),
+            "values": {
+                "default": str(-9007199254740993 - i),
+                "options": f"-{i}.000000000000000000000000123400",
+                "_sa_flag": bool(i % 2),
+            },
+        }
+        for i in reversed(range(32))
+    ]
+    fixed_value = {"default": "0", "options": "-0.0000", "_sa_flag": False}
+    payload = {
+        "name": "Выпуск",
+        "values": {
+            "options": {"options": [{"key": "0", "values": fixed_value}]},
+            "__proto__": {"default": "10", "options": choices},
+        },
+    }
+    response = await admin_client.post(
+        f"/api/types/{current['id']}/plans", json=payload, headers=match(current)
+    )
+    assert response.status_code == 201, response.text
+    (plan,) = (await group(admin_client))["plans"]
+    assert plan["values"]["__proto__"] == payload["values"]["__proto__"]
+    assert plan["values"]["options"] == {
+        "default": "0",
+        "options": [{"key": "0", "name": "Единственная ☀️", "values": fixed_value}],
+    }
+
+
+async def test_confirmed_first_plan_seeds_only_its_own_account_defaults(admin_client, intra):
+    """Confirm the fan-out once. A new publication has a different free option set."""
+    assert (await admin_client.post("/api/types", json=VARIATIONS)).status_code == 201
+    current = await group(admin_client)
+    url = f"/api/types/{current['id']}/plans"
+    async with intra.state.db.write() as db:
+        owner = User(
+            email="owner@example.org", first_name="Owner", last_name="Test", password_hash="unused"
+        )
+        db.add(owner)
+        await db.flush()
+        accounts = [PaymentAccount(user_id=owner.id) for _ in range(2)]
+        db.add_all(accounts)
+    first = {**VARIANT, "published_at": "2040-01-01T00:00:00Z"}
+    headers = {**match(current), "Idempotency-Key": str(uuid4())}
+    for count, status in ((None, 409), (1, 412)):
+        response = await admin_client.post(
+            url, json={**first, "confirm_accounts": count}, headers=headers
+        )
+        assert response.status_code == status
+    async with intra.state.db.read() as db:
+        assert await db.scalar(select(TariffPlan)) is None
+        assert await db.scalar(select(PaymentAccountTariffSelection)) is None
+    response = await admin_client.post(url, json={**first, "confirm_accounts": 2}, headers=headers)
+    assert response.status_code == 201
+    published = await group(admin_client)
+    (saved,) = published["plans"]
+    assert saved["accounts"] == 2 and saved["users"] == 0
+    async with intra.state.db.write() as db:
+        choice = await db.get(
+            PaymentAccountTariffSelection, (accounts[0].id, current["id"], "Бонус")
+        )
+        choice.option_key = "none"
+    other = {
+        **VARIANT,
+        "published_at": "2025-01-01T00:00:00Z",
+        "values": {
+            **VALUES,
+            "Подписка": {**BASIC, "default": "a_1"},
+            "Бонус": {"default": "new", "options": [{**A, "name": "Новая", "key": "new"}]},
+        },
+    }
+    assert (await admin_client.post(url, json=other, headers=match(published))).status_code == 201
+    async with intra.state.db.write() as db:
+        later = PaymentAccount(user_id=owner.id, created_at=datetime(2026, 1, 1, tzinfo=UTC))
+        db.add(later)
+    async with intra.state.db.read() as db:
+        assert await db.scalar(select(UserTariffSelection)) is None
+        rows = (await db.scalars(select(PaymentAccountTariffSelection))).all()
+        assert len(rows) == 6
+        assert {(r.payment_account_id, r.variation): r.option_key for r in rows} == {
+            (accounts[0].id, "Подписка"): "none",
+            (accounts[0].id, "Бонус"): "none",
+            (accounts[1].id, "Подписка"): "none",
+            (accounts[1].id, "Бонус"): "a_1",
+            (later.id, "Подписка"): "a_1",
+            (later.id, "Бонус"): "new",
+        }
+    previous, latest = (await group(admin_client))["plans"]
+    assert previous == saved and latest["accounts"] == 1
+    for plan in (previous, latest):
+        assert (
+            await admin_client.delete("/api/plans/" + plan["id"], headers=match(plan))
+        ).status_code == 409
+
+
+async def test_variation_names_fit_the_selection_index(admin_client, intra):
+    """Reject oversized names before publication can block registrations or new accounts."""
+    name = "я" * 1024
+    for field in (FIXED, FREE):
+        schema = {"name": "Подписки", "fields": [{**field, "name": name + "x"}]}
+        rejected = await admin_client.post("/api/types", json=schema)
+        assert rejected.status_code == 422
+        assert "2048" in rejected.json()["detail"]
+    assert not (await admin_client.get("/api/tariffs")).json()["types"]
+
+    schema = {"name": "Подписки", "fields": [{**FREE, "name": name}]}
+    assert (await admin_client.post("/api/types", json=schema)).status_code == 201
+    current = await group(admin_client)
+    response = await admin_client.post(
+        f"/api/types/{current['id']}/plans",
+        json={"name": "Первый", "values": {name: FLEX}},
+        headers=match(current),
+    )
+    assert response.status_code == 201
+    async with intra.state.db.write() as db:
+        owner = User(
+            email="owner@example.org", first_name="A", last_name="B", password_hash="unused"
+        )
+        db.add(owner)
+        await db.flush()
+        db.add(PaymentAccount(user_id=owner.id))
+    async with intra.state.db.read() as db:
+        choice = await db.scalar(select(PaymentAccountTariffSelection))
+        assert (choice.variation, choice.option_key) == (name, "a_1")
+
+
+async def test_variation_schema_rejects_ambiguity_and_nesting(admin_client):
+    """Reject ambiguous defaults, illegal keys and nested options before saving a type."""
+    for field in (
+        {**FREE, "default": "a"},
+        {**FREE, "options": []},
+        {**FREE, "fields": []},
+        {**FREE, "fields": [FIXED]},
+        {**FREE, "fields": [{"name": " ", "kind": "int"}]},
+        {**FREE, "fields": [*FIELDS, {"name": " Цена ", "kind": "bool"}]},
+        {**FREE, "mode": "other"},
+        {**FIXED, "options": []},
+        {k: v for k, v in FIXED.items() if k != "default"},
+        {**FIXED, "default": "unknown"},
+        {**FIXED, "default": ["none", "a_1"]},
+        {**FIXED, "options": FIXED["options"] * 2},
+        # A variation selector or a filler alone gives the option no visible name.
+        *(
+            {**FIXED, "options": [{"key": "none", "name": name}]}
+            for name in ("\u200b", "\ufe0f", "\u3164", "\u2800")
+        ),
+        *(
+            {**FIXED, "options": [*FIXED["options"], {"name": "Новая", "key": key}]}
+            for key in ("", " ", "ABC", "а", "a-1", "a b", " key", "abc\n")
+        ),
+    ):
+        result = await admin_client.post("/api/types", json={"name": "Invalid", "fields": [field]})
+        assert result.status_code == 422, field
+    assert (await admin_client.get("/api/tariffs")).json()["types"] == []
+
+
+async def test_variation_plan_rejects_option_overrides_and_partial_values(admin_client):
+    """A plan must fill the whole schema without changing a fixed option's identity."""
+    assert (await admin_client.post("/api/types", json=VARIATIONS)).status_code == 201
+    current = await group(admin_client)
+    url = "/api/types/" + current["id"] + "/plans"
+    for field, cases in (
+        (
+            "Подписка",
+            [
+                "none",
+                {},
+                {"options": []},
+                {"options": [A]},
+                {"options": [NONE, NONE]},
+                {"options": [NONE, {**A, "name": "Новое"}]},
+                {"options": [NONE, A, {**A, "key": "b"}]},
+                {**BASIC, "default": None},
+                {**BASIC, "default": "x"},
+                {**BASIC, "default": ["none", "a_1"]},
+                *(
+                    {"options": [NONE, {**A, "values": values}]}
+                    for values in (
+                        {},
+                        {**VALUES, "extra": "1"},
+                        {**VALUES, "Цена": "NaN"},
+                        {**VALUES, "Цена": 1.5},
+                        {**VALUES, "Сеть": "false"},
+                        {**VALUES, "Ядра": False},
+                        {**VALUES, "Ядра": BASIC},
+                    )
+                ),
+            ],
+        ),
+        (
+            "Бонус",
+            [
+                BASIC,
+                {"options": FLEX["options"]},
+                {**FLEX, "default": "b"},
+                {**FLEX, "options": []},
+                {**FLEX, "options": FLEX["options"] * 2},
+                {**FLEX, "options": [{**A, "name": " "}]},
+                {**FLEX, "options": [{**A, "name": "\u034f\ufe0f"}]},
+                {**FLEX, "options": [{**A, "name": "А", "key": "!"}]},
+            ],
+        ),
+        ("Ядра", [BASIC]),
+    ):
+        for value in cases:
+            payload = {**VARIANT, "values": {**VARIANT["values"], field: value}}
+            result = await admin_client.post(url, json=payload, headers=match(current))
+            assert result.status_code == 422, (field, value, result.text)
+    wrong = {**A, "values": {**VALUES, "Цена": "oops"}}
+    payload = {**VARIANT, "values": {**VARIANT["values"], "Подписка": {"options": [wrong, NONE]}}}
+    result = await admin_client.post(url, json=payload, headers=match(current))
+    assert result.status_code == 422
+    assert all(text in result.json()["detail"] for text in ("Подписка", "Журнал А", "a_1", "Цена"))
+    assert await group(admin_client) == current
+
+
+async def test_intra_publication_registration_and_concurrent_browser_choices(
+    admin_client, settings
+):
+    """Publish in Intra, register on the platform and make independent choices via cookie."""
+    assert (await admin_client.post("/api/types", json=VARIATIONS)).status_code == 201
+    item = await group(admin_client)
+    saved = await admin_client.post(
+        f"/api/types/{item['id']}/plans", json=VARIANT, headers=match(item)
+    )
+    assert saved.status_code == 201
+    target = f"/v1/tariffs/{saved.json()['id']}/selection"
+    app = create_platform(settings)
+    origin = settings.browser_origins[0]
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url=origin,
+            headers={"Origin": origin, "X-Requested-With": "ThrongDashboard"},
+        ) as browser,
+    ):
+        auth = {"email": "reader@example.org", "password": "long enough test phrase"}
+        assert (await browser.post("/v1/users", json=auth)).status_code == 201
+        assert (await browser.post("/v1/auth/session", json=auth)).status_code == 200
+        (initial,) = (await browser.get("/v1/tariffs")).json()
+        assert initial["selections"] == {"Подписка": "none", "Бонус": "a_1"}
+        select_a = {"variation": "Подписка", "option_key": "a_1"}
+        clear_bonus = {"variation": "Бонус", "option_key": "none"}
+        invalid = await browser.put(
+            target, json=select_a, headers={"Origin": "https://intra.mutating.tech"}
+        )
+        assert invalid.status_code == 403
+        results = await asyncio.gather(
+            browser.put(target, json=select_a), browser.put(target, json=clear_bonus)
+        )
+        assert [r.status_code for r in results] == [200, 200]
+        (selected,) = (await browser.get("/v1/tariffs")).json()
+        assert selected == {**initial, "selections": {"Подписка": "a_1", "Бонус": "none"}}
+    (published,) = (await group(admin_client))["plans"]
+    assert published["users"] == 1 and published["accounts"] == 0
+    assert published["values"] == initial["values"]
+    assert (
+        await admin_client.delete("/api/plans/" + published["id"], headers=match(published))
+    ).status_code == 409

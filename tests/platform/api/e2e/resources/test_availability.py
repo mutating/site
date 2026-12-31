@@ -683,7 +683,7 @@ async def test_org_pool_history_tracks_target_capacity_and_active_reservations(
     )
     assert artifact.status_code == 201, artifact.text
     requested = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "company_id": company["id"],

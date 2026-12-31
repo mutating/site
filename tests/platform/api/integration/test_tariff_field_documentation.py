@@ -65,6 +65,7 @@ from throng_api.models import (
     Coordination,
     PaymentAccount,
     PaymentAccountTariffPlan,
+    PaymentAccountTariffSelection,
     TariffFieldDocumentation,
     TariffPlan,
     TariffPlanType,
@@ -1430,7 +1431,7 @@ async def test_inserted_documentation_keeps_its_schema_after_the_binding_changes
 
 
 async def test_field_documentation_supports_drafting_and_uuid_inputs(migration_database, plan_type):
-    """Keep a draft key before its definition and support explicit normalized UUIDs."""
+    """Allow an undocumented schema key in a draft without changing the immutable type."""
     identifier = uuid4()
     row = TariffFieldDocumentation(
         id=str(identifier).upper(),
@@ -1444,12 +1445,13 @@ async def test_field_documentation_supports_drafting_and_uuid_inputs(migration_d
     assert row.id == str(identifier)
     assert row.tariff_plan_type_id == plan_type.id
 
-    async with migration_database.write() as session:
-        kind = await session.get(TariffPlanType, plan_type.id)
-        kind.field_types["future_key"] = "bool"
+    with pytest.raises(IntegrityError, match="immutable"):
+        async with migration_database.write() as session:
+            kind = await session.get(TariffPlanType, plan_type.id)
+            kind.field_types["future_key"] = "bool"
     async with migration_database.read() as session:
         row = await session.get(TariffFieldDocumentation, identifier)
-        assert row.plan_type.field_types["future_key"] == "bool"
+        assert "future_key" not in row.plan_type.field_types
         assert row.language_code == "zh-Hant-TW"
 
 
@@ -1775,6 +1777,16 @@ async def test_documentation_metadata_can_create_just_the_documentation_graph(
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=tables))
 
 
+ACCOUNT_ASSIGNMENTS = [PaymentAccountTariffPlan.__table__, PaymentAccountTariffSelection.__table__]
+
+
+async def drop_selections(connection):
+    """Isolate the assignment table for DDL tests that drop it directly."""
+    await connection.run_sync(
+        lambda sync: Base.metadata.drop_all(sync, tables=[PaymentAccountTariffSelection.__table__])
+    )
+
+
 @pytest.mark.parametrize("shadow_type", [False, True])
 async def test_documentation_metadata_guards_follow_the_shared_function(
     migration_database, shadow_type
@@ -1782,7 +1794,7 @@ async def test_documentation_metadata_guards_follow_the_shared_function(
     """Keep the table's triggers active only while its catalogue guard is installed."""
     if migration_database.engine.dialect.name != "postgresql":
         pytest.skip("PostgreSQL uses the shared write guard function")
-    tables = [PaymentAccountTariffPlan.__table__]
+    tables = ACCOUNT_ASSIGNMENTS
     trigger_count = text("""
         SELECT count(*) FROM pg_catalog.pg_trigger
         WHERE tgrelid = 'public.tariff_field_documentation'::regclass AND NOT tgisinternal
@@ -1920,7 +1932,7 @@ async def test_cross_schema_documentation_follows_the_guard_of_its_foreign_key(
     documentation_workspace,
 ):
     """Keep a document's guard linked to its parent while billing metadata is rebuilt."""
-    tables = [TABLE, PaymentAccountTariffPlan.__table__]
+    tables = [TABLE, *ACCOUNT_ASSIGNMENTS]
     async with documentation_workspace.engine.begin() as connection:
         assert await connection.scalar(
             text("""
@@ -2066,8 +2078,7 @@ async def test_documentation_drop_does_not_deadlock_during_a_catalogue_write(
     """Return a lock conflict while the catalogue writer retains access to the documentation table."""
     database = documentation_workspace
     async with database.write() as writer:
-        kind = await writer.get(TariffPlanType, plan_type.id)
-        kind.name = "Edited"
+        writer.add(TariffPlanType(name="Concurrent", field_types={}))
         await writer.flush()
         with pytest.raises(DBAPIError) as conflict:
             async with database.engine.begin() as dropping:
@@ -2097,8 +2108,7 @@ async def test_canceling_a_documentation_drop_preserves_its_guards_in_autocommit
     """Preserve the table and its triggers when a standalone PostgreSQL DROP fails."""
     database = documentation_workspace
     async with database.write() as writer:
-        kind = await writer.get(TariffPlanType, plan_type.id)
-        kind.name = "Edited"
+        writer.add(TariffPlanType(name="Concurrent", field_types={}))
         await writer.flush()
         async with database.engine.connect() as dropping:
             await dropping.execution_options(isolation_level="AUTOCOMMIT")
@@ -2187,6 +2197,7 @@ async def test_direct_catalogue_drop_fails_fast_during_an_assignment_write(
         assert conflict.value.orig.sqlstate == "55P03"
         assert (await writer.scalars(select(TariffPlan))).all() == []
     async with database.engine.begin() as connection:
+        await drop_selections(connection)
         await connection.run_sync(assignments.drop)
         assert not await documentation_guard_is_active(connection)
 
@@ -2205,6 +2216,7 @@ async def test_catalogue_drop_keeps_its_original_target_when_a_shadow_table_disa
     shadow = f"{schema}.{assignments.name}"
     async with database.engine.begin() as setup:
         if same_schema:
+            await drop_selections(setup)
             await setup.run_sync(assignments.drop)
         else:
             await setup.execute(CreateSchema(schema))
@@ -2334,7 +2346,7 @@ async def test_catalogue_metadata_drop_retries_if_a_documentation_write_is_open(
 ):
     """Keep the active catalogue guards installed while an existing document writer holds them."""
     database = documentation_workspace
-    tables = [PaymentAccountTariffPlan.__table__]
+    tables = ACCOUNT_ASSIGNMENTS
     async with database.engine.begin() as writer:
         assert await documentation_guard_is_active(
             writer, "docs_workspace.tariff_field_documentation"
@@ -2360,6 +2372,7 @@ async def test_catalogue_metadata_autocommit_can_recover_a_busy_installation(
     assignments = PaymentAccountTariffPlan.__table__
     tables = [assignments]
     async with database.engine.begin() as connection:
+        await drop_selections(connection)
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=tables))
     async with database.engine.connect() as creating:
         await creating.execution_options(isolation_level="AUTOCOMMIT")
@@ -2385,7 +2398,7 @@ async def test_catalogue_metadata_autocommit_locks_during_activation(
 ):
     """Refuse activation when an older writer arrives after assignment table creation."""
     database = documentation_workspace
-    tables = [PaymentAccountTariffPlan.__table__]
+    tables = ACCOUNT_ASSIGNMENTS
     async with database.engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=tables))
     async with database.engine.begin() as writer, database.engine.connect() as creating:
@@ -2465,9 +2478,7 @@ async def test_documentation_uses_the_coordination_path_of_a_relocated_guard(
         version = text("SELECT ctid::text FROM public.coordination WHERE id = 1")
         before = await connection.scalar(version)
         await connection.execute(
-            TariffPlanType.__table__.update()
-            .where(TariffPlanType.id == plan_type.id)
-            .values(name="Changed")
+            TariffPlanType.__table__.insert().values(name="New", field_types={})
         )
         assert await connection.scalar(version) != before
         assert await documentation_guard_is_active(connection, coordination="public.coordination")
@@ -2773,6 +2784,8 @@ async def test_billing_metadata_creates_the_index_on_the_permanent_table(
     async with migration_database.engine.begin() as connection:
         schema = "public" if connection.dialect.name == "postgresql" else "main"
         temporary = table.name.upper() if uppercase_shadow else table.name
+        if table is PaymentAccountTariffPlan.__table__:
+            await drop_selections(connection)
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=[table]))
         await connection.exec_driver_sql(f'CREATE TEMPORARY TABLE "{temporary}" (id integer)')
         await connection.execution_options(no_parameters=no_parameters)
@@ -3095,7 +3108,7 @@ async def test_translated_catalogue_metadata_keeps_its_own_guards(migration_data
         assert await documentation_guard_is_active(connection, table, coordination)
         assert await connection.scalar(public_guard) == original
 
-        selected = [PaymentAccountTariffPlan.__table__]
+        selected = ACCOUNT_ASSIGNMENTS
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=selected))
         assert not await documentation_guard_is_active(connection, table, coordination)
         assert await connection.scalar(public_guard) == original
@@ -3136,6 +3149,7 @@ async def test_forced_catalogue_create_uses_the_creation_schema_with_a_temporary
         pytest.skip("PostgreSQL resolves unqualified CREATE separately from lookup")
     assignments = PaymentAccountTariffPlan.__table__
     async with database.engine.begin() as connection:
+        await drop_selections(connection)
         await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=[assignments]))
         await connection.exec_driver_sql(
             f"CREATE TEMP TABLE {assignments.name} (id uuid, tariff_plan_id uuid) ON COMMIT DROP"
@@ -3165,7 +3179,7 @@ async def test_documentation_guard_follows_a_restored_or_renamed_catalogue(
     schema = "restored_tariffs"
     initial = "tariffs_before_rename" if rename else schema
     translated = {None: schema}
-    assignments = [PaymentAccountTariffPlan.__table__]
+    assignments = ACCOUNT_ASSIGNMENTS
     namespace = text("SELECT pg_catalog.to_regnamespace('restored_tariffs')::oid")
     routine = text("""
         SELECT pg_catalog.pg_get_functiondef('restored_tariffs.serialize_tariff_documentation_writes()'::regprocedure)
@@ -3632,7 +3646,7 @@ async def test_postgres_catalogue_metadata_does_not_require_ownership_of_documen
         pytest.skip("PostgreSQL supports separate schema and table owners")
     catalogue_role = "catalogue_" + uuid4().hex
     docs_role = "docs_" + uuid4().hex
-    tables = [PaymentAccountTariffPlan.__table__]
+    tables = ACCOUNT_ASSIGNMENTS
     async with migration_database.engine.connect() as connection:
         transaction = await connection.begin()
         try:

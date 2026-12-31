@@ -124,7 +124,7 @@ async def test_isolate_creation_rejects_state_with_missing_content(
             update(FileRecord).where(FileRecord.id == file_id).values(content=None)
         )
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": "null-state-content"},
         json=isolate_payload,
     )
@@ -146,7 +146,7 @@ async def test_isolate_creation_reports_unavailable_when_state_metadata_is_missi
 
     monkeypatch.setattr(SqliteFileStorage, "read_metadata", missing)
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": "missing-state-file"},
         json=isolate_payload,
     )

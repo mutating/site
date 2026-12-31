@@ -49,9 +49,11 @@ async def test_two_controllers_cannot_overreserve_capacity(
 ):
     """Concurrent API instances reserve a worker once and allocate the next isolate only after cleanup."""
     responses = await asyncio.gather(
-        api.post("/v1/isolates", headers={"Idempotency-Key": "first"}, json=isolate_payload),
+        api.post(
+            "/v1/isolates/test-managed", headers={"Idempotency-Key": "first"}, json=isolate_payload
+        ),
         secondary_client.post(
-            "/v1/isolates",
+            "/v1/isolates/test-managed",
             headers={**user["headers"], "Idempotency-Key": "second"},
             json=isolate_payload,
         ),

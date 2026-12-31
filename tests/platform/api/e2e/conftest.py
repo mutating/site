@@ -1,11 +1,34 @@
 """Additional execution resources created through the live API."""
 
 import json
+from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import event
 
 EMPTY_CATALOG = '{"schema":1,"build":0}'
+
+
+@contextmanager
+def query_budget(app, tables, maximum=0):
+    """Check SQL while the controller is disabled to isolate the request under test.
+
+    Include writes as well as reads. Remove the listener even if a request fails.
+    """
+    engine = app.state.db.engine.sync_engine
+    queries = []
+
+    def record(_conn, _cursor, sql, *_):
+        if tables.intersection(sql.lower().split()):
+            queries.append(sql)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield queries
+        assert len(queries) <= maximum, queries
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 @pytest.fixture
@@ -31,7 +54,7 @@ def publish_floor(manifest, level):
 async def paired_isolates(api, agent_api, isolate, isolate_payload):
     """Fill one worker with two ready isolates to exercise cleanup of multiple assignments."""
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": "second-ready-isolate"},
         json=isolate_payload,
     )

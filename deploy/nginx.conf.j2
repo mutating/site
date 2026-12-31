@@ -21,9 +21,12 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     server_tokens off;
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-    client_max_body_size 100m;
+    # FastAPI selects the transport limit for the authenticated owner.
+    client_max_body_size 0;
 
     location / {
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;

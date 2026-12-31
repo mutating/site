@@ -1,9 +1,10 @@
 # Agent protocol v1
 
-The server is the durable source of assignments and results. The agent opens
-outbound HTTPS connections; it does not expose an inbound port. This document
-specifies the agent's obligations, including local behavior on an offline
-computer. Power Cell uses its [UUID connection flow](powercell.md#connection)
+The API persists isolate assignments, resource reservations and command metadata.
+The agent makes outbound HTTPS requests for lifecycle management. Each mutacomp
+isolate can also accept one authenticated QUIC connection on a temporary UDP
+socket. For the full wire contract, see `mac_agent/docs/direct-protocol.md`.
+This document specifies the API side, including offline behavior. Power Cell uses its [UUID connection flow](powercell.md#connection)
 for registration and credential provisioning. Its session flow starts at step 3.
 
 ## Enrollment and sessions
@@ -90,9 +91,14 @@ automatically launch an arbitrary command again.
 
 ## Task types
 
+An isolate requested by mutacomp receives `create` and `destroy` assignments.
+The [isolate channel](#isolate-channel) carries commands, cancellation,
+snapshots and responses for these isolates. Server-managed jobs, including
+GitHub Actions, use the server task and completion routes.
+
 | Kind | Payload and obligation |
 |---|---|
-| `create` | `state_artifact_id`, `image`, OS/architecture/runtime, CPU/memory/disk limits. Create the sandbox, enforce limits, restore state, then acknowledge completion. |
+| `create` | `transfer` for mutacomp, or `state_artifact_id` and `limit` for a server job. Both carry `image`, OS/architecture/runtime, CPU/memory/disk limits. Create the sandbox, enforce limits, restore state, then acknowledge completion. |
 | `run` | `command`, `shell`, `cwd`, `env`, `timeout_seconds`. Execute once inside the assigned sandbox, capture output and stop the entire process tree at its timeout. |
 | `cancel` | `reason`, `run_task_id`; the envelope contains `command_id`. Persist cancellation, prevent any delayed launch, stop the process tree, then confirm completion. |
 | `destroy` | Remove the isolate, its process trees and state. Confirm only when capacity can safely be reused. Already absent sandboxes count as successfully destroyed. |
@@ -122,12 +128,71 @@ archive members. Never expose host mounts, daemon credentials or the container
 engine socket to command processes. The runtime must enforce process, filesystem,
 network and resource policies on the worker; the API is not a sandbox itself.
 
+## Isolate channel
+
+The authenticated client reads the per-transfer byte limit from
+`GET /v1/artifacts/limit` and supplies a `transfer` descriptor with
+`POST /v1/isolates`. During delivery of the `create` assignment, the API adds
+the owner’s `limit` and a session-specific `ticket` to `transfer`. Treat the
+ticket as a secret. Never log it or pass it through to the guest.
+
+An isolate being destroyed still occupies an owner slot. If pending
+cleanup alone would make room, a new direct reservation gets `429`
+with `Retry-After: 1` and can be retried with the same idempotency key.
+If active assignments alone fill the quota, the response remains `409`.
+
+1. Collect local endpoints and query the API host on UDP 3478 from the same
+   socket used for QUIC. The STUN service accepts a 20-byte IPv4 Binding request
+   and returns XOR-MAPPED-ADDRESS. Publish the IPv4 candidates and ephemeral
+   certificate with `POST /agent/v1/isolates/{id}/offer`. An empty candidate
+   list allows HTTP fallback. The client reads that offer with its original
+   token. The API includes the assigned `limit` alongside the ticket so the
+   client and agent agree even if the policy changed after preflight.
+   The client checks the certificate on the QUIC handshake. The agent validates
+   the isolate ID and ticket in the first channel frame.
+2. Poll `GET /agent/v1/isolates/{id}/transport` until it returns the client’s
+   selection. Only use `http` when selected at setup. The authenticated
+   `GET` and `POST` endpoints at `/agent/v1/isolates/{id}/relay?seq=N` carry
+   one binary frame per request. The client uses the same path under `/v1`.
+   Both transports allow 2,176 KiB of JSON after the `J` tag or 512 KiB of
+   binary data after the `B` tag. The tag itself uses one additional byte.
+   This allows 128 KiB for escaped whitespace and quoting before splitting
+   commands into arguments. Guest RPC still uses a 2 MiB limit.
+   Each peer keeps independent send and receive sequence numbers starting
+   at zero. A repeated GET reads the same frame. Requesting the following
+   sequence acknowledges the preceding frame. The agent’s `received` frees
+   the final delivered state frame before provisioning. A `result` frees the
+   delivered `run` with the same ID, leaving any queued `cancel` for the next GET.
+   The client’s `ack` frees the final delivered result or snapshot frame. The sender
+   can still retry that POST. On a 204 or 429, retry the same sequence.
+   The API holds bounded transient queues in a single process.
+   After 60 seconds without another byte of a POST body the API returns
+   408, releases the upload slot and discards the partial frame without
+   advancing its sequence. Progress restarts this timer.
+   The agent keeps the same operation ID and increments the network attempt
+   number on each HTTP retry, including 429 responses. Diagnostics accept
+   attempt numbers 1–101 for the ten-second window with a 100 ms interval.
+   The network transport for these API calls is `direct`.
+3. Check the declared and received sizes against the assignment and verify the
+   tar SHA-256 before restoration. Report disk capacity failures to the client.
+   A successful `create` completion makes the isolate ready. Both transfer
+   and provisioning have their own request budgets, defaulting to 600 s each.
+4. Send results on the selected channel. Report metadata in batches of up to
+   200 through `POST /agent/v1/isolates/{id}/events` independently of result
+   delivery. The API accepts identical repeats and rejects conflicting data.
+   Exclude command text, the environment, file contents and logs.
+5. If an established channel fails, consider the isolate lost. Further attempts
+   can run the same operation again on a fresh isolate. Ensure processes and
+   temporary state are cleaned up at teardown or lease expiry.
+
+## Server-managed command launch
+
 After an actual command launch, send `POST /agent/v1/tasks/{id}/started`. Repeating
 this notification does not reset its start time. It changes the command to
 `running` unless cancellation is already pending. A fast completion may arrive
 without a separate started event; the server accepts the final result.
 
-## Completion and output
+## Server task completion and output
 
 Send `POST /agent/v1/tasks/{id}/complete`. A normal command result is:
 
@@ -178,22 +243,6 @@ Download initial state through `GET /agent/v1/artifacts/{id}/content`. This is
 authorized only for states assigned to this computer's active session. The
 `X-Content-SHA256` header lets the agent verify the transfer. All agent-uploaded
 artifacts inherit the isolate owner; arbitrary owner IDs are never accepted.
-
-## Client cancellation monitor
-
-The future throng plugin has two independent monitors:
-
-- A result monitor batches `/v1/commands/statuses`, fetches terminal results
-  through `/commands/results`, stores the result/error and signals the waiting
-  `run()` event.
-- A cancellation monitor keeps command/token pairs, periodically observes each
-  live `cantok` token, and batches canceled IDs through `/commands/cancel`.
-
-Retry cancellation requests after transport errors; the operation is idempotent.
-Keep result polling active after `cancel_requested`. Remove command/token entries
-only after terminal processing. Both monitors must shut down cleanly and unblock
-waiters on unrecoverable errors. Isolate lifetime renewal is independent of
-whether a command is currently running.
 
 ## Power Cell extensions
 

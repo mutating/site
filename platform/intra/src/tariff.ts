@@ -1,14 +1,24 @@
-export const kinds = {
+export const scalarKinds = {
   int: "Целое число",
   decimal: "Десятичное число",
   bool: "Да / нет",
 };
-export type Kind = keyof typeof kinds;
-export type Field = { name: string; kind: Kind };
+export const kinds = { ...scalarKinds, variation: "Вариация" };
+export type ScalarField = { name: string; kind: keyof typeof scalarKinds };
+export type Option = { name: string; key: string };
+export type Variation = { name: string; kind: "variation"; fields: ScalarField[] } & (
+  | { mode: "fixed"; options: Option[]; default: string }
+  | { mode: "free" }
+);
+export type Field = ScalarField | Variation;
+export type VariationValue = {
+  default: string;
+  options: (Option & { values: Record<string, string | boolean> })[];
+};
 export type RecordInfo = { id: string; name: string; version: string };
 export type Plan = RecordInfo & {
   published_at: string;
-  values: Record<string, string | boolean>;
+  values: Record<string, string | boolean | VariationValue>;
   users: number;
   accounts: number;
 };
@@ -16,8 +26,8 @@ type GroupData = RecordInfo & { fields: Field[]; documents: number; plans: Plan[
 export type Catalogue = { types: GroupData[]; accounts: number };
 export type Group = GroupData & { label: string };
 export type Editor =
-  | { kind: "type"; group?: Group }
-  | { kind: "plan"; group: Group; plan?: Plan }
+  | { kind: "type"; group?: never }
+  | { kind: "plan"; group: Group }
   | { kind: "delete"; group: Group; plan?: Plan };
 export type OnSaved = (id: string, message: string) => void;
 

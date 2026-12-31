@@ -19,6 +19,8 @@ async function personalMetrics(pool: Locator, values: string[], totals: string[]
   await expect(overview.locator(".organization-metric-detail")).toHaveText(totals);
 }
 
+/** Reserve through the public transfer contract in both pools and check that the
+ * dashboard subtracts only the resources belonging to the selected owner. */
 test("allocated limits minus actual reservations are correct in both pools and computer details", async ({
   page,
   request,

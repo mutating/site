@@ -126,7 +126,7 @@ async def test_targets_below_reservations_and_revisions_are_atomic(
 
 @pytest.mark.parametrize("mode", [None, "vm", "shared"])
 async def test_plugin_override_is_resolved_once(
-    api, agent_api, isolate_payload, capacity_report, mode
+    api, agent_api, direct_payload, capacity_report, mode
 ):
     """An explicit plugin choice overrides the agent default and later policy cannot rewrite an isolate."""
     response = await agent_api.post(
@@ -136,7 +136,7 @@ async def test_plugin_override_is_resolved_once(
     response = await api.post(
         "/v1/isolates",
         headers={"Idempotency-Key": str(uuid4())},
-        json={**isolate_payload, "isolation_mode": mode, "retry_allowed": False},
+        json={**direct_payload, "isolation_mode": mode, "retry_allowed": False},
     )
     assert response.status_code == 202
     isolate = response.json()
@@ -199,7 +199,7 @@ async def test_draining_blocks_delivery_and_start_but_allows_cleanup(
 
 
 async def test_paused_worker_does_not_schedule_new_work(
-    api, agent_api, isolate, capacity_report, isolate_payload
+    api, agent_api, isolate, capacity_report, direct_payload
 ):
     """The controller leaves queued runs and new isolates pending until the agent offers capacity again."""
     response = await agent_api.post(
@@ -215,7 +215,7 @@ async def test_paused_worker_does_not_schedule_new_work(
     )
     command = response.json()
     response = await api.post(
-        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=isolate_payload
+        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=direct_payload
     )
     pending = response.json()
     response = await agent_api.post("/agent/v1/tasks/claim", json={"wait_seconds": 0.1})

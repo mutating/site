@@ -90,7 +90,9 @@ async def disabled_pending_isolate(api, computer, agent_api, isolate_payload):
     response = await api.patch(f"/v1/computers/{computer['id']}", json={"enabled": False})
     assert response.status_code == 200, response.text
     response = await api.post(
-        "/v1/isolates", headers={"Idempotency-Key": "disabled-resource"}, json=isolate_payload
+        "/v1/isolates/test-managed",
+        headers={"Idempotency-Key": "disabled-resource"},
+        json=isolate_payload,
     )
     assert response.status_code == 202, response.text
     return response.json()

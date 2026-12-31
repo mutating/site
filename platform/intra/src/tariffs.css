@@ -89,3 +89,41 @@ dialog label small { margin-left: 5px; }
   .block .row { align-items: flex-start; }
   .block .row .actions { margin-top: -6px; }
 }
+dialog:has(.variation) { width: min(700px, calc(100vw - 24px)); }
+.variation, .variation-detail {
+  min-width: 0;
+  padding: clamp(12px, 2vw, 18px);
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  overflow-wrap: anywhere;
+}
+.variation.stack { gap: 14px; }
+.variation .muted, .variation-detail .muted { font-size: 13px; }
+.variation h3 { font-size: 16px; }
+.variation .field-list { gap: 12px; }
+.variation .field-line label:nth-child(2) { flex-basis: 190px; }
+.variation .field-line button { flex: none; }
+.option-list, .variation-detail { display: grid; min-width: 0; gap: 12px; }
+.variation .option, .option-detail {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.option .check { font-weight: 500; flex-wrap: wrap; gap: 7px; }
+.option .check small { margin: 0; }
+.option-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.option-fields label { align-content: end; }
+.variation-heading, .option-header { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+.variation-heading span, .option-header code, .option code { font-size: 13px; color: var(--ink-muted); }
+.variation-detail .values { padding-top: 0; border: none; }
+.default-badge { padding: 3px 9px; border-radius: 20px; font-size: 12px; font-weight: 600; color: var(--accent); background: var(--hot-pale); }
+@media (max-width: 580px) {
+  .variation .field-line { padding-top: 0; border: 0; }
+  .variation .option { padding: 10px; }
+}

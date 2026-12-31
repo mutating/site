@@ -10,7 +10,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyCookie, HTTPBearer
-from sqlalchemy import String, and_, cast, func, or_, select
+from sqlalchemy import String, and_, cast, or_, select
+from sqlalchemy.orm import raiseload
 from starlette.concurrency import run_in_threadpool
 
 from throng_api.agent_versions import check_agent_version
@@ -26,6 +27,7 @@ from throng_api.models import (
     Membership,
     TokenOwnership,
     User,
+    uuid_key_sql,
     visible_uuid,
 )
 from throng_api.permissions import USER_PERMISSIONS, effective_permissions, request_permission
@@ -124,7 +126,28 @@ class Principal:
         return f"user:{self.user_id}" if self.user_id else f"company:{self.company_id}"
 
 
-async def authenticate(session, request: Request, scope="read") -> Principal:
+async def _credential(session, hashed, snapshot):
+    """Only a stable snapshot permits joining reads without changing deletion races."""
+    for model in (AccessToken, LegacyCredential):
+        query = select(model).where(model.token_hash == hashed)
+        if snapshot:
+            query = (
+                query.add_columns(TokenOwnership, User.id)
+                .outerjoin(TokenOwnership, TokenOwnership.id == model.ownership_id)
+                .outerjoin(User, User.id == model.created_by_user_id)
+            )
+            row = (await session.execute(query)).one_or_none()
+            if row:
+                token, owner, issuer_id = row
+                return token, owner, issuer_id is not None
+        else:
+            token = await session.scalar(query)
+            if token:
+                return token, await session.get(TokenOwnership, token.ownership_id), None
+    raise ProtocolError("token_invalid", "Invalid token", status_code=401)
+
+
+async def authenticate(session, request: Request, scope="read", *, snapshot=False) -> Principal:
     try:
         raw = bearer(request)
     except HTTPException as error:
@@ -134,20 +157,13 @@ async def authenticate(session, request: Request, scope="read") -> Principal:
     hashed = digest(raw)
     token = await session.scalar(select(LoginSession).where(LoginSession.session_hash == hashed))
     legacy = False
+    issuer_exists = None
     if token:
         user_id, company_id, actor_id = token.user_id, None, token.user_id
         token_kind = "session"
     else:
-        token = await session.scalar(select(AccessToken).where(AccessToken.token_hash == hashed))
-        legacy = False
-        if token is None:
-            token = await session.scalar(
-                select(LegacyCredential).where(LegacyCredential.token_hash == hashed)
-            )
-            legacy = True
-        if token is None:
-            raise ProtocolError("token_invalid", "Invalid token", status_code=401)
-        owner = await session.get(TokenOwnership, token.ownership_id)
+        token, owner, issuer_exists = await _credential(session, hashed, snapshot)
+        legacy = isinstance(token, LegacyCredential)
         if not owner:
             raise ProtocolError("token_invalid", "Invalid token owner", status_code=401)
         user_id, company_id, actor_id = owner.user_id, owner.company_id, token.created_by_user_id
@@ -169,7 +185,9 @@ async def authenticate(session, request: Request, scope="read") -> Principal:
                 )
     if token.revoked_at:
         raise ProtocolError("token_invalid", "Invalid token", status_code=401)
-    if not await session.get(User, actor_id):
+    if issuer_exists is None:
+        issuer_exists = await session.get(User, actor_id) is not None
+    if not issuer_exists:
         raise ProtocolError("token_invalid", "Invalid token issuer", status_code=401)
     if token.expires_at is not None and token.expires_at <= request.app.state.clock():
         raise ProtocolError("token_expired", "Token has expired", status_code=401)
@@ -236,14 +254,6 @@ def organization_membership_headers(principal, member):
     return {}
 
 
-def uuid_key_sql(column):
-    """Normalize a UUID column for spelling-insensitive legacy comparisons."""
-    value = func.replace(cast(column, String), "urn:uuid:", "")
-    for token in ("-", "{", "}"):
-        value = func.replace(value, token, "")
-    return func.lower(value)
-
-
 def owner_key_sql(model):
     """Normalize a UUID primary key for spelling-insensitive legacy lookups."""
     return uuid_key_sql(model.id)
@@ -253,6 +263,17 @@ async def owner_by_uuid(session, model, value):
     """Find a legacy-spelled owner row by its canonical UUID path value."""
     normalized = visible_uuid(value).replace("-", "").replace("{", "").replace("}", "").lower()
     return await session.scalar(select(model).where(owner_key_sql(model) == normalized).limit(1))
+
+
+def normalized_uuid(value):
+    return visible_uuid(value).replace("-", "").replace("{", "").replace("}", "").lower()
+
+
+def owner_key_condition(session, column, value):
+    """Use spelling-insensitive keys only where legacy SQLite storage exists."""
+    if session.bind.dialect.name == "sqlite":
+        return uuid_key_sql(column) == normalized_uuid(value)
+    return column == value
 
 
 async def company_access(
@@ -266,20 +287,18 @@ async def company_access(
     include_check_revision=False,
 ):
     company_id = visible_uuid(company_id)
-    normalized = company_id.replace("-", "").replace("{", "").replace("}", "").lower()
     versioned = include_check_revision and principal.user_id is not None
     if principal.company_id:
         if visible_uuid(principal.company_id) != visible_uuid(company_id):
             raise HTTPException(404, "Company not found")
     user_value = principal.user_id or principal.actor_id
-    user_key = visible_uuid(user_value).replace("-", "").replace("{", "").replace("}", "").lower()
     matches = (
         await session.scalars(
             select(Membership)
             .join(Company, Company.id == Membership.company_id)
             .where(
-                uuid_key_sql(Membership.user_id) == user_key,
-                owner_key_sql(Company) == normalized,
+                owner_key_condition(session, Membership.user_id, user_value),
+                owner_key_condition(session, Company.id, company_id),
             )
         )
     ).all()
@@ -390,9 +409,14 @@ def owned_filter(model, principal, *, company_id=None):
 
 async def owned(session, model, resource_id, principal, admin=False):
     row = await session.get(model, str(resource_id))
-    if row is None:
-        key = visible_uuid(resource_id).replace("-", "").replace("{", "").replace("}", "").lower()
-        row = await session.scalar(select(model).where(uuid_key_sql(model.id) == key).limit(1))
+    return await owned_row(session, model, resource_id, principal, row, admin)
+
+
+async def owned_row(session, model, resource_id, principal, row, admin=False):
+    """Check a primary-key lookup or joined row with the same legacy UUID fallback."""
+    # PostgreSQL already compared native UUIDs. Only SQLite can store legacy spellings.
+    if row is None and session.bind.dialect.name == "sqlite":
+        row = await owner_by_uuid(session, model, resource_id)
     if row is None:
         raise HTTPException(404, "Resource not found")
     await owner_access(session, principal, row, admin=admin)
@@ -465,12 +489,15 @@ async def reject_forgotten_agent(session, request):
         )
 
 
-async def agent_identity(session, request):
+async def agent_identity(session, request, *, load_resources=True):
     token_hash = digest(bearer(request))
+    query = select(Computer, AgentCredential).join(
+        AgentCredential, AgentCredential.computer_id == Computer.id
+    )
+    if not load_resources:
+        query = query.options(raiseload(Computer.resources))
     result = await session.execute(
-        select(Computer, AgentCredential)
-        .join(AgentCredential, AgentCredential.computer_id == Computer.id)
-        .where(
+        query.where(
             AgentCredential.token_hash == token_hash,
             AgentCredential.revoked_at.is_(None),
             Computer.deleted_at.is_(None),
@@ -486,8 +513,8 @@ async def agent_identity(session, request):
     return computer, credential
 
 
-async def authenticated_agent(session, request, require_session=True):
-    computer, credential = await agent_identity(session, request)
+async def authenticated_agent(session, request, require_session=True, *, load_resources=True):
+    computer, credential = await agent_identity(session, request, load_resources=load_resources)
     # The release may have changed while waiting for a lock or uploading a file.
     level = check_agent_version(request)
     # Disabled computers may finish and clean up work, but receive no new isolates.
