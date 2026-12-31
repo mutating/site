@@ -132,12 +132,15 @@ class SqliteFileStorage(FileStorage):
             has_content=has_content,
         )
 
-    async def create(self, filename: str, content: bytes) -> StoredFile:
+    async def create(
+        self, filename: str, content: bytes, *, checksum: str | None = None
+    ) -> StoredFile:
+        """Use the checksum computed by the server during upload, never a client header."""
         filename = validate_filename(filename)
         content = validate_content(content)
         row = FileRecord(
             filename=filename,
-            sha256=sha256(content).hexdigest(),
+            sha256=checksum if checksum is not None else sha256(content).hexdigest(),
             size_bytes=len(content),
             content=content,
         )

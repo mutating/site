@@ -406,6 +406,8 @@ async def ready_runner(client, route, ci_peer, powercell, app, clock, *, select_
     assert (
         create["kind"] == "create"
         and create["payload"]["image"] == "ghcr.io/actions/actions-runner:latest"
+        and create["payload"]["limit"] == 1_073_741_824
+        and "transfer" not in create["payload"]
     )
     response = await powercell.client.post(f"/agent/v1/tasks/{create['id']}/complete", json={})
     assert response.status_code == 200, response.text
@@ -1477,12 +1479,12 @@ async def test_polling_observes_job_start_without_webhook(
 
 
 async def test_regular_isolates_count_toward_ci_owner_quota(
-    client, api, route, ci_peer, app, isolate_payload
+    client, api, route, ci_peer, app, direct_payload
 ):
     """CI cannot bypass the same owner quota already consumed by an ordinary isolate."""
     app.state.settings.max_owner_isolates = 1
     response = await api.post(
-        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=isolate_payload
+        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=direct_payload
     )
     assert response.status_code == 202
     result = (await reserve(client, route, ci_peer)).json()

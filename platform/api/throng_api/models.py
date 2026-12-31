@@ -29,11 +29,13 @@ from sqlalchemy import (
     Uuid,
     and_,
     case,
+    cast,
     event,
     false,
     func,
     inspect,
     literal,
+    literal_column,
     or_,
     select,
     table,
@@ -268,14 +270,23 @@ class Company(OwnerIdentity, Base):
         return value
 
 
+def uuid_key_sql(column):
+    """Keep the fixed separators literal so SQLite can match its expression index."""
+    value = cast(column, String)
+    for token in ("'urn:uuid:'", "'-'", "'{'", "'}'"):
+        value = func.replace(value, literal_column(token), literal_column("''"))
+    return func.lower(value)
+
+
 class Membership(OwnerIdentity, Base):
     __tablename__ = "memberships"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     __table_args__ = (
         UniqueConstraint("user_id", "company_id"),
         CheckConstraint("role IN ('creator', 'admin', 'user')", name="valid_role"),
         Index("ix_memberships_company_order", "company_id", "id"),
+        Index("ix_memberships_user_uuid", uuid_key_sql(user_id)).ddl_if(dialect="sqlite"),
     )
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     company_id: Mapped[str] = mapped_column(ForeignKey("companies.id"))
     role: Mapped[str] = mapped_column(String(16))
     permissions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
@@ -676,7 +687,8 @@ class Isolate(Identity, Ownership, Base):
     status: Mapped[str] = mapped_column(String(24), default="provisioning", index=True)
     computer_id: Mapped[str | None] = mapped_column(ForeignKey("computers.id"), index=True)
     session_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
-    state_artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.id"), index=True)
+    # A direct isolate has an exchange instead of a server-hosted state file.
+    state_artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id"), index=True)
     image: Mapped[str] = mapped_column(String(300))
     os: Mapped[str] = mapped_column(String(40))
     architecture: Mapped[str] = mapped_column(String(40))
@@ -695,6 +707,48 @@ class Isolate(Identity, Ownership, Base):
     retry_allowed: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     network_enabled: Mapped[bool | None] = mapped_column(Boolean)
     internet_only: Mapped[bool | None] = mapped_column(Boolean)
+
+    @property
+    def is_direct(self) -> bool:
+        """Peer-managed isolates use neither the server command queue nor CI reservations."""
+        return self.state_artifact_id is None
+
+
+class DirectExchange(Base):
+    """Rendezvous for one reservation. Never store archive bytes or commands here."""
+
+    __tablename__ = "direct_exchanges"
+    isolate_id: Mapped[str] = mapped_column(
+        ForeignKey("isolates.id", ondelete="CASCADE"), primary_key=True
+    )
+    principal_key: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64))
+    client_candidates: Mapped[list[str]] = mapped_column(JSON)
+    transfer_timeout: Mapped[int] = mapped_column(Integer)
+    provisioning_timeout: Mapped[int] = mapped_column(Integer)
+    limit: Mapped[int] = mapped_column(BigInteger)
+    ticket: Mapped[str | None] = mapped_column(String(64))
+    candidates: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    certificate: Mapped[str | None] = mapped_column(Text)
+    transport: Mapped[str | None] = mapped_column(String(4))
+
+
+class DirectEvent(Base):
+    """Completion metadata, keyed by isolate and client-generated command ID."""
+
+    __tablename__ = "direct_events"
+    isolate_id: Mapped[str] = mapped_column(
+        ForeignKey("direct_exchanges.isolate_id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    status: Mapped[str] = mapped_column(String(24))
+    returncode: Mapped[int | None] = mapped_column(Integer)
+    sent_bytes: Mapped[int] = mapped_column(BigInteger)
+    received_bytes: Mapped[int] = mapped_column(BigInteger)
+    transport: Mapped[str] = mapped_column(String(4))
 
 
 class AgentMutation(Base):

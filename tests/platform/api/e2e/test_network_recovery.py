@@ -426,11 +426,25 @@ async def test_withheld_delivery_payload_is_never_dispatched(agent_api, create_t
     assert response.status_code == 200 and response.json()["tasks"] == []
 
 
-@pytest.mark.parametrize(("transport", "status"), [("direct", 200), ("relay", 422)])
+@pytest.mark.parametrize(
+    ("transport", "attempt", "status"),
+    [
+        ("direct", 1, 200),
+        ("relay", 1, 422),
+        ("direct", 4, 200),
+        ("direct", 101, 200),
+        ("direct", 102, 422),
+    ],
+)
 async def test_structured_network_diagnostic_round_trips_without_losing_error_context(
-    agent_api, api, agent, clock, transport, status
+    agent_api, api, agent, clock, transport, attempt, status
 ):
-    """Preserve direct telemetry's context and reject a new report using the retired relay."""
+    """Keep the original attempt number after a full peer window delays an HTTP frame.
+
+    The agent still reports direct API transport. Its fourth request can fail
+    after three 429s, with up to 101 attempts in the ten-second exchange.
+    The retired transport name remains invalid.
+    """
     identifier = str(uuid4())
     network = {
         "created": clock.now.isoformat(),
@@ -444,6 +458,8 @@ async def test_structured_network_diagnostic_round_trips_without_losing_error_co
         "error_domain": "NSURLErrorDomain",
         "error_code": -1005,
     }
+    if attempt != 1:
+        network.update(path=f"/agent/v1/isolates/{uuid4()}/relay", attempt=attempt, status=503)
     record = {
         "id": identifier,
         "created": clock.now.isoformat(),

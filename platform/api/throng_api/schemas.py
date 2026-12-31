@@ -1,4 +1,5 @@
 from datetime import datetime
+from ipaddress import IPv4Address
 from pathlib import PurePosixPath
 from typing import Annotated, Literal
 from uuid import UUID
@@ -200,11 +201,37 @@ class TokenUpdate(Input):
     revoke: bool = False
 
 
-class IsolateCreate(Input):
+def validate_candidate(value: str) -> str:
+    """Only literal IPv4 endpoints, never DNS names, URLs or broadcast destinations."""
+    host, _, port = value.partition(":")
+    address = IPv4Address(host)
+    if (
+        address.is_multicast
+        or address.is_unspecified
+        or address.is_reserved
+        or not port.isascii()
+        or not port.isdecimal()
+        or not 1 <= int(port) <= 65535
+    ):
+        raise ValueError("Expected an IPv4 address and UDP port")
+    return f"{address}:{int(port)}"
+
+
+Candidate = Annotated[str, Field(max_length=21), AfterValidator(validate_candidate)]
+
+
+class TransferCreate(Input):
+    size: int = Field(strict=True, ge=0, le=2**63 - 1)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    client_candidates: list[Candidate] = Field(max_length=16)
+    transfer_timeout: int = Field(default=600, strict=True, ge=1, le=86400)
+    provisioning_timeout: int = Field(default=600, strict=True, ge=1, le=86400)
+
+
+class IsolateSpec(Input):
     isolation_mode: Literal["vm", "shared"] | None = None
     retry_allowed: bool = True
     company_id: UUID | None = None
-    state_artifact_id: UUID
     image: str = Field(
         default="ubuntu",
         min_length=1,
@@ -232,6 +259,16 @@ class IsolateCreate(Input):
                     "Mutating Compute supports bundled Ubuntu and official GitHub runner images"
                 )
         return self
+
+
+class IsolateCreate(IsolateSpec):
+    transfer: TransferCreate
+
+
+class ServerReservation(IsolateSpec):
+    """Internal request for an isolate backed by an existing server artifact."""
+
+    state_artifact_id: UUID
 
 
 class CommandCreate(Input):

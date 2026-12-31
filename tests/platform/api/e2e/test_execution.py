@@ -265,7 +265,11 @@ async def test_unstarted_dispatch_expires_and_rejects_late_reports(
 async def test_destroy_stops_all_commands_before_releasing_capacity(
     api, agent_api, isolate, running_command, computer
 ):
-    """Destroy confirmation terminates active and queued commands and releases reservations exactly once."""
+    """Destroy releases capacity once and retires both run and cancellation tasks.
+
+    Look up both tasks after the repeated confirmation to catch a stale command
+    that could still be delivered to an agent after its isolate was destroyed.
+    """
     response = await api.post(
         f"/v1/isolates/{isolate['id']}/commands",
         headers={"Idempotency-Key": "queued"},
@@ -284,6 +288,10 @@ async def test_destroy_stops_all_commands_before_releasing_capacity(
         assert (
             await agent_api.post(f"/agent/v1/tasks/{destroy['id']}/complete", json={})
         ).status_code == 200
+    cancel = next(task for task in tasks if task["kind"] == "cancel")
+    for task in (running_command["task"], cancel):
+        task_state = (await agent_api.get(f"/agent/v1/tasks/{task['id']}")).json()
+        assert task_state["status"] == "obsolete" and task_state["finished_at"]
     computer_state = (await api.get(f"/v1/computers/{computer['id']}")).json()
     assert [
         computer_state[field] for field in ["reserved_cpu", "reserved_memory", "reserved_disk"]
@@ -436,7 +444,9 @@ async def test_isolate_and_command_quotas_allow_retry_and_recover_after_cancel(
     """Quotas reject new work but idempotent retries and replacement after cancellation remain possible."""
     assert (
         await api.post(
-            "/v1/isolates", headers={"Idempotency-Key": "overflow"}, json=isolate_payload
+            "/v1/isolates/test-managed",
+            headers={"Idempotency-Key": "overflow"},
+            json=isolate_payload,
         )
     ).status_code == 409
     path = f"/v1/isolates/{isolate['id']}/commands"
@@ -455,18 +465,20 @@ async def test_isolate_creation_is_idempotent_and_validates_initial_state(
     """Isolate creation deduplicates requests, detects key conflicts and validates state ownership and size."""
     headers = {"Idempotency-Key": "isolate"}
     first, duplicate = await asyncio.gather(
-        api.post("/v1/isolates", headers=headers, json=isolate_payload),
-        api.post("/v1/isolates", headers=headers, json=isolate_payload),
+        api.post("/v1/isolates/test-managed", headers=headers, json=isolate_payload),
+        api.post("/v1/isolates/test-managed", headers=headers, json=isolate_payload),
     )
     assert first.status_code == duplicate.status_code == 202
     assert first.json()["id"] == duplicate.json()["id"]
     assert (
-        await api.post("/v1/isolates", headers=headers, json={**isolate_payload, "image": "other"})
+        await api.post(
+            "/v1/isolates/test-managed", headers=headers, json={**isolate_payload, "image": "other"}
+        )
     ).status_code == 409
     for overrides in [{"company_id": company["id"]}, {"disk_bytes": 1}]:
         assert (
             await api.post(
-                "/v1/isolates",
+                "/v1/isolates/test-managed",
                 headers={"Idempotency-Key": str(uuid4())},
                 json={**isolate_payload, **overrides},
             )

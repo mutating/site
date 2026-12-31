@@ -116,7 +116,8 @@ class NetworkAttempt(Input):
     path: str = Field(max_length=2048)
     transport: Literal["direct"]
     session_id: UUID | None = None
-    attempt: int = Field(ge=1, le=3)
+    # Peer HTTP exchanges can retry a full window every 100 ms for 10 s.
+    attempt: int = Field(ge=1, le=101)
     duration_ms: float = Field(ge=0, allow_inf_nan=False)
     status: int | None = Field(default=None, ge=100, le=599)
     error_domain: str | None = Field(default=None, max_length=128)

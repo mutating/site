@@ -185,7 +185,10 @@ async def evict(
             raise HTTPException(404, "Isolate not assigned to this agent")
         if isolate.session_id != computer.session_id:
             raise ProtocolError("isolate_session_expired", "Isolate belongs to an obsolete session")
-        if isolate.destroyed_at is None:
+        # Closing a direct channel during DELETE can trigger an isolate_lost report.
+        # The pending destroy still owns task completion and capacity release.
+        direct_destroy = isolate.is_direct and isolate.status == "destroying"
+        if isolate.destroyed_at is None and not direct_destroy:
             now = request.app.state.clock()
             # Agent can further restrict retries, never override a plugin prohibition.
             isolate.retry_allowed = isolate.retry_allowed and data.retry_allowed

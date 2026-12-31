@@ -389,13 +389,13 @@ async def test_execution_permissions_apply_to_artifacts_and_isolate_submission(
     ).status_code == 403
     assert (
         await other_api.post(
-            "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=payload
+            "/v1/isolates/test-managed", headers={"Idempotency-Key": str(uuid4())}, json=payload
         )
     ).status_code == 403
     await change(api, membership, permissions=["execution.run"])
     assert (await other_api.get(f"/v1/artifacts/{artifact['id']}")).status_code == 403
     isolate = await other_api.post(
-        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=payload
+        "/v1/isolates/test-managed", headers={"Idempotency-Key": str(uuid4())}, json=payload
     )
     assert isolate.status_code == 202
     await change(api, membership, permissions=[])

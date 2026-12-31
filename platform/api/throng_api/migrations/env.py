@@ -32,10 +32,23 @@ def run(connection):
     if connection.dialect.name == "postgresql":
         connection = connection.execution_options(isolation_level="READ COMMITTED")
         event.listen(connection, "before_execute", constrain_billing_version_update, retval=True)
+
+    def include_object(obj, name, type_, reflected, compare_to):
+        # Autogenerate ignores ddl_if. Skip only the missing SQLite-only
+        # model index, never a different or unexpected index in the DB.
+        return not (
+            connection.dialect.name == "postgresql"
+            and type_ == "index"
+            and name == "ix_memberships_user_uuid"
+            and not reflected
+            and compare_to is None
+        )
+
     context.configure(
         connection=connection,
         target_metadata=Base.metadata,
         compare_type=True,
+        include_object=include_object,
         render_as_batch=connection.dialect.name == "sqlite",
     )
     if connection.dialect.name == "postgresql":

@@ -1,5 +1,6 @@
+import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 from sqlalchemy import event, select, text, update
@@ -24,6 +25,10 @@ class Database:
         self.engine = create_async_engine(url, pool_pre_ping=True, hide_parameters=True)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
         if parsed.get_backend_name() == "sqlite":
+            # aiosqlite uses this same SQLite build. Individual connections
+            # can have lower limits, which are enforced at insertion time.
+            with closing(sqlite3.connect(":memory:")) as db:
+                self.sqlite_max_length = db.getlimit(sqlite3.SQLITE_LIMIT_LENGTH)
 
             @event.listens_for(self.engine.sync_engine, "connect")
             def configure_sqlite(connection, _):

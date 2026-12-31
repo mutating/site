@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     storage_path: Path = Path("./data/artifacts")
     allow_missing_legacy_files: bool = False
     allow_registration: bool = True
+    # None disables the UDP listener. Port zero lets the OS pick a free test port.
+    stun_host: str = "127.0.0.1"
+    stun_port: int | None = Field(default=None, ge=0, le=65535)
     controller_enabled: bool = True
     controller_interval: float = Field(default=1, ge=0.01, le=60)
     agent_release_manifest: Path | None = None
@@ -30,7 +33,6 @@ class Settings(BaseSettings):
     browser_origins: list[str] = Field(default_factory=lambda: ["https://platform.mutating.tech"])
     browser_secure_cookie: bool = True
     platform_origin: AnyHttpUrl | None = None
-    max_artifact_bytes: int = Field(default=100 * 1024 * 1024, ge=1)
     max_owner_storage_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
     max_owner_artifacts: int = Field(default=50_000, ge=1)
     max_owner_isolates: int = Field(default=10, ge=1)

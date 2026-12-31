@@ -1,0 +1,40 @@
+---
+# A probe initiated on the controller, one response per public API address.
+- name: Verify Compute Binding on each API IPv4 address
+  hosts: all
+  gather_facts: false
+  become: false
+  connection: local
+  vars:
+    stun_port: 3478
+  tasks:
+    - name: Check the transaction ID and XOR-MAPPED-ADDRESS
+      vars:
+        ansible_connection: local
+        ansible_python_interpreter: "{{ ansible_playbook_python }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - |
+            import ipaddress, os, socket, struct, sys
+            address = str(ipaddress.IPv4Address(sys.argv[1])), int(sys.argv[2])
+            cookie = 0x2112A442
+            tx = os.urandom(12)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(3)
+                sock.connect(address)
+                sock.send(struct.pack("!HHI", 1, 0, cookie) + tx)
+                reply = sock.recv(1024)
+            expected = struct.pack("!HHI", 0x0101, 12, cookie) + tx
+            if len(reply) != 32 or reply[:20] != expected:
+                raise SystemExit("Unexpected STUN Binding response")
+            kind, size, family, port, ipv4 = struct.unpack("!HHHHI", reply[20:])
+            mapped = ipaddress.IPv4Address(ipv4 ^ cookie)
+            if ((kind, size, family) != (32, 8, 1) or not port ^ (cookie >> 16)
+                    or mapped.is_unspecified or mapped.is_multicast):
+                raise SystemExit("Invalid XOR-MAPPED-ADDRESS")
+          - "{{ ansible_host | default(inventory_hostname) }}"
+          - "{{ stun_port }}"
+      changed_when: false
+      check_mode: false

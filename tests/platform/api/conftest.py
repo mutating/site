@@ -13,12 +13,34 @@ from uuid import uuid4
 import anyio
 import pytest
 import uvicorn
+from fastapi import Header, Request
 from httpx import AsyncClient
 from sqlalchemy.engine import make_url
 
 from throng_api.app import create_app
 from throng_api.cli import migrate
 from throng_api.config import Settings
+from throng_api.jobs import reserve_isolate
+from throng_api.outputs import Isolate
+from throng_api.schemas import ServerReservation
+
+
+def server_with_managed_jobs(settings, clock):
+    """Exercise server-driven CI jobs without enabling the previous public submission protocol."""
+    application = create_app(settings, clock=lambda: clock.now)
+
+    @application.post(
+        "/v1/isolates/test-managed",
+        status_code=202,
+        response_model=Isolate,
+        include_in_schema=False,
+    )
+    async def prepare_managed(
+        data: ServerReservation, request: Request, idempotency_key: str = Header()
+    ):
+        return await reserve_isolate(data, request, idempotency_key)
+
+    return application
 
 
 @pytest.fixture
@@ -77,7 +99,7 @@ def app(settings, clock):
     # Reclaim discarded app/router cycles before the next HTTP server starts.
     # A late full-suite collection can otherwise exhaust a live request's timeout.
     gc.collect()
-    return create_app(settings, clock=lambda: clock.now)
+    return server_with_managed_jobs(settings, clock)
 
 
 @pytest.fixture
@@ -424,10 +446,9 @@ async def artifact(api):
 
 
 @pytest.fixture
-async def isolate_payload(artifact, request):
-    """Supply a valid isolate request whose initial state belongs to Alice."""
-    payload = {
-        "state_artifact_id": artifact["id"],
+def isolate_options():
+    """Resource and runtime selection shared across direct and internal reservations."""
+    return {
         "image": "python:3.12",
         "os": "linux",
         "architecture": "amd64",
@@ -436,6 +457,21 @@ async def isolate_payload(artifact, request):
         "memory_bytes": 1024,
         "disk_bytes": 4096,
     }
+
+
+@pytest.fixture
+def direct_payload(isolate_options):
+    """Describe peer-held initial state without creating any server-side files."""
+    return {
+        **isolate_options,
+        "transfer": {"size": 1, "sha256": "0" * 64, "client_candidates": []},
+    }
+
+
+@pytest.fixture
+def isolate_payload(artifact, request, isolate_options):
+    """Supply a server-managed reservation whose initial state belongs to Alice."""
+    payload = {**isolate_options, "state_artifact_id": artifact["id"]}
     payload.update(getattr(request, "param", {}))
     return payload
 
@@ -444,7 +480,7 @@ async def isolate_payload(artifact, request):
 async def provisioning_isolate(api, isolate_payload):
     """Request an isolate without claiming or acknowledging its create operation."""
     response = await api.post(
-        "/v1/isolates", headers={"Idempotency-Key": str(uuid4())}, json=isolate_payload
+        "/v1/isolates/test-managed", headers={"Idempotency-Key": str(uuid4())}, json=isolate_payload
     )
     assert response.status_code == 202, response.text
     return response.json()
@@ -540,7 +576,7 @@ async def control_task(api, agent_api, create_task, request):
 @pytest.fixture
 async def secondary_client(settings, clock, server):
     """Run an independent API/controller instance against the same persistent database and storage."""
-    application = create_app(settings, clock=lambda: clock.now)
+    application = server_with_managed_jobs(settings, clock)
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     instance = uvicorn.Server(uvicorn.Config(application, log_level="critical", access_log=False))
@@ -606,7 +642,7 @@ async def foreign_command(other_api, client, other_agent):
     response = await other_api.post("/v1/artifacts", content=b"foreign initial state")
     assert response.status_code == 201, response.text
     response = await other_api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "state_artifact_id": response.json()["id"],

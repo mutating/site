@@ -751,7 +751,7 @@ async def test_move_respects_live_permissions_and_busy_worker(
     )
     assert denied.status_code == 403, denied.text
     isolate = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "os": "linux",

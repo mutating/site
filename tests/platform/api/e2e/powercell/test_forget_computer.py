@@ -332,7 +332,7 @@ async def test_forgetting_busy_computer_settles_reservations(
     headers["X-Agent-Session"] = session.json()["session_id"]
     await report_capacity(client, headers, capacity_report)
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             **isolate_payload,

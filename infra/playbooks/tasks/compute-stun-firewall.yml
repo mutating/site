@@ -1,0 +1,26 @@
+---
+# Neither enable a firewall nor reset unrelated rules.
+- name: Detect UFW for Compute STUN
+  ansible.builtin.stat:
+    path: /usr/sbin/ufw
+  register: compute_ufw
+
+- name: Read existing UFW state
+  ansible.builtin.command: /usr/sbin/ufw status
+  register: compute_ufw_status
+  environment:
+    LC_ALL: C
+  changed_when: false
+  check_mode: false
+  when: compute_ufw.stat.exists
+
+- name: Allow the IPv4 Binding listener when UFW is active
+  ansible.builtin.command:
+    argv: [/usr/sbin/ufw, allow, proto, udp, from, 0.0.0.0/0, to, any, port, '3478', comment, Compute STUN]
+  register: compute_stun_allow
+  environment:
+    LC_ALL: C
+  changed_when: "'Rule added' in compute_stun_allow.stdout or 'Rules updated' in compute_stun_allow.stdout"
+  when:
+    - "'Status: active' in (compute_ufw_status.stdout | default(''))"
+    - not ansible_check_mode

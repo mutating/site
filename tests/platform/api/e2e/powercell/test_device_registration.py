@@ -44,7 +44,7 @@ async def test_unassigned_computer_receives_no_work_until_pool_assignment(client
     )
     assert response.status_code == 200, response.text
     response = await api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": str(uuid4())},
         json={
             "state_artifact_id": artifact["id"],

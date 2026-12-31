@@ -283,7 +283,7 @@ class Isolate(Identity, Owner):
     status: Literal["provisioning", "ready", "destroying", "destroyed", "failed"]
     computer_id: str | None
     session_id: str | None
-    state_artifact_id: str
+    state_artifact_id: str | None
     image: str
     os: str
     architecture: str

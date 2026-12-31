@@ -181,12 +181,36 @@
           THRONG_DATABASE_URL=sqlite+aiosqlite:////var/lib/throng/throng.db
           THRONG_STORAGE_PATH=/var/lib/throng/artifacts
           THRONG_AGENT_RELEASE_MANIFEST=/opt/mutating/compute/live/public/manifest.json
+          THRONG_STUN_HOST=0.0.0.0
+          THRONG_STUN_PORT=3478
           THRONG_ALLOW_REGISTRATION=true
           THRONG_BROWSER_ORIGINS=["https://platform.mutating.tech"]
           THRONG_BROWSER_SECURE_COOKIE=true
           DASHBOARD_API_URL=https://api.mutating.tech/v1
       when: not server_environment.stat.exists
       no_log: true
+
+    - name: Enable API STUN for existing installations on the next rollout
+      ansible.builtin.lineinfile:
+        path: /etc/throng/throng.env
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - {key: THRONG_STUN_HOST, value: '0.0.0.0'}
+        - {key: THRONG_STUN_PORT, value: '3478'}
+      when: server_environment.stat.exists
+      no_log: true
+
+    - name: Remove the obsolete static artifact transfer limit
+      ansible.builtin.lineinfile:
+        path: /etc/throng/throng.env
+        regexp: '^THRONG_MAX_ARTIFACT_BYTES='
+        state: absent
+      when: server_environment.stat.exists
+      no_log: true
+
+    - name: Allow STUN requests to the origin API
+      ansible.builtin.import_tasks: tasks/compute-stun-firewall.yml
 
     - name: Create the root-owned maintenance helper directory
       ansible.builtin.file:

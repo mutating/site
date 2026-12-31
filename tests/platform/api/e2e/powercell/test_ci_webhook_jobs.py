@@ -2909,6 +2909,7 @@ async def test_released_vm_wakes_same_attempt_successor_before_deadline(
             return
         assert waiting.isolate_id is None and waiting.next_check == waiting.deadline
         chain.clock.now += timedelta(seconds=1)
+        # Phase workers do not run the shared sweep that schedules the VM destroy.
         await local_tick(chain.app)
         await chain.deliver_tasks()
         assert await run_once(chain.app, phase=admission)

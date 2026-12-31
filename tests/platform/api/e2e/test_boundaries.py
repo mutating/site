@@ -155,7 +155,7 @@ async def test_company_member_executes_only_on_company_pool(
     artifact = response.json()
     assert artifact["user_id"] is None and artifact["company_id"] == company["id"]
     response = await other_api.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": "company-isolate"},
         json={
             "company_id": company["id"],
@@ -261,7 +261,7 @@ async def test_corporate_token_defaults_resources_to_its_own_company(
     assert response.json()["ownership"]["company_id"] == company["id"]
     assert response.json()["ownership"]["user_id"] is None
     response = await client.post(
-        "/v1/isolates",
+        "/v1/isolates/test-managed",
         headers={"Idempotency-Key": "corporate-default"},
         json={
             "state_artifact_id": corporate["id"],
