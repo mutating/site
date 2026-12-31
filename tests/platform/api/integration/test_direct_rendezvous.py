@@ -266,6 +266,7 @@ async def test_stored_file_isolate_has_no_rendezvous(isolate, api, agent_api):
 
 
 async def evict(agent_api, assigned):
+    """Report a lost isolate with cleanup confirmed to check which server resources are released."""
     return await agent_api.post(
         assigned + "/evict",
         headers={"Idempotency-Key": str(uuid4())},
